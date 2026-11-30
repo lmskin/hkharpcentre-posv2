@@ -22,6 +22,7 @@ const OfficeTxnSchema = z.object({
   supplierLegacyId: z.string().trim().max(32).optional(),
   reference: z.string().trim().max(180).default(""),
   notes: z.string().trim().max(300).default(""),
+  tenderCode: z.enum(["CASH", "CHEQUE"]).default("CASH"),
   lines: z.array(z.object({
     sku: z.string().trim().min(1).max(40),
     nameZh: z.string().trim().min(1).max(200),
@@ -63,7 +64,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "退貨或 Payout 總金額必須大於零" }, { status: 422 });
     }
     const initialPayments = input.docType === "SALES_RETURN" || input.docType === "PETTY_PAYOUT"
-      ? [{ clientIdempotencyKey: `${input.clientIdempotencyKey}-pmt`.slice(0, 64), tenderCode: "CASH" as const, amountHkd: totals.netAmountHkd, remarks: input.docType }]
+      ? [{
+          clientIdempotencyKey: `${input.clientIdempotencyKey}-pmt`.slice(0, 64),
+          tenderCode: input.docType === "PETTY_PAYOUT" ? input.tenderCode : ("CASH" as const),
+          amountHkd: totals.netAmountHkd,
+          remarks: input.docType,
+        }]
       : [];
     const result = await createBillOrInvoiceTx(db, {
       clientIdempotencyKey: input.clientIdempotencyKey,

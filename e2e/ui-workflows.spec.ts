@@ -222,9 +222,9 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
   }) => {
     await openCashierHome(page);
 
-    // 1. 其他交易 (legacy VMXact1 menu: 離開, 到貨, 退貨, 轉出, 報銷, 調整, Payout -> open panel -> 轉入)
+    // 1. 其他交易 (legacy VMXact1 menu: 離開, 到貨, 退貨, 轉出, 報銷, 調整, Petty Cash -> open panel -> 轉入)
     await page.getByRole("button", { name: /其他交易/ }).click();
-    for (const lbl of ["到貨", "退貨", "轉出", "報銷", "調整", "Payout"]) {
+    for (const lbl of ["到貨", "退貨", "轉出", "報銷", "調整", "Petty Cash"]) {
       await expect(page.getByRole("button", { name: lbl, exact: true })).toBeVisible();
     }
     await page.getByRole("button", { name: "轉出", exact: true }).click();
@@ -833,17 +833,18 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(prtDlg.getByText(/已傳送測試頁至 Printer101/)).toBeVisible();
     await prtDlg.getByRole("button", { name: "離開", exact: true }).click();
 
-    // 5. 查單 -> HarpReceipt preview -> 正式發票 A5 Harp Invoice (Legacy)
+    // 5. 查單 -> Invoice preview (default) + Harp Invoice button -> 正式發票 A5 Invoice (Legacy)
     await page.locator('button[title="查單"]').first().click();
     const qDlg = page.getByRole("dialog", { name: "查單" });
     await expect(qDlg).toBeVisible();
     await qDlg.getByRole("button", { name: "最後30單", exact: true }).click();
-    await expect(qDlg.getByText("Harp Invoice")).toBeVisible();
+    await expect(qDlg.getByText("Invoice", { exact: true }).first()).toBeVisible();
     await expect(qDlg.getByText(/395-417017-883/)).toBeVisible();
     await qDlg.getByRole("button", { name: "正式發票", exact: true }).click();
     await page.waitForURL("**/invoices/**/print");
-    await page.getByRole("button", { name: "A5 Harp Invoice (Legacy)", exact: true }).click();
-    await expect(page.getByText("Harp Invoice", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "A5 Invoice (Legacy)", exact: true }).click();
+    await page.getByRole("button", { name: "Harp Invoice", exact: true }).click();
+    await expect(page.getByText("Harp Invoice", { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/395-417017-883/)).toBeVisible();
 
     // 6. 收銀員 -> 轉更/日結 -> 離開 returns cleanly to /
@@ -1345,5 +1346,163 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText("2026/12/05")).toBeVisible();
     await expect(page.getByText("91234567")).toBeVisible();
     await expect(page.getByText("Flat D, 2/F, Kennedy Court")).toBeVisible();
+  });
+
+  test("UI 14: Reviewer 20261130 — Deposit Top-Up Hold No Duplicate, Print Title/Filename/Size/EN/No-Barcode, Simplified Write-off & Petty Cash", async ({
+    page,
+  }) => {
+    await openCashierHome(page);
+
+    // 1. Create a deposit order for HCSNG001 (has sizeName) + 210810 (different ubc vs sku)
+    await enterBarcodeOnPos(page, "HCSNG001"); // $70
+    await enterBarcodeOnPos(page, "210810");   // $113 -> total $183
+    await page.getByRole("button", { name: /方法/ }).click();
+    await page.getByTestId("keypad-lcd").fill("50");
+    await page.getByRole("button", { name: "落訂", exact: true }).click();
+    await page.locator('button[title="完成"]').click();
+
+    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    await expect(okDlg).toBeVisible();
+    const invMatch = (await okDlg.innerText()).match(/INV-\d+-\d+/);
+    expect(invMatch).not.toBeNull();
+    const invoiceNo = invMatch![0];
+    await okDlg.getByRole("button", { name: "離開" }).click();
+
+    // Count existing invoices before entering 加訂模式
+    const countBefore = await page.evaluate(async () => {
+      const r = await fetch("/api/invoices?limit=200");
+      const j = (await r.json()) as { invoices?: unknown[] };
+      return j.invoices?.length ?? 0;
+    });
+
+    // 2. Open 查單 -> 加訂 / 續付尾數 -> 改訂 / 取消訂 -> add 2 deposits -> 離開 -> 重選 -> 保留原單並離開加訂 (NO duplicate bill!)
+    await page.locator('button[title="查單"]').first().click();
+    const qDlg = page.getByRole("dialog", { name: "查單" });
+    await expect(qDlg).toBeVisible();
+    await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
+    await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
+    await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
+
+    await expect(page.getByTestId("deposit-topup-banner")).toContainText(invoiceNo);
+    await page.getByRole("button", { name: "改訂 / 取消訂", exact: true }).click();
+    const depDlg = page.getByRole("dialog", { name: "付款 / 落訂管理" });
+    await expect(depDlg).toBeVisible();
+    await depDlg.getByRole("button", { name: "Bank Transfer", exact: true }).click();
+    await depDlg.locator('input[name="depositEditAmount"]').fill("30");
+    await depDlg.locator('input[name="depositEditRemarks"]').fill("non-workday transfer");
+    await depDlg.getByRole("button", { name: "確定訂金" }).click();
+    await expect(depDlg.getByTestId("deposit-dlg-paid")).toHaveText("HK$80.00");
+    await depDlg.getByRole("button", { name: "離開" }).click();
+
+    // Test 重選 -> 保留原單並離開加訂 must NOT create a new unpaid order
+    await page.getByRole("button", { name: /重選/ }).click();
+    const holdDlg = page.getByRole("dialog", { name: "擱置 / 取消功能" });
+    await expect(holdDlg).toBeVisible();
+    await holdDlg.getByRole("button", { name: "保留原單並離開加訂", exact: true }).click();
+    await expect(holdDlg).not.toBeVisible();
+    await expect(page.getByTestId("deposit-topup-banner")).not.toBeVisible();
+
+    const countAfterHold = await page.evaluate(async () => {
+      const r = await fetch("/api/invoices?limit=200");
+      const j = (await r.json()) as { invoices?: unknown[] };
+      return j.invoices?.length ?? 0;
+    });
+    expect(countAfterHold).toBe(countBefore);
+
+    // Also test direct 離開加訂 button on the banner
+    await page.locator('button[title="查單"]').first().click();
+    await expect(qDlg).toBeVisible();
+    await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
+    await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
+    await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
+    await expect(page.getByTestId("deposit-topup-banner")).toContainText("HK$80.00");
+    await page.getByTestId("deposit-topup-banner").getByRole("button", { name: "離開加訂" }).click();
+    await expect(page.getByTestId("deposit-topup-banner")).not.toBeVisible();
+
+    // 3. Check 查單 receipt preview: default "Invoice", sizeName shown, title toggle buttons, full EN mode, print sets document.title
+    await page.locator('button[title="查單"]').first().click();
+    await expect(qDlg).toBeVisible();
+    await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
+    const printPortal = page.locator("#bill-query-print-sheet");
+    await expect(printPortal).toContainText("Invoice");
+    await expect(printPortal).toContainText(/Top Octave|No\.\s*00/i);
+
+    // Switch doc title to Harp Invoice, Rental Invoice, OnlineShop Order
+    await qDlg.getByRole("button", { name: "Harp", exact: true }).click();
+    await expect(printPortal).toContainText("Harp Invoice");
+    await qDlg.getByRole("button", { name: "Rental", exact: true }).click();
+    await expect(printPortal).toContainText("Rental Invoice");
+    await qDlg.getByRole("button", { name: "Online", exact: true }).click();
+    await expect(printPortal).toContainText("OnlineShop Order");
+    await qDlg.getByRole("button", { name: "Invoice", exact: true }).click();
+
+    // Switch language to EN and verify Chinese labels are translated
+    await qDlg.locator('button[title="語文切換"]').click();
+    await expect(printPortal).toContainText("Date:");
+    await expect(printPortal).toContainText("Payment");
+    await expect(printPortal).toContainText("Subtotal");
+    await expect(printPortal).toContainText("Total");
+    await expect(printPortal).not.toContainText("零售銷售");
+    await expect(printPortal).not.toContainText("客付");
+    await expect(printPortal).not.toContainText("總計");
+
+    // Verify print sets document.title to invoiceNo
+    const printedTitleFromQuery = await page.evaluate(() => {
+      let captured = "";
+      const origPrint = window.print;
+      window.print = () => {
+        captured = document.title;
+      };
+      (document.querySelector('button[title="列印預覽"]') as HTMLButtonElement | null)?.click();
+      window.print = origPrint;
+      return captured;
+    });
+    expect(printedTitleFromQuery).toBe(invoiceNo);
+    await qDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    // 4. Formal Invoice /print page: omits parenthesized barcode, shows sizeName, doc title buttons, print filename = invoiceNo
+    await page.goto(`/invoices/${encodeURIComponent(invoiceNo)}/print`);
+    await expect(page.getByText(invoiceNo).first()).toBeVisible();
+    await expect(page.getByText(/Top Octave|No\.\s*00/i).first()).toBeVisible();
+    await expect(page.getByText("(210810)")).toHaveCount(0);
+    await expect(page.getByText("(HCSNG001)")).toHaveCount(0);
+
+    const printedTitleFromFormal = await page.evaluate(() => {
+      let captured = "";
+      const origPrint = window.print;
+      window.print = () => {
+        captured = document.title;
+      };
+      const btn = Array.from(document.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Print Invoice / Save PDF"),
+      );
+      btn?.click();
+      window.print = origPrint;
+      return captured;
+    });
+    expect(printedTitleFromFormal).toBe(invoiceNo);
+
+    // 5. Simplified 報銷 & Petty Cash (with Cash/Cheque)
+    await openCashierHome(page);
+    await page.getByRole("button", { name: /其他交易/ }).click();
+    await page.getByRole("button", { name: "報銷", exact: true }).click();
+    const officeDlg = page.getByRole("dialog", { name: "其他交易" });
+    await expect(officeDlg).toBeVisible();
+    await expect(officeDlg.getByText("人手入行")).toHaveCount(0);
+    await officeDlg.getByPlaceholder("搜尋條碼 / 貨品").fill("HCSNG001");
+    await officeDlg.locator("button", { hasText: "HCSNG001" }).first().click();
+    await officeDlg.locator('input[name="officeNotes"]').fill("破損報銷測試");
+    await officeDlg.getByRole("button", { name: "完成" }).click();
+    await expect(officeDlg.getByText(/已完成並落庫/)).toBeVisible();
+
+    // Switch to Petty Cash tab -> simplified amount + Cheque + remarks -> 完成
+    await officeDlg.getByRole("button", { name: "Petty Cash", exact: true }).click();
+    await expect(officeDlg.getByText("Petty Cash 支出")).toBeVisible();
+    await officeDlg.getByPlaceholder("輸入支出金額").fill("88");
+    await officeDlg.getByRole("button", { name: "支票 (Cheque)", exact: true }).click();
+    await officeDlg.locator('input[name="pettyNotes"]').fill("順豐寄付測試");
+    await officeDlg.getByRole("button", { name: "完成" }).click();
+    await expect(officeDlg.getByText(/已完成並落庫/)).toBeVisible();
+    await officeDlg.getByRole("button", { name: "離開" }).click();
   });
 });

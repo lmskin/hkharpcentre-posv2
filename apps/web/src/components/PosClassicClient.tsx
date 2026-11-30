@@ -1040,7 +1040,7 @@ export function PosClassicClient({
   }
 
   /** Cancel current draft bill completely without holding it. */
-  function cancelCurrentBill() {
+  function resetDraftState(statusText: string) {
     setCart([]);
     setAppliedSplits([]);
     setSelectedCustomer(null);
@@ -1066,7 +1066,16 @@ export function PosClassicClient({
     setDepositAmount("");
     setNotes("");
     clearTillSelection();
-    setStatusMessage("已取消本單");
+    setStatusMessage(statusText);
+  }
+
+  function cancelCurrentBill() {
+    resetDraftState("已取消本單");
+  }
+
+  function exitDepositTopUpMode() {
+    const invNo = depositTargetInvoice?.invoiceNo ?? "";
+    resetDraftState(invNo ? `已保留原單 ${invNo}（結束加訂）` : "已結束加訂模式");
   }
 
   /** 重選 (Command4(6)): open fmholdbill dialog when cart is active, else reset selection. */
@@ -1363,6 +1372,10 @@ export function PosClassicClient({
       showLegacyMsg("100", { cardId: octopusLockCardId });
       return;
     }
+    if (mode === "held" && depositTargetInvoice) {
+      exitDepositTopUpMode();
+      return;
+    }
     if (mode === "completed" && depositTargetInvoice) {
       const paymentsToPost: Array<{
         clientIdempotencyKey: string;
@@ -1430,6 +1443,13 @@ export function PosClassicClient({
           if (!Number.isFinite(entered) || entered <= 0) {
             showMsg("102", "請輸入有效的加訂／續付金額");
             return;
+          }
+          if (entryBuffer.trim() === "" && appliedSplits.length === 0) {
+            const tenderLabel = TENDERS.find((t) => t.key === selectedTender)?.zh ?? selectedTender;
+            const confirmed = window.confirm(
+              `確認以「${tenderLabel}」收取全數餘額 ${formatHkd(remainingDue)} 並完成此單？\n（如已完成分期加訂、暫不付清餘額，請按「取消」並點擊「離開加訂」）`,
+            );
+            if (!confirmed) return;
           }
           const payAmt = Math.min(Number(entered.toFixed(2)), remainingDue);
           paymentsToPost.push({
@@ -1957,7 +1977,7 @@ export function PosClassicClient({
               ["STOCK_TRANSFER_OUT", "轉出"],
               ["WRITE_OFF", "報銷"],
               ["STOCK_ADJUSTMENT", "調整"],
-              ["PETTY_PAYOUT", "Payout"],
+              ["PETTY_PAYOUT", "Petty Cash"],
             ] as Array<[OfficeDocType, string]>
           ).map(([type, label]) => (
             <button key={type} type="button" className={panelBtn} onClick={() => setOfficeTxnType(type)}>
@@ -2787,6 +2807,13 @@ export function PosClassicClient({
                           總額 {formatHkd(depositTargetInvoice.netAmountHkd)} ｜ 已付訂金{" "}
                           <strong className="text-[#0a7a2f]">{formatHkd(depositTargetInvoice.alreadyPaidHkd)}</strong>
                         </span>
+                        <button
+                          type="button"
+                          onClick={exitDepositTopUpMode}
+                          className="border border-[#2e7ec2] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-[#dcebff]"
+                        >
+                          離開加訂
+                        </button>
                       </div>
                     ) : null}
                     <div className="flex flex-wrap items-center gap-1.5 pb-1 text-[11px] text-black">
@@ -3711,7 +3738,11 @@ export function PosClassicClient({
         >
           <div className="w-[360px] border border-[#808080] bg-[#f0f0f0] shadow-xl text-[12px] text-black">
             <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold">擱置 / 取消功能</div>
-            <div className="p-4 text-[#333]">請選擇要擱置（暫停單）或取消目前帳單：</div>
+            <div className="p-4 text-[#333]">
+              {depositTargetInvoice
+                ? `目前正處於加訂模式（原單 ${depositTargetInvoice.invoiceNo}），請選擇要保留原單並離開，或繼續編輯：`
+                : "請選擇要擱置（暫停單）或取消目前帳單："}
+            </div>
             <div className="flex flex-col gap-2 px-4 pb-4">
               <button
                 type="button"
@@ -3721,7 +3752,7 @@ export function PosClassicClient({
                 }}
                 className={panelBtn}
               >
-                擱置本單
+                {depositTargetInvoice ? "保留原單並離開加訂" : "擱置本單"}
               </button>
               <button
                 type="button"
@@ -3731,7 +3762,7 @@ export function PosClassicClient({
                 }}
                 className={panelBtn}
               >
-                取消本單
+                {depositTargetInvoice ? "退出加訂模式（不影響原單）" : "取消本單"}
               </button>
               <button
                 type="button"
