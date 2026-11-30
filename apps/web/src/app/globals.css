@@ -13,6 +13,10 @@ body {
 
 @media print {
   @page {
+    margin: 10mm;
+  }
+
+  @page legacy-report {
     size: A4 landscape;
     margin: 10mm;
   }
@@ -26,6 +30,7 @@ body {
   }
 
   .legacy-report-print-root {
+    page: legacy-report;
     position: static !important;
     inset: auto !important;
     height: auto !important;

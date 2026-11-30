@@ -8,10 +8,13 @@ import { PrintButton } from "@/components/PrintButton";
 import { ReceiptPreview, type ReceiptDetail } from "@/components/ReceiptPreview";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
 
+const INVOICE_TITLES = ["Invoice", "Harp Invoice", "Rental Invoice", "OnlineShop Order"] as const;
+
 export function PrintableDocumentView({ detail: initialDetail }: { detail: ReceiptDetail }) {
   const router = useRouter();
   const [detail, setDetail] = useState<ReceiptDetail>(initialDetail);
   const [format, setFormat] = useState<"a4" | "a5_harp" | "thermal" | "delivery">("a4");
+  const [docTitle, setDocTitle] = useState<(typeof INVOICE_TITLES)[number]>("Invoice");
   const [showDeliveryDlg, setShowDeliveryDlg] = useState(false);
   const { bill, lines, payments, settings } = detail;
   const shopProfile = (settings.shop_profile ?? {}) as Record<string, string>;
@@ -29,7 +32,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 rounded-xl border border-slate-200 bg-white p-8 shadow-xs print:border-0 print:p-0 print:shadow-none">
+    <div className="mx-auto max-w-3xl space-y-6 rounded-xl border border-slate-200 bg-white p-8 shadow-xs print:mx-0 print:w-full print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
       <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link href="/invoices" className="text-xs font-medium text-indigo-600 hover:underline">
           ← Back to Invoices &amp; AR
@@ -52,7 +55,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                 format === "a5_harp" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"
               }`}
             >
-              A5 Harp Invoice (Legacy)
+              A5 Invoice (Legacy)
             </button>
             <button
               type="button"
@@ -73,6 +76,22 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
               Delivery Note (送貨單)
             </button>
           </div>
+          {format !== "delivery" ? (
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs">
+              {INVOICE_TITLES.map((titleOption) => (
+                <button
+                  key={titleOption}
+                  type="button"
+                  onClick={() => setDocTitle(titleOption)}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    docTitle === titleOption ? "bg-indigo-700 text-white" : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {titleOption}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => setShowDeliveryDlg(true)}
@@ -80,13 +99,13 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           >
             編輯送貨日期/地址
           </button>
-          <PrintButton />
+          <PrintButton documentTitle={bill.invoiceNo} />
         </div>
       </div>
 
       {format === "delivery" ? (
         <div
-          className="mx-auto w-[148mm] min-h-[210mm] border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:border-0"
+          className="mx-auto w-[148mm] min-h-[210mm] border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:min-h-0 print:w-full print:max-w-[148mm] print:border-0 print:p-0"
           style={{ fontFamily: "'Times New Roman', serif" }}
         >
           <div className="text-center text-[24pt] font-normal leading-tight">Delivery Note</div>
@@ -118,6 +137,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                     <td className="py-1.5">
                       <div>{l.nameEn || l.nameZh}</div>
                       {l.colorName ? <div>{l.colorName}</div> : null}
+                      {l.sizeName && l.sizeName !== "-" ? <div>{l.sizeName}</div> : null}
                       {l.notes ? <div className="whitespace-pre-wrap">{l.notes}</div> : null}
                       <div>S/N : {l.serialNo || ""}</div>
                     </td>
@@ -158,16 +178,16 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
         </div>
       ) : format === "thermal" ? (
         <div className="rounded-lg bg-slate-100 p-4 print:bg-white print:p-0">
-          <ReceiptPreview detail={detail} />
+          <ReceiptPreview detail={detail} docTitle={docTitle} />
         </div>
       ) : format === "a5_harp" ? (
         <div
-          className="mx-auto w-[148mm] min-h-[210mm] border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:border-0"
+          className="mx-auto w-[148mm] min-h-[210mm] border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:min-h-0 print:w-full print:max-w-[148mm] print:border-0 print:p-0"
           style={{ fontFamily: "'Times New Roman', serif" }}
         >
           <div className="flex items-start justify-between border-b border-black pb-3">
             <div>
-              <div className="text-[24pt] font-normal leading-none">Harp Invoice</div>
+              <div className="text-[24pt] font-normal leading-none">{docTitle}</div>
               <div className="mt-1 text-[11pt] font-bold tracking-wider">HONG KONG HARP CENTRE LTD.</div>
               <div className="text-[9pt]">2016, 2/F, United Center, 95 Queensway, Admiralty, Hong Kong</div>
               <div className="text-[9pt]">www.hkHarpCentre.com · HongKongHarpCentre@gmail.com</div>
@@ -214,6 +234,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                         {l.nameEn || l.nameZh}
                         {l.colorName ? <span className="ml-1 text-[9pt] text-slate-600">({l.colorName})</span> : null}
                       </div>
+                      {l.sizeName && l.sizeName !== "-" ? <div className="text-[9pt] text-slate-700">{l.sizeName}</div> : null}
                       {l.serialNo ? <div className="font-mono text-[9pt]">S/N: {l.serialNo}</div> : null}
                       {l.notes ? <div className="whitespace-pre-wrap text-[9pt] text-slate-700">{l.notes}</div> : null}
                     </td>
@@ -268,7 +289,11 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             </div>
             <div className="text-right">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                {bill.docType === "SALES_INVOICE" ? "Sales Invoice" : "Sales Receipt"}
+                {docTitle === "Invoice"
+                  ? bill.docType === "SALES_INVOICE"
+                    ? "Sales Invoice"
+                    : "Sales Receipt"
+                  : docTitle}
               </div>
               <div className="mt-1 font-mono text-lg font-bold text-slate-900">{bill.invoiceNo}</div>
               <div className="text-xs text-slate-600">Issued: {bill.issuedAtIso.slice(0, 10)}</div>
@@ -310,8 +335,11 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                         {l.nameEn || l.nameZh}
                         {l.colorName ? <span className="ml-1 text-slate-500">({l.colorName})</span> : null}
                       </div>
+                      {l.sizeName && l.sizeName !== "-" ? (
+                        <div className="text-[11px] text-slate-600">{l.sizeName}</div>
+                      ) : null}
                       <div className="text-[11px] font-mono text-slate-500">
-                        {l.ubc ? `${l.ubc} (${l.sku})` : l.sku}
+                        {l.ubc || l.sku}
                       </div>
                       {l.serialNo ? <div className="text-[11px] font-mono text-slate-700">S/N: {l.serialNo}</div> : null}
                       {l.notes ? <div className="whitespace-pre-wrap text-[11px] text-slate-700">{l.notes}</div> : null}

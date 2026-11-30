@@ -179,6 +179,9 @@ export function BillQueryDialog({
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [previewLang, setPreviewLang] = useState<"TC" | "EN">("TC");
+  const [previewDocTitle, setPreviewDocTitle] = useState<
+    "Invoice" | "Harp Invoice" | "Rental Invoice" | "OnlineShop Order"
+  >("Invoice");
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const fetchSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
@@ -910,7 +913,22 @@ export function BillQueryDialog({
               <button
                 type="button"
                 title="列印預覽"
-                onClick={() => window.print()}
+                onClick={() => {
+                  const invNo = detail?.bill.invoiceNo;
+                  if (!invNo) {
+                    window.print();
+                    return;
+                  }
+                  const prevTitle = document.title;
+                  document.title = invNo;
+                  const restore = () => {
+                    document.title = prevTitle;
+                    window.removeEventListener("afterprint", restore);
+                  };
+                  window.addEventListener("afterprint", restore);
+                  window.print();
+                  setTimeout(restore, 2000);
+                }}
                 className="flex w-10 flex-col items-center border border-[#808080] bg-[#ece9d8] py-1 text-[10px] leading-tight hover:bg-white"
               >
                 <LegacyIcon name="print" className="h-4 w-4" />
@@ -923,6 +941,31 @@ export function BillQueryDialog({
               ref={previewScrollRef}
               className="flex-1 overflow-y-auto bg-white p-2 text-black shadow-inner"
             >
+              {tab !== "unprocessed" ? (
+                <div className="mb-1.5 flex flex-wrap gap-1 border-b border-[#d4d0c8] pb-1.5">
+                  {(
+                    [
+                      ["Invoice", "Invoice"],
+                      ["Harp Invoice", "Harp"],
+                      ["Rental Invoice", "Rental"],
+                      ["OnlineShop Order", "Online"],
+                    ] as const
+                  ).map(([val, shortLabel]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPreviewDocTitle(val)}
+                      className={`border px-1.5 py-0.5 text-[10px] ${
+                        previewDocTitle === val
+                          ? "border-[#0a246a] bg-[#316ac5] font-bold text-white"
+                          : "border-[#aca899] bg-[#ece9d8] text-black hover:bg-white"
+                      }`}
+                    >
+                      {shortLabel}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {detailLoading ? (
                 <div className="py-12 text-center text-[#666]">載入單據明細中...</div>
               ) : detail ? (
@@ -930,6 +973,7 @@ export function BillQueryDialog({
                   detail={detail}
                   deliveryNoteMode={tab === "unprocessed"}
                   lang={previewLang}
+                  docTitle={previewDocTitle}
                 />
               ) : (
                 <div className="py-12 text-center text-[#666]">請選擇單據以檢視明細</div>
@@ -1765,6 +1809,7 @@ export function BillQueryDialog({
                 detail={detail}
                 deliveryNoteMode={tab === "unprocessed"}
                 lang={previewLang}
+                docTitle={previewDocTitle}
               />
             </div>,
             document.body,
