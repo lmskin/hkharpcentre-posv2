@@ -110,7 +110,7 @@ type TenderChoice = "OCTOPUS" | "CASH" | "UNPAID_INVOICE" | TenderCode;
 const OFFLINE_QUEUE_KEY = "hkharp_offline_bills_v2";
 
 /** Legacy CashierFolder1 octave/sub-folder tab captions (decrypted CustomerData BBGroup*). */
-const LEGACY_BBG_TABS: Record<string, Record<number, string>> = {
+export const LEGACY_BBG_TABS: Record<string, Record<number, string>> = {
   BBG_1: { 0: "Top", 1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th" },
   BBG_5: { 0: "Others" },
   BBG_6: { 0: "Top", 1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th" },
@@ -130,17 +130,19 @@ const LEGACY_BBG_TABS: Record<string, Record<number, string>> = {
   BBG_22: { 0: "5th", 1: "6th" },
 };
 
-function getMinFtForMenu(menu: PosMenuGroup | undefined): number {
+export function getMinFtForMenu(menu: PosMenuGroup | undefined): number {
   if (!menu || menu.buttons.length === 0) return 0;
   return Math.min(...menu.buttons.map((b) => b.ft ?? 0));
 }
 
-/** Tender row captured from the VB6 方法 panel (支付寶 legacy label = MasterCard PM=3). */
+/** Tender row captured from the VB6 方法 panel + first-class Alipay / WeChat Pay tenders. */
 const TENDERS: ReadonlyArray<{ key: TenderChoice; zh: string }> = [
   { key: "CASH", zh: "現金" },
   { key: "OCTOPUS", zh: "八達通" },
   { key: "VISA", zh: "Visa" },
-  { key: "MASTERCARD", zh: "支付寶" },
+  { key: "MASTERCARD", zh: "MasterCard" },
+  { key: "ALIPAY", zh: "支付寶" },
+  { key: "WECHAT_PAY", zh: "WeChat Pay" },
   { key: "UNIONPAY", zh: "銀聯" },
   { key: "BANK_XFER", zh: "Bank Transfer" },
   { key: "AMEX", zh: "AE" },
@@ -1203,45 +1205,60 @@ export function PosClassicClient({
     setShowBillQuery(false);
   }
 
-  function addSplitPayment() {
-    if (remainingDue <= 0) return;
-    if (selectedTender === "UNPAID_INVOICE") {
-      setStatusMessage("掛單不可加入部分收款清單，請選其他付款方式或直接完成開票");
+  function handlePartialOrDepositPayment() {
+    if (cart.length === 0 || remainingDue <= 0) return;
+    const raw = entryBuffer.trim();
+    if (!raw) {
+      setPay2Amount(String(remainingDue));
+      setShowPayMethod2(true);
       return;
     }
-    const rawAmt = entryBuffer.trim() ? Number(entryBuffer) : remainingDue;
+    const rawAmt = Number(raw);
     if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
-      setStatusMessage("請輸入有效的部分付款金額");
+      setStatusMessage("請輸入有效的落訂／部分付款金額");
       return;
     }
-    if (selectedTender !== "CASH" && rawAmt > remainingDue + 0.001) {
+    const depTender = (selectedTender === "UNPAID_INVOICE" ? "CASH" : selectedTender) as TenderCode;
+    if (depTender !== "CASH" && rawAmt > remainingDue + 0.001) {
       setStatusMessage(`非現金付款不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
       return;
     }
-    if (selectedTender === "OCTOPUS" && !octopusApprovedInfo) {
+    if (depTender === "OCTOPUS" && !octopusApprovedInfo) {
       showLegacyMsg("101");
       return;
     }
-    const appliedAmt = Math.min(rawAmt, remainingDue);
+    const appliedAmt = Math.min(Number(rawAmt.toFixed(2)), remainingDue);
     setAppliedSplits((prev) => [
       ...prev,
       {
         id: `sp-${Date.now()}-${prev.length}`,
-        tenderCode: selectedTender as TenderCode,
-        amountHkd: Number(appliedAmt.toFixed(2)),
+        tenderCode: depTender,
+        amountHkd: appliedAmt,
         approvalCode: approvalCode.trim() || undefined,
         cardLast4: cardLast4.length === 4 ? cardLast4 : undefined,
-        octopusCardId: selectedTender === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
-        octopusDeviceId: selectedTender === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
-        octopusRemainingHkd: selectedTender === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
-        remarks: selectedTender === "CASH" && rawAmt > appliedAmt ? `Cash tendered ${rawAmt}` : undefined,
+        octopusCardId: depTender === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
+        octopusDeviceId: depTender === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
+        octopusRemainingHkd: depTender === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
+        remarks:
+          depTender === "CASH" && rawAmt > appliedAmt
+            ? `Cash tendered ${rawAmt}`
+            : !depositTargetInvoice
+              ? "Deposit / partial payment"
+              : undefined,
       },
     ]);
     setEntryBuffer("");
     setApprovalCode("");
     setCardLast4("");
     setOctopusApprovedInfo(null);
-    setStatusMessage(`已加入 ${selectedTender} ${formatHkd(appliedAmt)}`);
+    if (!depositTargetInvoice && remainingDue - appliedAmt > 0.005) {
+      setSelectedTender("UNPAID_INVOICE");
+      setStatusMessage(
+        `已加入 ${depTender} ${formatHkd(appliedAmt)}（按「完成」可留尾數落訂，或揀選第二付款方式付清餘額）`,
+      );
+    } else {
+      setStatusMessage(`已加入 ${depTender} ${formatHkd(appliedAmt)}`);
+    }
   }
 
   async function openCashDrawerNoSale() {
@@ -2626,7 +2643,7 @@ export function PosClassicClient({
                           onClick={() => setShowDepositManagerNo(editingInvoiceNo)}
                           className="border border-[#0a246a] bg-[#dbeafe] px-2 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-white"
                         >
-                          改訂 / 取消訂
+                          加訂/改訂/取消訂
                         </button>
                       ) : null}
                     </div>
@@ -2840,62 +2857,13 @@ export function PosClassicClient({
                       ))}
                       <button
                         type="button"
-                        onClick={addSplitPayment}
+                        onClick={handlePartialOrDepositPayment}
                         disabled={remainingDue <= 0 || cart.length === 0}
-                        className="ml-auto border border-[#7f9db9] bg-[#fff8dc] px-2 py-0.5 text-[11px] text-black hover:bg-[#ffefb5] disabled:opacity-40"
+                        className="ml-auto border border-[#7f9db9] bg-[#fff8dc] px-2.5 py-0.5 text-[11px] font-bold text-black hover:bg-[#ffefb5] disabled:opacity-40"
                       >
-                        加入部分付款 (付款二)
+                        落訂 / 部分付款 (付款二)
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPay2Amount(String(remainingDue));
-                          setShowPayMethod2(true);
-                        }}
-                        className="border border-[#7f9db9] bg-[#f0f0f0] px-2 py-0.5 text-[11px] text-black hover:bg-[#e5e1d5]"
-                      >
-                        付款二
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const rawAmt = entryBuffer.trim() ? Number(entryBuffer) : 0;
-                          if (rawAmt > 0 && rawAmt <= remainingDue) {
-                            const depTender = (selectedTender === "UNPAID_INVOICE" ? "CASH" : selectedTender) as TenderCode;
-                            if (depTender === "OCTOPUS" && !octopusApprovedInfo) {
-                              showLegacyMsg("101");
-                              return;
-                            }
-                            setAppliedSplits((prev) => [
-                              ...prev,
-                              {
-                                id: `sp-${Date.now()}-${prev.length}`,
-                                tenderCode: depTender,
-                                amountHkd: Number(rawAmt.toFixed(2)),
-                                approvalCode: approvalCode.trim() || undefined,
-                                cardLast4: cardLast4.length === 4 ? cardLast4 : undefined,
-                                remarks: "Deposit payment",
-                              },
-                            ]);
-                            setEntryBuffer("");
-                            setApprovalCode("");
-                            setCardLast4("");
-                            setSelectedTender("UNPAID_INVOICE");
-                            setStatusMessage(`已加入訂金 ${depTender} ${formatHkd(rawAmt)}（其餘尚欠保留作落訂）`);
-                            return;
-                          }
-                          setSelectedTender("UNPAID_INVOICE");
-                          if (depositMode === "NONE") setDepositMode("CASH");
-                        }}
-                        className={`border border-[#7f9db9] px-2 py-0.5 text-[11px] text-black ${
-                          selectedTender === "UNPAID_INVOICE" && (depositMode !== "NONE" || appliedSplits.length > 0)
-                            ? "bg-[#316ac5] font-bold text-white"
-                            : "bg-[#f0f0f0] hover:bg-[#e5e1d5]"
-                        }`}
-                      >
-                        落訂
-                      </button>
-                      {(depositTargetInvoice || (editingInvoiceNo && editingExistingPaidHkd > 0)) ? (
+                      {(depositTargetInvoice || editingInvoiceNo) ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -2903,9 +2871,9 @@ export function PosClassicClient({
                               depositTargetInvoice?.invoiceNo ?? editingInvoiceNo!,
                             )
                           }
-                          className="border border-[#8b0000] bg-[#fff0f0] px-2 py-0.5 text-[11px] font-bold text-[#8b0000] hover:bg-white"
+                          className="border border-[#0a246a] bg-[#dbeafe] px-2 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-white"
                         >
-                          改訂 / 取消訂
+                          加訂/改訂/取消訂
                         </button>
                       ) : null}
                     </div>
@@ -3392,9 +3360,9 @@ export function PosClassicClient({
             </div>
           ) : null}
 
-          {tenderMode && (["VISA", "MASTERCARD", "UNIONPAY", "AMEX"] as TenderChoice[]).includes(selectedTender) ? (
+          {tenderMode && (["VISA", "MASTERCARD", "UNIONPAY", "AMEX", "ALIPAY", "WECHAT_PAY"] as TenderChoice[]).includes(selectedTender) ? (
             <div className="border-t border-[#aca899] bg-[#eef4ff] p-2 text-[12px] text-black">
-              <div className="font-bold">信用卡（獨立終端機）</div>
+              <div className="font-bold">信用卡 / 電子錢包（獨立終端機）</div>
               <div className="mt-1 flex items-center gap-2">
                 <label>
                   批核碼
@@ -3439,9 +3407,15 @@ export function PosClassicClient({
                   >
                     <option value="NONE">無訂金</option>
                     <option value="CASH">現金</option>
+                    <option value="OCTOPUS">八達通</option>
                     <option value="VISA">Visa</option>
                     <option value="MASTERCARD">MasterCard</option>
+                    <option value="ALIPAY">支付寶</option>
+                    <option value="WECHAT_PAY">WeChat Pay</option>
+                    <option value="UNIONPAY">銀聯</option>
                     <option value="BANK_XFER">Bank Transfer</option>
+                    <option value="AMEX">AE</option>
+                    <option value="CHEQUE">Cheque</option>
                   </select>
                 </label>
                 <label>
@@ -3656,7 +3630,16 @@ export function PosClassicClient({
         <BillQueryDialog onClose={() => setShowBillQuery(false)} onLoad={loadQueriedBill} />
       ) : null}
 
-      {officeTxnType ? <OfficeTxnPanel initialType={officeTxnType} products={products} onSearch={runProductSearch} onClose={() => setOfficeTxnType(null)} /> : null}
+      {officeTxnType ? (
+        <OfficeTxnPanel
+          initialType={officeTxnType}
+          products={products}
+          menus={menus}
+          staffLabel={session ? `${session.legacyId} ${session.displayName}` : "5002 Morris"}
+          onSearch={runProductSearch}
+          onClose={() => setOfficeTxnType(null)}
+        />
+      ) : null}
       {activeReport === "hourly" ? <HourlyReport onClose={() => setActiveReport(null)} /> : null}
       {activeReport === "items" ? <ItemReport onClose={() => setActiveReport(null)} /> : null}
       {activeReport === "history" ? <HistoryReport onClose={() => setActiveReport(null)} /> : null}
@@ -3836,34 +3819,45 @@ export function PosClassicClient({
             <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2">
               <button
                 type="button"
-                disabled={remainingDue <= 0 || cart.length === 0 || selectedTender === "UNPAID_INVOICE"}
+                disabled={remainingDue <= 0 || cart.length === 0}
                 onClick={() => {
                   const rawAmt = Number(pay2Amount || remainingDue);
                   if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
-                    setStatusMessage("請輸入有效的第二付款金額");
+                    setStatusMessage("請輸入有效的落訂／第二付款金額");
                     return;
                   }
-                  if (selectedTender !== "CASH" && rawAmt > remainingDue + 0.001) {
+                  const depTender = (selectedTender === "UNPAID_INVOICE" ? "CASH" : selectedTender) as TenderCode;
+                  if (depTender !== "CASH" && rawAmt > remainingDue + 0.001) {
                     setStatusMessage(`非現金付款不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
                     return;
                   }
-                  if (selectedTender === "OCTOPUS" && !octopusApprovedInfo) {
+                  if (depTender === "OCTOPUS" && !octopusApprovedInfo) {
                     showLegacyMsg("101");
                     return;
                   }
-                  const appliedAmt = Math.min(rawAmt, remainingDue);
+                  const appliedAmt = Math.min(Number(rawAmt.toFixed(2)), remainingDue);
                   setAppliedSplits((prev) => [
                     ...prev,
                     {
                       id: `sp-${Date.now()}-${prev.length}`,
-                      tenderCode: selectedTender as TenderCode,
-                      amountHkd: Number(appliedAmt.toFixed(2)),
+                      tenderCode: depTender,
+                      amountHkd: appliedAmt,
                       approvalCode: approvalCode.trim() || undefined,
                       cardLast4: cardLast4.length === 4 ? cardLast4 : undefined,
+                      octopusCardId: depTender === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
+                      octopusDeviceId: depTender === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
+                      octopusRemainingHkd: depTender === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
                     },
                   ]);
                   setShowPayMethod2(false);
-                  setStatusMessage(`已加入付款二 ${selectedTender} ${formatHkd(appliedAmt)}`);
+                  if (!depositTargetInvoice && remainingDue - appliedAmt > 0.005) {
+                    setSelectedTender("UNPAID_INVOICE");
+                    setStatusMessage(
+                      `已加入 ${depTender} ${formatHkd(appliedAmt)}（按「完成」可留尾數落訂，或揀選第二付款方式付清餘額）`,
+                    );
+                  } else {
+                    setStatusMessage(`已加入付款二 ${depTender} ${formatHkd(appliedAmt)}`);
+                  }
                 }}
                 className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1 disabled:opacity-40"
               >

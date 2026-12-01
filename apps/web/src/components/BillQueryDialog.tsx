@@ -1551,7 +1551,7 @@ export function BillQueryDialog({
                       }}
                       className="px-2 py-1.5 text-left font-bold text-[#8b0000] hover:bg-[#316ac5] hover:text-white disabled:opacity-40"
                     >
-                      落訂 / 改訂 / 取消訂
+                      加訂/改訂/取消訂
                     </button>
                     <button
                       type="button"

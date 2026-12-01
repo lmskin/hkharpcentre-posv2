@@ -788,6 +788,8 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
             <option value="BANK_XFER">BANK_XFER 轉帳</option>
             <option value="AMEX">AMEX AE</option>
             <option value="CHEQUE">CHEQUE 支票</option>
+            <option value="ALIPAY">ALIPAY 支付寶</option>
+            <option value="WECHAT_PAY">WECHAT_PAY</option>
           </select>
         )}
         <AutoSuggestInput

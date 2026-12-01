@@ -24,6 +24,8 @@ export const TenderCodeSchema = z.enum([
   "BANK_XFER",   // Legacy PM=5 (Bank transfer settlement for issued invoices / orders)
   "AMEX",        // Legacy PM=6 (Standalone bank card terminal)
   "CHEQUE",      // Legacy PM=7 (Cheque settlement)
+  "ALIPAY",      // Alipay (支付寶)
+  "WECHAT_PAY",  // WeChat Pay
 ]);
 export type TenderCode = z.infer<typeof TenderCodeSchema>;
 

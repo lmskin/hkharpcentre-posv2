@@ -3,9 +3,15 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { OfficeTxnPanel } from "@/components/OfficeTxnPanel";
-import type { PosProduct } from "@/components/PosRegisterClient";
+import type { PosMenuGroup, PosProduct } from "@/components/PosRegisterClient";
 
-export function OfficeTransactionClient() {
+export function OfficeTransactionClient({
+  menus = [],
+  staffLabel = "5002 Morris",
+}: {
+  menus?: PosMenuGroup[];
+  staffLabel?: string;
+}) {
   const router = useRouter();
   const [products, setProducts] = useState<PosProduct[]>([]);
 
@@ -25,6 +31,8 @@ export function OfficeTransactionClient() {
       <OfficeTxnPanel
         initialType="GOODS_RECEIPT"
         products={products}
+        menus={menus}
+        staffLabel={staffLabel}
         onSearch={search}
         onClose={() => router.push("/")}
       />

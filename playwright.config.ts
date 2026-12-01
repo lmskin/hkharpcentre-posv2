@@ -1,7 +1,11 @@
+import fs from "node:fs";
 import { defineConfig } from "@playwright/test";
 import { loadRootDotEnv } from "./e2e/helpers/env";
 
 const dotEnv = loadRootDotEnv();
+const e2ePort = process.env.E2E_PORT ?? "3100";
+const useSystemChrome =
+  process.platform === "win32" || fs.existsSync("/opt/google/chrome/chrome");
 
 const webServerEnv: Record<string, string> = {
   ...Object.fromEntries(
@@ -12,7 +16,7 @@ const webServerEnv: Record<string, string> = {
   MIGRATE_DATABASE_URL: dotEnv.MIGRATE_DATABASE_URL ?? dotEnv.DATABASE_URL ?? "",
   HARDWARE_BRIDGE_URL: "http://127.0.0.1:17889",
   HARDWARE_BRIDGE_TOKEN: "e2e-bridge-token",
-  PORT: "3100",
+  PORT: e2ePort,
 };
 
 export default defineConfig({
@@ -25,8 +29,8 @@ export default defineConfig({
   },
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:3100",
-    channel: "chrome",
+    baseURL: `http://127.0.0.1:${e2ePort}`,
+    channel: useSystemChrome ? "chrome" : undefined,
     headless: true,
     viewport: { width: 1366, height: 860 },
     acceptDownloads: true,
@@ -43,8 +47,8 @@ export default defineConfig({
       },
     },
     {
-      command: "node ./node_modules/next/dist/bin/next start apps/web -p 3100",
-      url: "http://127.0.0.1:3100/api/health",
+      command: `node ./node_modules/next/dist/bin/next start apps/web -p ${e2ePort}`,
+      url: `http://127.0.0.1:${e2ePort}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
       env: webServerEnv,

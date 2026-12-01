@@ -1,7 +1,20 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { describe, it, expect } from "vitest";
 import { mapLegacyPayMethod } from "./pay-method-map";
 import { classifyLegacyInvoiceArState } from "./invoice-ar-link";
 import { getDefaultLegacyConfig, querySqlcmdJson } from "./mssql-read";
+
+const execFileAsync = promisify(execFile);
+
+async function canReachLocalSqlcmd(): Promise<boolean> {
+  try {
+    await execFileAsync("sqlcmd", ["-?"], { timeout: 3_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 describe("V47 pay_method mapping", () => {
   it("maps PM=3 authoritatively to MASTERCARD and retires PM=8 dlybal", () => {
@@ -46,6 +59,7 @@ describe("V47 invoice AR classification", () => {
   });
 
   it("reads lossless Traditional Chinese Big5 rows via sqlcmd FOR JSON PATH (-y 0)", async () => {
+    if (!(await canReachLocalSqlcmd())) return;
     const cfg = getDefaultLegacyConfig();
     const rows = await querySqlcmdJson<{ KY: number; zh: string; en: string }>(
       cfg.server,
@@ -58,6 +72,7 @@ describe("V47 invoice AR classification", () => {
   });
 
   it("preserves exact datetime strings across large multi-chunk sqlcmd FOR JSON results", async () => {
+    if (!(await canReachLocalSqlcmd())) return;
     const cfg = getDefaultLegacyConfig();
     const rows = await querySqlcmdJson<{ RL: string; HK_STR: string }>(
       cfg.server,

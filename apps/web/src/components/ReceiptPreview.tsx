@@ -130,6 +130,13 @@ export function ReceiptPreview({
   });
   const totalQty = detail.lines.filter((l) => !l.cancelled).reduce((s, l) => s + l.quantity, 0);
   const docLabels = isEn ? DOC_LABELS_EN : DOC_LABELS_TC;
+  const isCancelled =
+    ["cancelled", "voided"].includes((bill.status ?? "").toLowerCase()) ||
+    bill.paymentStatus === "voided";
+  const isFullPaid =
+    !isCancelled &&
+    (bill.paymentStatus === "paid" ||
+      (bill.balanceDueHkd <= 0.005 && (bill.paidAmountHkd > 0 || bill.status !== "held")));
 
   return (
     <div
@@ -254,9 +261,11 @@ export function ReceiptPreview({
             ? bill.deliveryStatus === "delivered"
               ? isEn ? "** Delivered **" : "** 已收 **"
               : isEn ? "** Pending **" : "** 待送 **"
-            : bill.balanceDueHkd <= 0 && bill.status !== "held"
-              ? isEn ? "** Paid in Full **" : "** 全數付清 **"
-              : isEn ? "** On Hold / Deposit **" : "** 留單 **"}
+            : isCancelled
+              ? isEn ? "** Cancelled **" : "** 已取消 **"
+              : isFullPaid
+                ? isEn ? "** Paid in Full **" : "** 全數付清 **"
+                : isEn ? "** On Hold / Deposit **" : "** 留單 **"}
         </span>
         <span>
           {isEn ? "Qty: " : "數量: "}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import type { TenderCode } from "@hkharp/contracts";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 
@@ -33,9 +34,7 @@ export function InvoiceSettlementClient({
   const [statusFilter, setStatusFilter] = useState<"open" | "paid" | "all">("open");
   const [searchQ, setSearchQ] = useState("");
   const [selectedNo, setSelectedNo] = useState<string>(initialInvoices[0]?.invoiceNo ?? "");
-  const [tenderCode, setTenderCode] = useState<
-    "BANK_XFER" | "CHEQUE" | "CASH" | "VISA" | "MASTERCARD" | "UNIONPAY" | "AMEX"
-  >("BANK_XFER");
+  const [tenderCode, setTenderCode] = useState<TenderCode>("BANK_XFER");
   const [amountInput, setAmountInput] = useState<string>("");
   const [referenceNo, setReferenceNo] = useState<string>("");
   const [feedback, setFeedback] = useState<string>("");
@@ -217,11 +216,7 @@ export function InvoiceSettlementClient({
                 <label className="block text-xs font-medium text-slate-600">Settlement Tender</label>
                 <select
                   value={tenderCode}
-                  onChange={(e) =>
-                    setTenderCode(
-                      e.target.value as "BANK_XFER" | "CHEQUE" | "CASH" | "VISA" | "MASTERCARD" | "UNIONPAY" | "AMEX",
-                    )
-                  }
+                  onChange={(e) => setTenderCode(e.target.value as TenderCode)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="BANK_XFER">Bank Transfer (PM=5)</option>
@@ -230,6 +225,8 @@ export function InvoiceSettlementClient({
                   <option value="MASTERCARD">MasterCard Standalone (PM=3)</option>
                   <option value="UNIONPAY">UnionPay Standalone (PM=4)</option>
                   <option value="AMEX">AMEX Standalone (PM=6)</option>
+                  <option value="ALIPAY">支付寶 (Alipay)</option>
+                  <option value="WECHAT_PAY">WeChat Pay</option>
                   <option value="CASH">Cash (PM=0)</option>
                 </select>
               </div>

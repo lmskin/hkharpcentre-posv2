@@ -25,12 +25,7 @@ const printedReceipts: Array<{ requestId: string; invoiceNo: string; lines: stri
 
 function setCors(req: IncomingMessage, res: ServerResponse) {
   const origin = req.headers.origin ?? "http://127.0.0.1:3100";
-  if (
-    origin === "http://127.0.0.1:3100" ||
-    origin === "http://localhost:3100" ||
-    origin === "http://127.0.0.1:3501" ||
-    origin === "http://localhost:3501"
-  ) {
+  if (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   }
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Bridge-Token");

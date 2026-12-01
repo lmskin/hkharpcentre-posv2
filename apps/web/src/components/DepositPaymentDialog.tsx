@@ -14,6 +14,8 @@ const DEPOSIT_TENDERS: ReadonlyArray<{ code: TenderCode; label: string }> = [
   { code: "AMEX", label: "AE" },
   { code: "MASTERCARD", label: "MasterCard" },
   { code: "CHEQUE", label: "Cheque" },
+  { code: "ALIPAY", label: "支付寶" },
+  { code: "WECHAT_PAY", label: "WeChat Pay" },
 ];
 
 export function DepositPaymentDialog({

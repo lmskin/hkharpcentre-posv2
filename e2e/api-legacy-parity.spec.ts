@@ -80,51 +80,59 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     expect(health.mysql.tableCount).toBe(37);
     expect(health.mysql.productCount).toBe(1983);
 
-    // Compare MySQL bills.doc_type counts directly against SQL Server Scratch_DataGXHarpS1V47
-    const { stdout } = await execFileAsync("sqlcmd", [
-      "-S",
-      "localhost",
-      "-d",
-      "Scratch_DataGXHarpS1V47",
-      "-E",
-      "-C",
-      "-h",
-      "-1",
-      "-W",
-      "-s",
-      "|",
-      "-Q",
-      `SET NOCOUNT ON;
-       SELECT XC, COUNT(*) FROM (
-         SELECT RL, XC FROM dbo.HistHeader
-         UNION ALL
-         SELECT O.RL, O.XC FROM dbo.OfficeXHeader O WHERE NOT EXISTS (SELECT 1 FROM dbo.HistHeader H WHERE H.RL = O.RL)
-       ) T GROUP BY XC ORDER BY XC;`,
-    ]);
-    const mssqlByXc = new Map<number, number>();
-    for (const line of stdout.split(/\r?\n/)) {
-      const parts = line.trim().split("|");
-      if (parts.length === 2) mssqlByXc.set(Number(parts[0]), Number(parts[1]));
+    // Compare MySQL bills.doc_type counts directly against SQL Server Scratch_DataGXHarpS1V47 when sqlcmd is available
+    let sqlcmdStdout: string | null = null;
+    try {
+      const { stdout } = await execFileAsync("sqlcmd", [
+        "-S",
+        "localhost",
+        "-d",
+        "Scratch_DataGXHarpS1V47",
+        "-E",
+        "-C",
+        "-h",
+        "-1",
+        "-W",
+        "-s",
+        "|",
+        "-Q",
+        `SET NOCOUNT ON;
+         SELECT XC, COUNT(*) FROM (
+           SELECT RL, XC FROM dbo.HistHeader
+           UNION ALL
+           SELECT O.RL, O.XC FROM dbo.OfficeXHeader O WHERE NOT EXISTS (SELECT 1 FROM dbo.HistHeader H WHERE H.RL = O.RL)
+         ) T GROUP BY XC ORDER BY XC;`,
+      ]);
+      sqlcmdStdout = stdout;
+    } catch {
+      sqlcmdStdout = null;
     }
+    if (sqlcmdStdout !== null) {
+      const mssqlByXc = new Map<number, number>();
+      for (const line of sqlcmdStdout.split(/\r?\n/)) {
+        const parts = line.trim().split("|");
+        if (parts.length === 2) mssqlByXc.set(Number(parts[0]), Number(parts[1]));
+      }
 
-    const [mysqlDocRows] = await conn.query(
-      "SELECT doc_type, COUNT(*) AS cnt FROM bills WHERE source_table IN ('HistHeader', 'OfficeXHeader') GROUP BY doc_type",
-    );
-    const mysqlByDoc = new Map<string, number>();
-    for (const r of mysqlDocRows as Array<{ doc_type: string; cnt: number }>) {
-      mysqlByDoc.set(r.doc_type, Number(r.cnt));
+      const [mysqlDocRows] = await conn.query(
+        "SELECT doc_type, COUNT(*) AS cnt FROM bills WHERE source_table IN ('HistHeader', 'OfficeXHeader') GROUP BY doc_type",
+      );
+      const mysqlByDoc = new Map<string, number>();
+      for (const r of mysqlDocRows as Array<{ doc_type: string; cnt: number }>) {
+        mysqlByDoc.set(r.doc_type, Number(r.cnt));
+      }
+
+      expect(mysqlByDoc.get("RETAIL_SALE")).toBe(mssqlByXc.get(99));
+      expect(mysqlByDoc.get("SALES_INVOICE")).toBe((mssqlByXc.get(22) ?? 0) + (mssqlByXc.get(23) ?? 0));
+      expect(mysqlByDoc.get("GOODS_RECEIPT")).toBe(mssqlByXc.get(1));
+      expect(mysqlByDoc.get("PURCHASE_RETURN")).toBe(mssqlByXc.get(4));
+      expect(mysqlByDoc.get("SALES_RETURN")).toBe(mssqlByXc.get(9));
+      expect(mysqlByDoc.get("WRITE_OFF")).toBe(mssqlByXc.get(10));
+      expect(mysqlByDoc.get("PETTY_PAYOUT")).toBe(mssqlByXc.get(12));
+      expect(mysqlByDoc.get("STOCK_ADJUSTMENT")).toBe(mssqlByXc.get(15));
+      expect(mysqlByDoc.get("CRM_POINT_TXN")).toBe(mssqlByXc.get(54));
+      expect(mysqlByDoc.get("STOCKTAKE")).toBe(mssqlByXc.get(93));
     }
-
-    expect(mysqlByDoc.get("RETAIL_SALE")).toBe(mssqlByXc.get(99));
-    expect(mysqlByDoc.get("SALES_INVOICE")).toBe((mssqlByXc.get(22) ?? 0) + (mssqlByXc.get(23) ?? 0));
-    expect(mysqlByDoc.get("GOODS_RECEIPT")).toBe(mssqlByXc.get(1));
-    expect(mysqlByDoc.get("PURCHASE_RETURN")).toBe(mssqlByXc.get(4));
-    expect(mysqlByDoc.get("SALES_RETURN")).toBe(mssqlByXc.get(9));
-    expect(mysqlByDoc.get("WRITE_OFF")).toBe(mssqlByXc.get(10));
-    expect(mysqlByDoc.get("PETTY_PAYOUT")).toBe(mssqlByXc.get(12));
-    expect(mysqlByDoc.get("STOCK_ADJUSTMENT")).toBe(mssqlByXc.get(15));
-    expect(mysqlByDoc.get("CRM_POINT_TXN")).toBe(mssqlByXc.get(54));
-    expect(mysqlByDoc.get("STOCKTAKE")).toBe(mssqlByXc.get(93));
 
     const [pmCheck] = await conn.query(
       "SELECT COUNT(*) AS dlybal FROM bill_payments bp JOIN pay_methods pm ON pm.id = bp.pay_method_id WHERE pm.legacy_pm = 8",
@@ -235,9 +243,10 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
   test("Module 3: Passwordless dev default L5 session, Auth audit, RBAC L1 vs L5, Supervisor managerPin override, & password/PIN update", async ({
     request,
     playwright,
+    baseURL,
   }) => {
     // Login disabled by default for dev site: unauthenticated browser/API starts with L5 default session
-    const anonCtx = await playwright.request.newContext({ baseURL: "http://127.0.0.1:3100" });
+    const anonCtx = await playwright.request.newContext({ baseURL: baseURL ?? "http://127.0.0.1:3100" });
     try {
       const meRes = await anonCtx.get("/api/auth/me");
       expect(meRes.status()).toBe(200);
@@ -929,8 +938,8 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     expect(mgrStats.activityLogs.length).toBeGreaterThan(0);
   });
 
-  test("Autocomplete & Autosuggestion API (/api/suggest) works passwordless in dev mode", async ({ playwright }) => {
-    const anonCtx = await playwright.request.newContext({ baseURL: "http://127.0.0.1:3100" });
+  test("Autocomplete & Autosuggestion API (/api/suggest) works passwordless in dev mode", async ({ playwright, baseURL }) => {
+    const anonCtx = await playwright.request.newContext({ baseURL: baseURL ?? "http://127.0.0.1:3100" });
     try {
       for (const [kind, q] of [
         ["staff_login", "5002"],

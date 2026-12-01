@@ -64,6 +64,8 @@ const TENDER_COLS = [
   ["BANK_XFER", "轉帳"],
   ["AMEX", "AE"],
   ["CHEQUE", "支票"],
+  ["ALIPAY", "支付寶"],
+  ["WECHAT_PAY", "WeChat"],
 ] as const;
 
 export function HourlyReportPanel({

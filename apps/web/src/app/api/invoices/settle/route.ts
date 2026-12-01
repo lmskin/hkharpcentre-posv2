@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SettleInvoiceInputSchema } from "@hkharp/contracts";
+import { SettleInvoiceInputSchema, TenderCodeSchema } from "@hkharp/contracts";
 import { settleInvoicePayment, type InvoiceState } from "@hkharp/domain";
 import { z } from "zod";
 
@@ -16,16 +16,7 @@ const SettleBodySchema = SettleInvoiceInputSchema.extend({
     paidAtIso: z.string().optional(),
     payments: z.array(
       z.object({
-        tenderCode: z.enum([
-          "CASH",
-          "OCTOPUS",
-          "VISA",
-          "MASTERCARD",
-          "UNIONPAY",
-          "BANK_XFER",
-          "AMEX",
-          "CHEQUE",
-        ]),
+        tenderCode: TenderCodeSchema,
         amountHkd: z.number(),
         paidAtIso: z.string(),
         referenceNo: z.string().optional(),

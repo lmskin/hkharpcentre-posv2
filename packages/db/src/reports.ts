@@ -17,6 +17,8 @@ const TENDER_LABELS: Readonly<Record<string, { zh: string; pm: number }>> = {
   BANK_XFER: { zh: "Bank Transfer", pm: 5 },
   AMEX: { zh: "AE", pm: 6 },
   CHEQUE: { zh: "Cheque", pm: 7 },
+  ALIPAY: { zh: "支付寶", pm: 9 },
+  WECHAT_PAY: { zh: "WeChat Pay", pm: 10 },
 };
 
 const DOC_TYPE_META: Readonly<Record<string, { zh: string; xc: number }>> = {
@@ -61,6 +63,8 @@ function emptyTenderBreakdown(): Record<string, number> {
     BANK_XFER: 0,
     AMEX: 0,
     CHEQUE: 0,
+    ALIPAY: 0,
+    WECHAT_PAY: 0,
   };
 }
 
@@ -726,7 +730,7 @@ export async function getHistoricalSalesReport(
         ${pBucket.expr} AS period_key,
         COALESCE(SUM(CASE WHEN bp.tender_code = 'CASH' THEN (CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END) ELSE 0 END), 0) AS cash_amt,
         COALESCE(SUM(CASE WHEN bp.tender_code = 'OCTOPUS' THEN (CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END) ELSE 0 END), 0) AS octopus_amt,
-        COALESCE(SUM(CASE WHEN bp.tender_code IN ('VISA', 'MASTERCARD', 'UNIONPAY', 'AMEX') THEN (CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END) ELSE 0 END), 0) AS card_amt,
+        COALESCE(SUM(CASE WHEN bp.tender_code IN ('VISA', 'MASTERCARD', 'UNIONPAY', 'AMEX', 'ALIPAY', 'WECHAT_PAY') THEN (CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END) ELSE 0 END), 0) AS card_amt,
         COALESCE(SUM(CASE WHEN bp.tender_code IN ('BANK_XFER', 'CHEQUE') THEN (CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END) ELSE 0 END), 0) AS bank_cheque_amt
       FROM bill_payments bp
       INNER JOIN bills b ON b.id = bp.bill_id

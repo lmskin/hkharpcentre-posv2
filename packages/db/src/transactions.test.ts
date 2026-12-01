@@ -11,7 +11,9 @@ import { billSequences, bills } from "./schema/sales-ar";
 import { stockMovements } from "./schema/stock-ops";
 
 function loadRootEnvForTests() {
-  const envPath = path.resolve(__dirname, "../../../.env");
+  const dotEnvPath = path.resolve(__dirname, "../../../.env");
+  const fallbackEnvPath = path.resolve(__dirname, "../../../env");
+  const envPath = fs.existsSync(dotEnvPath) ? dotEnvPath : fallbackEnvPath;
   if (!fs.existsSync(envPath)) return;
   for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
     const trimmed = line.trim();

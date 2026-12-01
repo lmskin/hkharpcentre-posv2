@@ -38,6 +38,196 @@ const OFFICE_ONLY_DOC_TYPES: BillDocType[] = [
 ];
 const NO_STOCK_DOC_TYPES: BillDocType[] = ["PETTY_PAYOUT", "CRM_POINT_TXN"];
 
+async function resolveOrEnsurePayMethodId(tx: DbTransaction, tenderCode: TenderCode): Promise<number> {
+  const [pmRow] = await tx.select().from(payMethods).where(eq(payMethods.code, tenderCode)).limit(1);
+  if (pmRow) return pmRow.id;
+  if (tenderCode === "ALIPAY" || tenderCode === "WECHAT_PAY") {
+    const nameZh = tenderCode === "ALIPAY" ? "支付寶" : "WeChat Pay";
+    const nameEn = tenderCode === "ALIPAY" ? "Alipay" : "WeChat Pay";
+    await tx
+      .insert(payMethods)
+      .values({
+        legacyPm: null,
+        code: tenderCode,
+        mode: "credit_card_standalone",
+        nameZh,
+        nameEn,
+        active: true,
+      })
+      .onDuplicateKeyUpdate({ set: { nameZh, nameEn, active: true } });
+    const [inserted] = await tx.select().from(payMethods).where(eq(payMethods.code, tenderCode)).limit(1);
+    if (inserted) return inserted.id;
+  }
+  throw new Error(`Unsupported tender code: ${tenderCode}`);
+}
+
+async function applyStockAndCrmForBillLinesInTx(
+  tx: DbTransaction,
+  params: {
+    billId: number;
+    invoiceNo: string;
+    shopId: number;
+    docType: BillDocType;
+    customerId: number | null;
+    lines: Array<{
+      productId: number | null;
+      sku: string;
+      categoryC1: number;
+      quantity: number;
+      unitPriceHkd: number;
+      lineTotalHkd: number;
+      excludeFromCrmBonus?: boolean;
+    }>;
+    now: Date;
+    auditSuffix: string;
+  },
+) {
+  if (params.customerId) {
+    const existingLedger = await tx
+      .select({ id: crmPointLedger.id })
+      .from(crmPointLedger)
+      .where(eq(crmPointLedger.billId, params.billId))
+      .limit(1);
+    if (existingLedger.length === 0) {
+      const custRows = await tx
+        .select({ id: customers.id, pointsBalance: customers.pointsBalance })
+        .from(customers)
+        .where(eq(customers.id, params.customerId))
+        .for("update");
+      const customerPoints = custRows[0]?.pointsBalance ?? 0;
+      const crm = calculateCrmPoints(
+        params.lines.map((l) => ({
+          sku: l.sku,
+          categoryC1: l.categoryC1,
+          quantity: l.quantity,
+          lineNetAmountHkd: l.lineTotalHkd,
+          excludeFromCrmBonus: Boolean(l.excludeFromCrmBonus),
+        })),
+        customerPoints,
+      );
+      if (!crm.redemptionAllowed) {
+        throw new Error(crm.redemptionError ?? "Insufficient CRM points");
+      }
+      if (crm.netPointDelta !== 0) {
+        await tx.insert(crmPointLedger).values({
+          customerId: params.customerId,
+          billId: params.billId,
+          ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
+          deltaPoints: crm.netPointDelta,
+          reason: `Bill ${params.invoiceNo} ${params.auditSuffix} (earn +${crm.earnedPoints}, redeem -${crm.redeemedPoints})`,
+        });
+        await tx
+          .update(customers)
+          .set({ pointsBalance: sql`${customers.pointsBalance} + ${crm.netPointDelta}` })
+          .where(eq(customers.id, params.customerId));
+      }
+    }
+  }
+
+  if (!NO_STOCK_DOC_TYPES.includes(params.docType)) {
+    const existingMovements = await tx
+      .select({ id: stockMovements.id })
+      .from(stockMovements)
+      .where(eq(stockMovements.billId, params.billId))
+      .limit(1);
+    if (existingMovements.length === 0) {
+      const { xc } = prefixForDocType(params.docType);
+      for (const l of params.lines) {
+        if (!l.productId) continue;
+        let sign = -1;
+        let moveType = "SALE";
+        if (params.docType === "SALES_RETURN") { sign = 1; moveType = "RETURN"; }
+        else if (params.docType === "GOODS_RECEIPT") { sign = 1; moveType = "PURCHASE_IN"; }
+        else if (params.docType === "PURCHASE_RETURN") { sign = -1; moveType = "PURCHASE_RETURN"; }
+        else if (params.docType === "STOCK_TRANSFER_OUT") { sign = -1; moveType = "TRANSFER_OUT"; }
+        else if (params.docType === "STOCK_TRANSFER_IN") { sign = 1; moveType = "TRANSFER_IN"; }
+        else if (params.docType === "WRITE_OFF") { sign = -1; moveType = "WRITE_OFF"; }
+        else if (params.docType === "STOCK_ADJUSTMENT") { sign = 1; moveType = "ADJUST"; }
+        else if (params.docType === "STOCKTAKE") { sign = 1; moveType = "STOCKTAKE"; }
+
+        const delta = sign * l.quantity;
+        const balRows = await tx
+          .select()
+          .from(stockBalances)
+          .where(and(eq(stockBalances.shopId, params.shopId), eq(stockBalances.productId, l.productId)))
+          .for("update");
+        const currentQty = Number(balRows[0]?.onHandQty ?? 0);
+        const currentCost = Number(balRows[0]?.movingAvgCost ?? 0);
+        const nextQty = currentQty + delta;
+        if (balRows.length === 0) {
+          await tx.insert(stockBalances).values({
+            shopId: params.shopId,
+            productId: l.productId,
+            onHandQty: nextQty.toFixed(4),
+            movingAvgCost: currentCost.toFixed(4),
+          });
+        } else {
+          await tx
+            .update(stockBalances)
+            .set({ onHandQty: nextQty.toFixed(4), updatedAt: params.now })
+            .where(eq(stockBalances.id, balRows[0]!.id));
+        }
+        await tx.insert(stockMovements).values({
+          shopId: params.shopId,
+          productId: l.productId,
+          billId: params.billId,
+          movementType: moveType,
+          legacyXc: xc,
+          onHandDelta: delta.toFixed(4),
+          unitCost: currentCost.toFixed(4),
+          movingAvgCostAfter: currentCost.toFixed(4),
+        });
+      }
+    }
+  }
+}
+
+async function promoteHeldBillOnPaymentInTx(
+  tx: DbTransaction,
+  bill: typeof bills.$inferSelect,
+  now: Date,
+) {
+  if (bill.status !== "held") return;
+  const rows = await tx
+    .select({
+      productId: billLines.productId,
+      sku: billLines.sku,
+      categoryC1: billLines.categoryC1,
+      quantity: billLines.quantity,
+      unitPrice: billLines.unitPrice,
+      lineTotal: billLines.lineTotal,
+      cancelled: billLines.cancelled,
+      legacyDk: billLines.legacyDk,
+      excludeFromCrmBonus: products.excludeFromCrmBonus,
+    })
+    .from(billLines)
+    .leftJoin(products, eq(products.id, billLines.productId))
+    .where(eq(billLines.billId, bill.id));
+
+  const activeLines = rows
+    .filter((r) => !r.cancelled && r.legacyDk > 0)
+    .map((r) => ({
+      productId: r.productId,
+      sku: r.sku,
+      categoryC1: r.categoryC1,
+      quantity: Number(r.quantity),
+      unitPriceHkd: Number(r.unitPrice),
+      lineTotalHkd: Number(r.lineTotal),
+      excludeFromCrmBonus: Boolean(r.excludeFromCrmBonus),
+    }));
+
+  await applyStockAndCrmForBillLinesInTx(tx, {
+    billId: bill.id,
+    invoiceNo: bill.invoiceNo,
+    shopId: bill.shopId,
+    docType: bill.docType as BillDocType,
+    customerId: bill.customerId,
+    lines: activeLines,
+    now,
+    auditSuffix: "promoted from held",
+  });
+}
+
 export function calculateVoidStockDelta(docType: string, quantity: number, originalDelta?: number): number {
   if (docType === "STOCK_ADJUSTMENT" || docType === "STOCKTAKE") {
     if (originalDelta === undefined) throw new Error("Original stock adjustment movement is required for void");
@@ -380,16 +570,10 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
     }
 
     if (input.initialPayments.length > 0) {
-      const pmRows = await tx.select().from(payMethods);
-      const pmIdByCode = new Map(pmRows.map((p) => [p.code, p.id]));
-
       for (let i = 0; i < input.initialPayments.length; i++) {
         const rawPmt = input.initialPayments[i]!;
         const applied = invoiceState.payments[i]!;
-        const payMethodId = pmIdByCode.get(rawPmt.tenderCode);
-        if (!payMethodId) {
-          throw new Error(`Unsupported tender code: ${rawPmt.tenderCode}`);
-        }
+        const payMethodId = await resolveOrEnsurePayMethodId(tx, rawPmt.tenderCode);
 
         const paidDateObj = rawPmt.paidAtIso ? new Date(rawPmt.paidAtIso) : now;
         const pmtBusinessDate = rawPmt.paidAtIso
@@ -607,20 +791,12 @@ export async function settleInvoiceArTx(
       },
     );
 
-    const [pmRow] = await tx
-      .select()
-      .from(payMethods)
-      .where(eq(payMethods.code, input.payment.tenderCode))
-      .limit(1);
-
-    if (!pmRow) {
-      throw new Error(`Unsupported tender code ${input.payment.tenderCode}`);
-    }
+    const payMethodId = await resolveOrEnsurePayMethodId(tx, input.payment.tenderCode);
 
     const appliedAmt = updatedState.payments[0]!.amountHkd;
     await tx.insert(billPayments).values({
       billId: row.id,
-      payMethodId: pmRow.id,
+      payMethodId,
       clientIdempotencyKey: input.payment.clientIdempotencyKey,
       staffId: input.staffId,
       tenderCode: input.payment.tenderCode,
@@ -636,9 +812,15 @@ export async function settleInvoiceArTx(
       voided: false,
     });
 
+    const promotedFromHeld = row.status === "held" && (updatedState.paidAmountHkd > 0 || updatedState.paymentStatus === "paid");
+    if (promotedFromHeld) {
+      await promoteHeldBillOnPaymentInTx(tx, row, paidDate);
+    }
+
     await tx
       .update(bills)
       .set({
+        status: promotedFromHeld ? "completed" : row.status,
         paymentStatus: updatedState.paymentStatus,
         paidAmount: updatedState.paidAmountHkd.toFixed(4),
         balanceDue: updatedState.balanceDueHkd.toFixed(4),
@@ -805,18 +987,13 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
 
     let newlyPaidHkd = 0;
     if (!isHeld && input.initialPayments.length > 0) {
-      const pmRows = await tx.select().from(payMethods);
-      const pmIdByCode = new Map(pmRows.map((p) => [p.code, p.id]));
       for (let i = 0; i < input.initialPayments.length; i++) {
         const rawPmt = input.initialPayments[i]!;
         const remainingBefore = Math.max(0, roundToCents(totals.netAmountHkd - existingPaidHkd - newlyPaidHkd));
         const appliedAmt = roundToCents(Math.min(rawPmt.amountHkd, remainingBefore > 0 ? remainingBefore : rawPmt.amountHkd));
         if (appliedAmt <= 0) continue;
 
-        const payMethodId = pmIdByCode.get(rawPmt.tenderCode);
-        if (!payMethodId) {
-          throw new Error(`Unsupported tender code: ${rawPmt.tenderCode}`);
-        }
+        const payMethodId = await resolveOrEnsurePayMethodId(tx, rawPmt.tenderCode);
         const paidDateObj = rawPmt.paidAtIso ? new Date(rawPmt.paidAtIso) : now;
         const pmtBusinessDate = rawPmt.paidAtIso ? formatHktBusinessDate(paidDateObj) : oldBill.businessDate;
 
@@ -1094,9 +1271,15 @@ async function recalculateBillPaymentTotalsInTx(
   const paymentStatus: "unpaid" | "partial" | "paid" =
     balanceDueHkd <= 0.005 ? "paid" : paidAmountHkd > 0 ? "partial" : "unpaid";
 
+  const promotedFromHeld = bill.status === "held" && (paidAmountHkd > 0 || paymentStatus === "paid");
+  if (promotedFromHeld) {
+    await promoteHeldBillOnPaymentInTx(tx, bill, now);
+  }
+
   await tx
     .update(bills)
     .set({
+      status: promotedFromHeld ? "completed" : bill.status,
       paymentStatus,
       paidAmount: paidAmountHkd.toFixed(4),
       balanceDue: balanceDueHkd.toFixed(4),
@@ -1167,13 +1350,12 @@ export async function updateInvoicePaymentTx(
       throw new Error(`Total paid cannot exceed net amount HK$${Number(bill.netAmount).toFixed(2)}`);
     }
 
-    const [pmRow] = await tx.select().from(payMethods).where(eq(payMethods.code, input.tenderCode)).limit(1);
-    if (!pmRow) throw new Error(`Unsupported tender code ${input.tenderCode}`);
+    const payMethodId = await resolveOrEnsurePayMethodId(tx, input.tenderCode);
 
     await tx
       .update(billPayments)
       .set({
-        payMethodId: pmRow.id,
+        payMethodId,
         tenderCode: input.tenderCode,
         amount: nextAmt.toFixed(4),
         remarks: input.remarks !== undefined ? input.remarks || null : pmtRows[0]!.remarks,

@@ -133,6 +133,18 @@ async function main() {
       );
     }
 
+    // 5. Seed first-class Alipay & WeChat Pay payment methods
+    const eWalletPayMethods = [
+      { code: "ALIPAY", nameZh: "支付寶", nameEn: "Alipay" },
+      { code: "WECHAT_PAY", nameZh: "WeChat Pay", nameEn: "WeChat Pay" },
+    ];
+    for (const pm of eWalletPayMethods) {
+      await pool.query(
+        "INSERT INTO pay_methods (legacy_pm, code, mode, name_zh, name_en, active) VALUES (NULL, ?, 'credit_card_standalone', ?, ?, 1) ON DUPLICATE KEY UPDATE name_zh = VALUES(name_zh), name_en = VALUES(name_en), active = 1",
+        [pm.code, pm.nameZh, pm.nameEn],
+      );
+    }
+
     const [permCnt] = await db.select({ c: sql<number>`COUNT(*)` }).from(rolePermissions);
     const [seqCnt] = await db.select({ c: sql<number>`COUNT(*)` }).from(billSequences);
     const [setCnt] = await db.select({ c: sql<number>`COUNT(*)` }).from(appSettings);

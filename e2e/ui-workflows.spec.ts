@@ -89,10 +89,10 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: /方法/ }).click();
     await page.getByRole("button", { name: /現金/ }).click();
     await page.getByPlaceholder("條碼", { exact: true }).fill("100");
-    await page.getByRole("button", { name: /加入部分付款/ }).click();
+    await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     await expect(page.getByText("HK$126.00").first()).toBeVisible();
 
-    await page.getByRole("button", { name: "支付寶", exact: true }).click();
+    await page.getByRole("button", { name: "MasterCard", exact: true }).click();
     await page.getByLabel("批核碼").fill("AUTH88");
     await page.getByLabel("卡號尾四位").fill("4321");
     await page.locator('button[title="完成"]').click();
@@ -104,7 +104,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     await okDialog.getByRole("button", { name: "收據預覽" }).click();
     await page.waitForURL("**/invoices/**/print");
-    await expect(page.getByText("210810")).toBeVisible();
+    await expect(page.getByText("HCCD0061")).toBeVisible();
     await expect(page.getByText("MASTERCARD")).toBeVisible();
   });
 
@@ -786,8 +786,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="下一筆"]').click();
     await expect(page.locator("tbody tr", { hasText: "930100" })).toHaveClass(/bg-\[#316ac5\]/);
 
-    // 付款2 modal check before clearing
-    await page.getByRole("button", { name: "付款二", exact: true }).click();
+    // 付款2 modal check before clearing (click 落訂 / 部分付款 (付款二) with empty LCD opens 付款2 modal)
+    await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     const pay2Dlg = page.getByRole("dialog", { name: "付款2" });
     await expect(pay2Dlg).toBeVisible();
     await expect(pay2Dlg.getByText("銷售額")).toBeVisible();
@@ -1237,10 +1237,10 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: "取消項目" }).click();
     await expect(cartRows).toHaveCount(1);
 
-    // 3. First deposit $40 via keypad + 落訂 button -> 完成
+    // 3. First deposit $40 via keypad + 落訂 / 部分付款 (付款二) -> 完成
     await page.getByRole("button", { name: /方法/ }).click();
     await page.getByTestId("keypad-lcd").fill("40");
-    await page.getByRole("button", { name: "落訂", exact: true }).click();
+    await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     await expect(page.getByText(/尚欠餘額：\s*HK\$30\.00/).first()).toBeVisible();
     await page.locator('button[title="完成"]').click();
 
@@ -1254,7 +1254,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(okDlg).toContainText("HK$30.00");
     await okDlg.getByRole("button", { name: "離開" }).click();
 
-    // 4. Second partial deposit $20 via 加訂 + 加入部分付款 (付款二) -> leaves $10 remaining (NOT full paid!)
+    // 4. Second partial deposit $20 via 加訂 + 落訂 / 部分付款 (付款二) -> leaves $10 remaining (NOT full paid!)
     await page.locator('button[title="查單"]').first().click();
     const qDlg = page.getByRole("dialog", { name: "查單" });
     await expect(qDlg).toBeVisible();
@@ -1263,7 +1263,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
 
     await page.getByTestId("keypad-lcd").fill("20");
-    await page.getByRole("button", { name: "加入部分付款 (付款二)" }).click();
+    await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     await expect(page.getByText(/尚欠餘額：\s*HK\$10\.00/).first()).toBeVisible();
     await page.locator('button[title="完成"]').click();
     await expect(okDlg).toBeVisible();
@@ -1277,7 +1277,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(qDlg).toBeVisible();
     await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
     await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
-    await qDlg.getByRole("button", { name: "落訂 / 改訂 / 取消訂", exact: true }).click();
+    await qDlg.getByRole("button", { name: "加訂/改訂/取消訂", exact: true }).click();
 
     const depDlg = page.getByRole("dialog", { name: "付款 / 落訂管理" });
     await expect(depDlg).toBeVisible();
@@ -1355,10 +1355,12 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     // 1. Create a deposit order for HCSNG001 (has sizeName) + 210810 (different ubc vs sku)
     await enterBarcodeOnPos(page, "HCSNG001"); // $70
+    await expect(page.locator("table").first().locator("tbody tr", { hasText: "HCSNG001" })).toBeVisible();
     await enterBarcodeOnPos(page, "210810");   // $113 -> total $183
+    await expect(page.locator("table").first().locator("tbody tr", { hasText: "210810" })).toBeVisible();
     await page.getByRole("button", { name: /方法/ }).click();
     await page.getByTestId("keypad-lcd").fill("50");
-    await page.getByRole("button", { name: "落訂", exact: true }).click();
+    await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     await page.locator('button[title="完成"]').click();
 
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
@@ -1375,7 +1377,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
       return j.invoices?.length ?? 0;
     });
 
-    // 2. Open 查單 -> 加訂 / 續付尾數 -> 改訂 / 取消訂 -> add 2 deposits -> 離開 -> 重選 -> 保留原單並離開加訂 (NO duplicate bill!)
+    // 2. Open 查單 -> 加訂 / 續付尾數 -> 加訂/改訂/取消訂 -> add 2 deposits -> 離開 -> 重選 -> 保留原單並離開加訂 (NO duplicate bill!)
     await page.locator('button[title="查單"]').first().click();
     const qDlg = page.getByRole("dialog", { name: "查單" });
     await expect(qDlg).toBeVisible();
@@ -1384,7 +1386,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
 
     await expect(page.getByTestId("deposit-topup-banner")).toContainText(invoiceNo);
-    await page.getByRole("button", { name: "改訂 / 取消訂", exact: true }).click();
+    await page.getByRole("button", { name: "加訂/改訂/取消訂", exact: true }).click();
     const depDlg = page.getByRole("dialog", { name: "付款 / 落訂管理" });
     await expect(depDlg).toBeVisible();
     await depDlg.getByRole("button", { name: "Bank Transfer", exact: true }).click();
@@ -1504,5 +1506,104 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await officeDlg.getByRole("button", { name: "完成" }).click();
     await expect(officeDlg.getByText(/已完成並落庫/)).toBeVisible();
     await officeDlg.getByRole("button", { name: "離開" }).click();
+  });
+
+  test("UI 15: Reviewer 20261201 — Unified Deposit/Split Button, 加訂/改訂/取消訂, Alipay & WeChat Pay, Held->Full-Paid 全數付清, & Legacy String Quick-Pick 報銷", async ({
+    page,
+  }) => {
+    await openCashierHome(page);
+
+    // 1. Combined tender bar button & e-wallets (MasterCard, 支付寶, WeChat Pay)
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByRole("button", { name: /方法/ }).click();
+    await expect(page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "加入部分付款 (付款二)", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "付款二", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "落訂", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "MasterCard", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "支付寶", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "WeChat Pay", exact: true })).toBeVisible();
+
+    // 2. Create a held bill (擱置本單) -> verify 查單 shows ** 留單 ** initially
+    await page.locator('button[title="重選"]').click();
+    const holdDlg = page.getByRole("dialog", { name: "擱置 / 取消功能" });
+    await expect(holdDlg).toBeVisible();
+    await holdDlg.getByRole("button", { name: "擱置本單", exact: true }).click();
+    await expect(page.getByText(/暫停單 .* 已儲存/)).toBeVisible();
+    const statusText = await page.getByText(/暫停單 .* 已儲存/).innerText();
+    const heldMatch = statusText.match(/POS-\d+-\d+/);
+    expect(heldMatch).not.toBeNull();
+    const heldInvoiceNo = heldMatch![0];
+
+    await page.locator('button[title="查單"]').first().click();
+    const qDlg = page.getByRole("dialog", { name: "查單" });
+    await expect(qDlg).toBeVisible();
+    await qDlg.getByRole("button", { name: "暫停單", exact: true }).click();
+    await qDlg.locator("tbody tr", { hasText: heldInvoiceNo }).first().click();
+    const printPortal = page.locator("#bill-query-print-sheet");
+    await expect(printPortal).toContainText("** 留單 **");
+
+    // 3. Load via 加訂 / 續付尾數 -> verify blue button is renamed to 加訂/改訂/取消訂 -> open DepositPaymentDialog
+    await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
+    await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
+    await expect(page.getByTestId("deposit-topup-banner")).toContainText(heldInvoiceNo);
+    const depositMgrBtn = page.getByRole("button", { name: "加訂/改訂/取消訂", exact: true });
+    await expect(depositMgrBtn).toBeVisible();
+    await depositMgrBtn.click();
+
+    const depDlg = page.getByRole("dialog", { name: "付款 / 落訂管理" });
+    await expect(depDlg).toBeVisible();
+    await expect(depDlg.getByRole("button", { name: "支付寶", exact: true })).toBeVisible();
+    await expect(depDlg.getByRole("button", { name: "WeChat Pay", exact: true })).toBeVisible();
+
+    // Add partial HK$50 via 支付寶 (ALIPAY), then settle remaining HK$63 via WeChat Pay (WECHAT_PAY)
+    await depDlg.getByRole("button", { name: "支付寶", exact: true }).click();
+    await depDlg.locator('input[name="depositEditAmount"]').fill("50");
+    await depDlg.locator('input[name="depositEditRemarks"]').fill("Alipay deposit");
+    await depDlg.getByRole("button", { name: "確定訂金" }).click();
+    await expect(depDlg.getByTestId("deposit-dlg-paid")).toHaveText("HK$50.00");
+    await expect(depDlg.getByTestId("deposit-dlg-balance")).toHaveText("HK$63.00");
+
+    await depDlg.getByRole("button", { name: "WeChat Pay", exact: true }).click();
+    await depDlg.getByRole("button", { name: "尾數付款" }).click();
+    await expect(depDlg.getByTestId("deposit-dlg-paid")).toHaveText("HK$113.00");
+    await expect(depDlg.getByTestId("deposit-dlg-balance")).toHaveText("HK$0.00");
+    await expect(depDlg).toContainText("支付寶");
+    await expect(depDlg).toContainText("WeChat Pay");
+    await depDlg.getByRole("button", { name: "離開" }).click();
+
+    // Exit 加訂模式 cleanly without duplicating
+    await page.getByTestId("deposit-topup-banner").getByRole("button", { name: "離開加訂" }).click();
+
+    // 4. Re-open 查單 on the formerly-held, now full-paid bill -> MUST show ** 全數付清 ** (and ** Paid in Full ** in EN)
+    await page.locator('button[title="查單"]').first().click();
+    await expect(qDlg).toBeVisible();
+    await qDlg.getByRole("button", { name: "所有單", exact: true }).click();
+    await qDlg.locator("tbody tr", { hasText: heldInvoiceNo }).first().click();
+    await expect(printPortal).toContainText("** 全數付清 **");
+    await expect(printPortal).not.toContainText("** 留單 **");
+    await expect(printPortal).toContainText("ALIPAY");
+    await expect(printPortal).toContainText("WECHAT_PAY");
+    await qDlg.locator('button[title="語文切換"]').click();
+    await expect(printPortal).toContainText("** Paid in Full **");
+    await qDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    // 5. Legacy 報銷 (WRITE_OFF) screen with harp string category rail, octave sub-tabs, 5x5 string quick-pick, & keypad qty
+    await page.getByRole("button", { name: /其他交易/ }).click();
+    await page.getByRole("button", { name: "報銷", exact: true }).click();
+    const officeDlg = page.getByRole("dialog", { name: "其他交易" });
+    await expect(officeDlg).toBeVisible();
+    await expect(officeDlg.getByTestId("writeoff-legacy-banner")).toHaveText("報銷");
+    await expect(officeDlg.getByRole("button", { name: "BOW BRAND PEDAL GUT", exact: true })).toBeVisible();
+    await expect(officeDlg.getByRole("button", { name: "Burgundy", exact: true })).toBeVisible();
+
+    await officeDlg.getByRole("button", { name: "1st", exact: true }).click();
+    await officeDlg.getByRole("button", { name: /1st Oct E - No\. 1/ }).click();
+    await officeDlg.getByTestId("writeoff-keypad-lcd").fill("2");
+    await officeDlg.getByRole("button", { name: /數量/ }).click();
+    await officeDlg.locator('input[name="officeNotes"]').fill("斷弦報銷測試");
+    await officeDlg.getByRole("button", { name: "完成", exact: true }).click();
+    await expect(officeDlg.getByText(/單據 WOF-.* 已完成並落庫/)).toBeVisible();
+    await officeDlg.getByRole("button", { name: "離開", exact: true }).click();
   });
 });
