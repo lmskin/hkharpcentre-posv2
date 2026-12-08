@@ -12,9 +12,13 @@ import {
   StockMovementMatrixView,
   StockValueView,
 } from "./LegacyStockAndLedgerViews";
+import { LegacyExcelReportsView } from "./LegacyExcelReportsView";
+import { LegacyDayEndPackView } from "./LegacyDayEndPackView";
 import { VB_FONT } from "./ReportShell";
 
 export type ReportCenterTab =
+  | "legacy_excel"
+  | "dayend_pack"
   | "hourly"
   | "shift"
   | "items"
@@ -37,6 +41,8 @@ interface StoreMeta {
 }
 
 const CENTER_TABS: Array<{ id: ReportCenterTab; label: string; code: string }> = [
+  { id: "legacy_excel", label: "舊版標準報表 (11份)", code: "POS330" },
+  { id: "dayend_pack", label: "每日埋數報表 (6份)", code: "POS330G" },
   { id: "hourly", label: "每日時飛 (時報)", code: "fmdhsales" },
   { id: "shift", label: "每日交更埋數", code: "fmshiftreport" },
   { id: "items", label: "項目銷售 (項報)", code: "listXDetail" },
@@ -111,6 +117,8 @@ export function LegacyReportCenter({
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">
+        {tab === "legacy_excel" ? <LegacyExcelReportsView shopLabel={shopLabel} categories={categories} /> : null}
+        {tab === "dayend_pack" ? <LegacyDayEndPackView shopLabel={shopLabel} /> : null}
         {tab === "hourly" ? <HourlyReportPanel embedded shopLabel={shopLabel} /> : null}
         {tab === "shift" ? <ShiftDayEndView shopLabel={shopLabel} /> : null}
         {tab === "items" ? <ItemReportPanel embedded shopLabel={shopLabel} categories={categories} /> : null}

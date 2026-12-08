@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import {
   currentBusinessDate,
-  downloadCsvFile,
+  downloadExcelFile,
   fmtAmt,
   fmtQty,
   reportBtn,
@@ -101,9 +101,9 @@ export function StockValueView({
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取存貨價值及呆貨報表"));
   }, [subView, categoryC1, q, positiveOnly, minDays, threshold, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    downloadCsvFile(`bos-stock-${subView}-${data.asOfDate}.csv`, [
+    downloadExcelFile(`bos-stock-${subView}-${data.asOfDate}.xlsx`, [
       [
         "條碼(BC)",
         "貨碼(UBC)",
@@ -219,8 +219,8 @@ export function StockValueView({
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽
@@ -416,9 +416,9 @@ export function StockMovementMatrixView({
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取存貨變動報表"));
   }, [fromDate, toDate, categoryC1, q, activeOnly, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    downloadCsvFile(`bos-movement-10407-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`bos-movement-10407-${fromDate}-${toDate}.xlsx`, [
       [
         "條碼(BC)",
         "貨品名稱",
@@ -498,8 +498,8 @@ export function StockMovementMatrixView({
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽
@@ -623,7 +623,7 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取查單及收款明細報表"));
   }, [fromDate, toDate, subView, docType, tenderCode, q, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
     if (subView === "headers") {
       const rows = (data.rows ?? []) as Array<{
@@ -643,7 +643,7 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
         status: string;
         notes: string;
       }>;
-      downloadCsvFile(`check-headers-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`check-headers-${fromDate}-${toDate}.xlsx`, [
         ["店舖", "機號", "單號", "類型", "營業日期", "時間", "客戶/對方", "職員", "單折前額", "折扣額", "實收金額", "已付", "尚欠餘額", "狀況", "備註"],
         ...rows.map((r) => [
           r.legacySn,
@@ -682,7 +682,7 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
         staffName: string;
         cancelled: boolean;
       }>;
-      downloadCsvFile(`check-lines-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`check-lines-${fromDate}-${toDate}.xlsx`, [
         ["營業日期", "時間", "單號", "類型", "項", "條碼", "貨名", "主分類", "數量", "單價", "折扣額", "實收共銀", "職員", "取消"],
         ...rows.map((r) => [
           r.businessDate,
@@ -717,7 +717,7 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
       staffName: string;
       remarks: string;
     }>;
-    downloadCsvFile(`check-payments-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`check-payments-${fromDate}-${toDate}.xlsx`, [
       ["營業日期", "時間", "單號", "客戶", "付款方式", "名稱", "實收金額", "批核碼", "尾四位", "參考編號", "職員", "備註"],
       ...rows.map((r) => [
         r.businessDate,
@@ -807,8 +807,8 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽
@@ -1220,7 +1220,7 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取其他交易及盤點報表"));
   }, [fromDate, toDate, subView, docType, q, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
     if (subView === "headers") {
       const rows = (data.rows ?? []) as Array<{
@@ -1237,7 +1237,7 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
         status: string;
         notes: string;
       }>;
-      downloadCsvFile(`office-headers-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`office-headers-${fromDate}-${toDate}.xlsx`, [
         ["單號", "XC", "交易類型", "營業日期", "時間", "交易對方/供應商", "職員", "共銀", "狀況", "備註"],
         ...rows.map((r) => [
           r.invoiceNo,
@@ -1270,7 +1270,7 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
         staffName: string;
         notes: string;
       }>;
-      downloadCsvFile(`office-lines-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`office-lines-${fromDate}-${toDate}.xlsx`, [
         ["日期", "單號", "XC", "項", "貨碼", "貨名", "數量", "單價", "共銀", "交易對方", "職員", "備註"],
         ...rows.map((r) => [
           r.businessDate,
@@ -1301,7 +1301,7 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
       diffQty: number;
       varianceValHkd: number;
     }>;
-    downloadCsvFile(`stocktake-list-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`stocktake-list-${fromDate}-${toDate}.xlsx`, [
       ["盤點單ID", "時間", "職員", "編碼(BC)", "貨碼(UBC)", "貨品名稱", "存貨量", "點實量", "相差數", "差異金額"],
       ...rows.map((r) => [
         r.stockTakeId,
@@ -1379,8 +1379,8 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽

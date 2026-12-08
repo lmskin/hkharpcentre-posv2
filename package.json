@@ -22,6 +22,7 @@
     "dev": "npm --workspace @hkharp/web run dev --",
     "db:generate": "npm --workspace @hkharp/db run db:generate",
     "db:migrate": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs packages/db/src/migrate.ts",
+    "db:backfill-reports": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs packages/db/src/backfill-legacy-reports.ts",
     "db:seed": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs packages/db/src/seed-operational.ts",
     "etl:audit": "npm --workspace @hkharp/etl run audit",
     "etl:migrate": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs packages/etl/src/migrate-v47.ts",

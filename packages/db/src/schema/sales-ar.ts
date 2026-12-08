@@ -61,6 +61,9 @@ export const bills = mysqlTable(
     balanceDue: decimal("balance_due", { precision: 18, scale: 4 }).notNull().default("0.0000"),
     issuedAt: datetime("issued_at").notNull().default(sql`CURRENT_TIMESTAMP`),
     paidAt: datetime("paid_at"),
+    fulfilledBusinessDate: varchar("fulfilled_business_date", { length: 10 }), // YYYY-MM-DD (HKT): completion/pickup date (BSD when CSTS=5)
+    pickupDate: varchar("pickup_date", { length: 10 }), // YYYY-MM-DD (HKT): explicit pickup/delivery completion date (PUD)
+    isDepositOrder: boolean("is_deposit_order").notNull().default(false),
     notes: varchar("notes", { length: 500 }),
   },
   (t) => [
@@ -68,6 +71,7 @@ export const bills = mysqlTable(
     uniqueIndex("uq_bills_invoice_no").on(t.invoiceNo),
     uniqueIndex("uq_bills_idempotency").on(t.clientIdempotencyKey),
     index("idx_bills_shop_bdate_status").on(t.shopId, t.businessDate, t.status),
+    index("idx_bills_shop_fulfilled").on(t.shopId, t.fulfilledBusinessDate, t.status),
     index("idx_bills_payment_ar").on(t.paymentStatus, t.balanceDue),
     index("idx_bills_customer").on(t.customerId, t.issuedAt),
   ],
@@ -103,18 +107,27 @@ export const billLines = mysqlTable(
   ],
 );
 
-export const deliveryOrders = mysqlTable("delivery_orders", {
-  id: int("id").primaryKey().autoincrement(),
-  billId: int("bill_id")
-    .notNull()
-    .references(() => bills.id, { onDelete: "cascade" }),
-  legacyOrl: varchar("legacy_orl", { length: 32 }),
-  scheduledDate: datetime("scheduled_date"),
-  recipientPhone: varchar("recipient_phone", { length: 60 }).notNull().default(""),
-  deliveryAddress: varchar("delivery_address", { length: 500 }).notNull().default(""),
-  deliveryStatus: varchar("delivery_status", { length: 24 }).notNull().default("pending"),
-  remarks: varchar("remarks", { length: 255 }),
-});
+export const deliveryOrders = mysqlTable(
+  "delivery_orders",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    billId: int("bill_id")
+      .notNull()
+      .references(() => bills.id, { onDelete: "cascade" }),
+    legacyOrl: varchar("legacy_orl", { length: 32 }),
+    deliveryNo: varchar("delivery_no", { length: 40 }),
+    scheduledDate: datetime("scheduled_date"),
+    deliveredDate: varchar("delivered_date", { length: 10 }),
+    recipientPhone: varchar("recipient_phone", { length: 60 }).notNull().default(""),
+    deliveryAddress: varchar("delivery_address", { length: 500 }).notNull().default(""),
+    addressLine1: varchar("address_line1", { length: 200 }).notNull().default(""),
+    addressLine2: varchar("address_line2", { length: 200 }).notNull().default(""),
+    addressLine3: varchar("address_line3", { length: 200 }).notNull().default(""),
+    deliveryStatus: varchar("delivery_status", { length: 24 }).notNull().default("pending"),
+    remarks: varchar("remarks", { length: 255 }),
+  },
+  (t) => [uniqueIndex("uq_delivery_orders_no").on(t.deliveryNo)],
+);
 
 export const pettyCashVouchers = mysqlTable("petty_cash_vouchers", {
   id: int("id").primaryKey().autoincrement(),

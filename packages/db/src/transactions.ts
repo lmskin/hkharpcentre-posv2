@@ -247,6 +247,33 @@ export function formatHktBusinessDate(date = new Date()): string {
   }).format(date);
 }
 
+/** Formats 19-char legacy V47 RL keys (e.g. R992609010110127547 -> R9901127547) matching legacy ByBill reports. */
+export function formatLegacyByBill(invoiceNo: string): string {
+  const trimmed = invoiceNo.trim();
+  if (/^[RT]\d{18}$/.test(trimmed)) {
+    return trimmed.slice(0, 3) + trimmed.slice(9, 11) + trimmed.slice(13);
+  }
+  return trimmed;
+}
+
+/** Splits a delivery address across up to 3 lines for legacy Delivery.xls columns. */
+export function splitDeliveryAddressLines(raw: string | null | undefined): [string, string, string] {
+  const cleaned = (raw ?? "").trim();
+  if (!cleaned) return ["", "", ""];
+  const parts = cleaned
+    .split(/\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    return [
+      parts[0]!.slice(0, 200),
+      (parts[1] ?? "").slice(0, 200),
+      parts.slice(2).join(", ").slice(0, 200),
+    ];
+  }
+  return [cleaned.slice(0, 200), "", ""];
+}
+
 function prefixForDocType(docType: BillDocType): { prefix: string; xc: number; xt: number; sd: number } {
   switch (docType) {
     case "SALES_INVOICE":
@@ -450,6 +477,22 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
     }
 
     const billStatus = isHeld ? ("held" as const) : ("completed" as const);
+    const isSalesDoc =
+      input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE" || input.docType === "SALES_RETURN";
+    const isDepositOrder =
+      isSalesDoc &&
+      (Boolean(input.createDeliveryOrder) ||
+        input.docType === "SALES_INVOICE" ||
+        (!isHeld && invoiceState.paymentStatus !== "paid"));
+    const fulfilledBusinessDate = isHeld
+      ? null
+      : input.createDeliveryOrder
+        ? null
+        : !isSalesDoc
+          ? businessDate
+          : !isDepositOrder || invoiceState.paymentStatus === "paid"
+            ? businessDate
+            : null;
     const billInsert = await tx.insert(bills).values({
       clientIdempotencyKey: input.clientIdempotencyKey,
       shopId: input.shopId,
@@ -473,6 +516,9 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       balanceDue: invoiceState.balanceDueHkd.toFixed(4),
       issuedAt: now,
       paidAt: !isHeld && invoiceState.paymentStatus === "paid" ? now : null,
+      fulfilledBusinessDate,
+      pickupDate: null,
+      isDepositOrder,
       notes: input.notes ?? null,
     });
     const billId = Number(billInsert[0].insertId);
@@ -556,11 +602,22 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         input.deliveryInfo?.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deliveryInfo.scheduledDate)
           ? new Date(`${input.deliveryInfo.scheduledDate}T00:00:00+08:00`)
           : null;
+      const rawAddr = (input.deliveryInfo?.deliveryAddress ?? "").trim().slice(0, 500);
+      const [addressLine1, addressLine2, addressLine3] = splitDeliveryAddressLines(rawAddr);
+      const deliveredDate =
+        input.deliveryInfo?.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deliveryInfo.scheduledDate)
+          ? input.deliveryInfo.scheduledDate
+          : businessDate;
       await tx.insert(deliveryOrders).values({
         billId,
+        deliveryNo: `DLY-${invoiceNo}`,
         scheduledDate,
+        deliveredDate,
         recipientPhone: (input.deliveryInfo?.recipientPhone ?? "").trim().slice(0, 60),
-        deliveryAddress: (input.deliveryInfo?.deliveryAddress ?? "").trim().slice(0, 500),
+        deliveryAddress: rawAddr,
+        addressLine1,
+        addressLine2,
+        addressLine3,
         deliveryStatus: "pending",
         remarks:
           (input.deliveryInfo?.remarks ?? (input.notes ? input.notes.slice(0, 255) : ""))
@@ -817,6 +874,23 @@ export async function settleInvoiceArTx(
       await promoteHeldBillOnPaymentInTx(tx, row, paidDate);
     }
 
+    const paidDateHkt = formatHktBusinessDate(paidDate);
+    const existingDeliveries = await tx
+      .select({ deliveryStatus: deliveryOrders.deliveryStatus })
+      .from(deliveryOrders)
+      .where(eq(deliveryOrders.billId, row.id))
+      .limit(1);
+    const hasPendingDelivery = Boolean(existingDeliveries[0] && existingDeliveries[0].deliveryStatus !== "delivered");
+    const nextIsDepositOrder = row.isDepositOrder || promotedFromHeld;
+    const nextFulfilledDate =
+      updatedState.paymentStatus === "paid" && !hasPendingDelivery
+        ? row.fulfilledBusinessDate ?? paidDateHkt
+        : row.fulfilledBusinessDate;
+    const nextPickupDate =
+      updatedState.paymentStatus === "paid" && !hasPendingDelivery && nextIsDepositOrder
+        ? row.pickupDate ?? paidDateHkt
+        : row.pickupDate;
+
     await tx
       .update(bills)
       .set({
@@ -825,6 +899,9 @@ export async function settleInvoiceArTx(
         paidAmount: updatedState.paidAmountHkd.toFixed(4),
         balanceDue: updatedState.balanceDueHkd.toFixed(4),
         paidAt: updatedState.paymentStatus === "paid" ? paidDate : row.paidAt,
+        isDepositOrder: nextIsDepositOrder,
+        fulfilledBusinessDate: nextFulfilledDate,
+        pickupDate: nextPickupDate,
       })
       .where(eq(bills.id, row.id));
 
@@ -1098,7 +1175,78 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       }),
     );
 
+    const existingDeliveryRows = await tx
+      .select()
+      .from(deliveryOrders)
+      .where(eq(deliveryOrders.billId, oldBill.id))
+      .limit(1);
+    const existingDelivery = existingDeliveryRows[0];
+
+    if (input.createDeliveryOrder) {
+      const scheduledDate = parseScheduledDate(input.deliveryInfo?.scheduledDate);
+      const phone = (input.deliveryInfo?.recipientPhone ?? "").trim().slice(0, 60);
+      const addr = (input.deliveryInfo?.deliveryAddress ?? "").trim().slice(0, 500);
+      const [line1, line2, line3] = splitDeliveryAddressLines(addr);
+      const dlyRemarks =
+        (input.deliveryInfo?.remarks ?? (input.notes ? input.notes.slice(0, 255) : ""))
+          .trim()
+          .slice(0, 255) || null;
+      if (existingDelivery) {
+        const nextAddr = input.deliveryInfo?.deliveryAddress !== undefined ? addr : existingDelivery.deliveryAddress;
+        const [u1, u2, u3] = splitDeliveryAddressLines(nextAddr);
+        await tx
+          .update(deliveryOrders)
+          .set({
+            deliveryNo: existingDelivery.deliveryNo ?? `DLY-${oldBill.invoiceNo}`,
+            scheduledDate: scheduledDate ?? existingDelivery.scheduledDate,
+            recipientPhone: input.deliveryInfo?.recipientPhone !== undefined ? phone : existingDelivery.recipientPhone,
+            deliveryAddress: nextAddr,
+            addressLine1: u1,
+            addressLine2: u2,
+            addressLine3: u3,
+            remarks: dlyRemarks ?? existingDelivery.remarks,
+          })
+          .where(eq(deliveryOrders.id, existingDelivery.id));
+      } else {
+        await tx.insert(deliveryOrders).values({
+          billId: oldBill.id,
+          deliveryNo: `DLY-${oldBill.invoiceNo}`,
+          scheduledDate,
+          deliveredDate: input.deliveryInfo?.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deliveryInfo.scheduledDate)
+            ? input.deliveryInfo.scheduledDate
+            : oldBill.businessDate,
+          recipientPhone: phone,
+          deliveryAddress: addr,
+          addressLine1: line1,
+          addressLine2: line2,
+          addressLine3: line3,
+          deliveryStatus: "pending",
+          remarks: dlyRemarks,
+        });
+      }
+    }
+
     const nextBillStatus = isHeld ? ("held" as const) : ("completed" as const);
+    const isSalesDoc =
+      input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE" || input.docType === "SALES_RETURN";
+    const hasDeliveryOrder = Boolean(input.createDeliveryOrder || existingDelivery);
+    const nextIsDepositOrder =
+      oldBill.isDepositOrder ||
+      (isSalesDoc && (hasDeliveryOrder || input.docType === "SALES_INVOICE" || (!isHeld && nextPaymentStatus !== "paid")));
+    const nextFulfilledDate = isHeld
+      ? null
+      : existingDelivery
+        ? existingDelivery.deliveryStatus === "delivered"
+          ? oldBill.fulfilledBusinessDate ?? oldBill.businessDate
+          : null
+        : input.createDeliveryOrder
+          ? null
+          : !isSalesDoc
+            ? oldBill.fulfilledBusinessDate ?? oldBill.businessDate
+            : nextPaymentStatus === "paid"
+              ? oldBill.fulfilledBusinessDate ?? oldBill.businessDate
+              : null;
+
     await tx
       .update(bills)
       .set({
@@ -1117,44 +1265,11 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         paidAmount: totalPaidHkd.toFixed(4),
         balanceDue: balanceDueHkd.toFixed(4),
         paidAt: !isHeld && nextPaymentStatus === "paid" ? oldBill.paidAt ?? now : null,
+        isDepositOrder: nextIsDepositOrder,
+        fulfilledBusinessDate: nextFulfilledDate,
         notes: input.notes ?? oldBill.notes ?? null,
       })
       .where(eq(bills.id, oldBill.id));
-
-    if (input.createDeliveryOrder) {
-      const existingDelivery = await tx
-        .select()
-        .from(deliveryOrders)
-        .where(eq(deliveryOrders.billId, oldBill.id))
-        .limit(1);
-      const scheduledDate = parseScheduledDate(input.deliveryInfo?.scheduledDate);
-      const phone = (input.deliveryInfo?.recipientPhone ?? "").trim().slice(0, 60);
-      const addr = (input.deliveryInfo?.deliveryAddress ?? "").trim().slice(0, 500);
-      const dlyRemarks =
-        (input.deliveryInfo?.remarks ?? (input.notes ? input.notes.slice(0, 255) : ""))
-          .trim()
-          .slice(0, 255) || null;
-      if (existingDelivery[0]) {
-        await tx
-          .update(deliveryOrders)
-          .set({
-            scheduledDate: scheduledDate ?? existingDelivery[0].scheduledDate,
-            recipientPhone: input.deliveryInfo?.recipientPhone !== undefined ? phone : existingDelivery[0].recipientPhone,
-            deliveryAddress: input.deliveryInfo?.deliveryAddress !== undefined ? addr : existingDelivery[0].deliveryAddress,
-            remarks: dlyRemarks ?? existingDelivery[0].remarks,
-          })
-          .where(eq(deliveryOrders.id, existingDelivery[0].id));
-      } else {
-        await tx.insert(deliveryOrders).values({
-          billId: oldBill.id,
-          scheduledDate,
-          recipientPhone: phone,
-          deliveryAddress: addr,
-          deliveryStatus: "pending",
-          remarks: dlyRemarks,
-        });
-      }
-    }
 
     if (!isHeld) {
       if (input.customerId && crm.netPointDelta !== 0) {
@@ -1276,6 +1391,23 @@ async function recalculateBillPaymentTotalsInTx(
     await promoteHeldBillOnPaymentInTx(tx, bill, now);
   }
 
+  const paidDateHkt = formatHktBusinessDate(now);
+  const existingDeliveries = await tx
+    .select({ deliveryStatus: deliveryOrders.deliveryStatus })
+    .from(deliveryOrders)
+    .where(eq(deliveryOrders.billId, bill.id))
+    .limit(1);
+  const hasPendingDelivery = Boolean(existingDeliveries[0] && existingDeliveries[0].deliveryStatus !== "delivered");
+  const nextIsDepositOrder = bill.isDepositOrder || promotedFromHeld;
+  const nextFulfilledDate =
+    paymentStatus === "paid" && !hasPendingDelivery
+      ? bill.fulfilledBusinessDate ?? paidDateHkt
+      : bill.fulfilledBusinessDate;
+  const nextPickupDate =
+    paymentStatus === "paid" && !hasPendingDelivery && nextIsDepositOrder
+      ? bill.pickupDate ?? paidDateHkt
+      : bill.pickupDate;
+
   await tx
     .update(bills)
     .set({
@@ -1284,6 +1416,9 @@ async function recalculateBillPaymentTotalsInTx(
       paidAmount: paidAmountHkd.toFixed(4),
       balanceDue: balanceDueHkd.toFixed(4),
       paidAt: paymentStatus === "paid" ? bill.paidAt ?? now : null,
+      isDepositOrder: nextIsDepositOrder,
+      fulfilledBusinessDate: nextFulfilledDate,
+      pickupDate: nextPickupDate,
     })
     .where(eq(bills.id, bill.id));
 

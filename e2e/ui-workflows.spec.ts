@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import type { Connection } from "mysql2/promise";
 import { captureDbSnapshot, openE2eMysqlConnection, restoreDbSnapshot, type DbSnapshot } from "./helpers/cleanup";
@@ -217,7 +218,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText(/E2E-CHQ-02/)).toBeVisible();
   });
 
-  test("UI 5: POS Modals (其他交易, 存貨+盤點+CSV, 收銀員, 經理 Reports+CSV) & Back Office Pages", async ({
+  test("UI 5: POS Modals (其他交易, 存貨+盤點+Excel, 收銀員, 經理 Reports+Excel) & Back Office Pages", async ({
     page,
   }) => {
     await openCashierHome(page);
@@ -237,15 +238,20 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(officeDlg.getByText(/已完成並落庫/)).toBeVisible();
     await officeDlg.getByRole("button", { name: "離開" }).click();
 
-    // 2. 存貨 -> 1,983 items, CSV export, movement modal, 盤點模式
+    // 2. 存貨 -> 1,983 items, Excel export, movement modal, 盤點模式
     await page.locator('button[title="存貨"]').click();
     const stockDlg = page.getByRole("dialog", { name: "存貨" });
     await expect(stockDlg).toContainText("共 1983 項");
     const [stockDl] = await Promise.all([
       page.waitForEvent("download"),
-      stockDlg.getByRole("button", { name: "產生 Excel", exact: true }).click(),
+      stockDlg.getByRole("button", { name: "產生 Excel", exact: true }).first().click(),
     ]);
-    expect(stockDl.suggestedFilename()).toBe("stock-balances.csv");
+    expect(stockDl.suggestedFilename()).toBe("stock-balances.xlsx");
+    const stockDlPath = await stockDl.path();
+    expect(stockDlPath).toBeTruthy();
+    const stockBytes = fs.readFileSync(stockDlPath!);
+    expect(stockBytes[0]).toBe(0x50);
+    expect(stockBytes[1]).toBe(0x4b);
     await stockDlg.locator("tbody tr", { hasText: "210810" }).first().click();
     const movDlg = page.getByRole("dialog", { name: "存貨異動明細" });
     await expect(movDlg).toBeVisible();
@@ -272,7 +278,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(prtDlg.getByText("印表機設定已儲存")).toBeVisible();
     await prtDlg.getByRole("button", { name: "離開" }).click();
 
-    // 4. 營業數據 (VMBData1) -> 時飛 inline + tabular 時報 CSV export
+    // 4. 營業數據 (VMBData1) -> 時飛 inline + tabular 時報 Excel export
     await page.locator('button[title="營業數據"]').click();
     await page.getByRole("button", { name: "時飛", exact: true }).click();
     await expect(page.getByText("總銷售收入")).toBeVisible();
@@ -281,9 +287,14 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(repDlg).toBeVisible();
     const [repDl] = await Promise.all([
       page.waitForEvent("download"),
-      repDlg.getByRole("button", { name: "匯出 CSV" }).click(),
+      repDlg.getByRole("button", { name: "匯出 Excel" }).click(),
     ]);
-    expect(repDl.suggestedFilename()).toMatch(/^hourly-/);
+    expect(repDl.suggestedFilename()).toMatch(/^hourly-.*\.xlsx$/);
+    const repDlPath = await repDl.path();
+    expect(repDlPath).toBeTruthy();
+    const repBytes = fs.readFileSync(repDlPath!);
+    expect(repBytes[0]).toBe(0x50);
+    expect(repBytes[1]).toBe(0x4b);
     await repDlg.getByRole("button", { name: "離開" }).click();
     await page.locator('button[title="零售"]').click();
 
@@ -369,7 +380,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(queryDlg.locator("tbody tr", { hasText: "已取消" }).first()).toBeVisible();
     await queryDlg.getByRole("button", { name: "離開" }).click();
 
-    // 5. 營業數據 -> 歷史數據 -> 職員統計 (inline stats + ManagerStatsReport modal) + CSV export
+    // 5. 營業數據 -> 歷史數據 -> 職員統計 (inline stats + ManagerStatsReport modal) + Excel export
     await page.locator('button[title="營業數據"]').click();
     await page.getByRole("button", { name: "歷史數據", exact: true }).click();
     await page.getByRole("button", { name: "職員統計", exact: true }).click();
@@ -381,9 +392,14 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await statsDlg.getByRole("button", { name: "交易及損耗紀錄" }).click();
     const [statsDl] = await Promise.all([
       page.waitForEvent("download"),
-      statsDlg.getByRole("button", { name: "匯出 CSV" }).click(),
+      statsDlg.getByRole("button", { name: "匯出 Excel" }).click(),
     ]);
-    expect(statsDl.suggestedFilename()).toMatch(/^stats-/);
+    expect(statsDl.suggestedFilename()).toMatch(/^stats-.*\.xlsx$/);
+    const statsDlPath = await statsDl.path();
+    expect(statsDlPath).toBeTruthy();
+    const statsBytes = fs.readFileSync(statsDlPath!);
+    expect(statsBytes[0]).toBe(0x50);
+    expect(statsBytes[1]).toBe(0x4b);
     await statsDlg.getByRole("button", { name: "離開" }).click();
     await page.locator('button[title="零售"]').click();
 
@@ -470,16 +486,58 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await centerDlg.getByRole("button", { name: "離開" }).click();
     await expect(centerDlg).not.toBeVisible();
 
-    // 2. Back Office /backoffice/reports hosts full legacy workbench & clean CSV export
+    // 2. Back Office /backoffice/reports hosts full legacy workbench (11 Excel reports + 6 Day-End reports + Excel exports, zero CSV)
     await page.goto("/backoffice/reports");
+    await expect(page.getByRole("button", { name: "匯出 Excel (.xlsx)", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+    await expect(page.getByText("欄標題:  付款方法")).toBeVisible();
+
+    const [xlsxDl] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "匯出 Excel (.xlsx)", exact: true }).click(),
+    ]);
+    expect(xlsxDl.suggestedFilename()).toBe("Daily Payment.xlsx");
+
+    await page.getByRole("button", { name: /Deposit Report/ }).click();
+    await expect(page.getByText(/Column:\s+List Detail/)).toBeVisible();
+
+    await page.getByRole("button", { name: "每日埋數報表 (6份)", exact: true }).click();
+    await expect(page.getByText("簡單日結報表").first()).toBeVisible();
+    await expect(page.getByText("清機日結(M1S)").first()).toBeVisible();
+    await expect(page.getByText("(以提貨日計)").first()).toBeVisible();
+    const [packDl] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "匯出 Excel (.xlsx)", exact: true }).click(),
+    ]);
+    expect(packDl.suggestedFilename()).toMatch(/^day-end-pack-.*\.xlsx$/);
+    const packDlPath = await packDl.path();
+    expect(packDlPath).toBeTruthy();
+    const packBytes = fs.readFileSync(packDlPath!);
+    expect(packBytes[0]).toBe(0x50);
+    expect(packBytes[1]).toBe(0x4b);
+
     await page.getByRole("button", { name: "10403 成本報表", exact: true }).click();
     await expect(page.getByText("原價銷售額 SalesRSP")).toBeVisible();
     await expect(page.getByText("平均成本 CostAV")).toBeVisible();
     const [costDl] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "匯出 CSV" }).click(),
+      page.getByRole("button", { name: "匯出 Excel" }).click(),
     ]);
-    expect(costDl.suggestedFilename()).toMatch(/^bos-cost-10403-/);
+    expect(costDl.suggestedFilename()).toMatch(/^bos-cost-10403-.*\.xlsx$/);
+    const costDlPath = await costDl.path();
+    expect(costDlPath).toBeTruthy();
+    const costBytes = fs.readFileSync(costDlPath!);
+    expect(costBytes[0]).toBe(0x50);
+    expect(costBytes[1]).toBe(0x4b);
+
+    // 3. Back Office /backoffice/day-end also opens the 6-report Day-End Pack dialog
+    await page.goto("/backoffice/day-end");
+    await page.getByRole("button", { name: "每日埋數報表 (6份)", exact: true }).click();
+    const packDlg = page.getByRole("dialog", { name: "每日埋數報表 (6份)" });
+    await expect(packDlg).toBeVisible();
+    await expect(packDlg.getByText("簡單日結報表").first()).toBeVisible();
+    await packDlg.getByRole("button", { name: "離開", exact: true }).click();
+    await expect(packDlg).not.toBeVisible();
   });
 
   test("UI 8: Autocomplete attributes & live autosuggestions across Cashier (/), AR Invoices, & Back Office", async ({

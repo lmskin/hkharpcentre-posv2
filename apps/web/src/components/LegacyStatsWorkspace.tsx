@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import { LegacyIcon } from "@/components/LegacyIcons";
-import { currentBusinessDate, downloadCsvFile } from "@/components/reports/ReportShell";
+import { currentBusinessDate, downloadExcelFile } from "@/components/reports/ReportShell";
 
 interface SalesStatRow {
   productName: string;
@@ -141,9 +141,9 @@ export function LegacyStatsWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (kind === "sales") {
-      downloadCsvFile(`stats-sales-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`stats-sales-${fromDate}-${toDate}.xlsx`, [
         ["貨品", "貨碼", "條碼", "條碼名稱", "顏色", "尺碼", "供應商", "單位", "銷售筆數", "銷售量", "銷售值", "估計毛利"],
         ...salesRows.map((r) => [
           r.productName,
@@ -161,7 +161,7 @@ export function LegacyStatsWorkspace({
         ]),
       ]);
     } else if (kind === "member") {
-      downloadCsvFile(`stats-member-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`stats-member-${fromDate}-${toDate}.xlsx`, [
         ["客戶編號", "姓名", "按日", "銷售筆數", "銷售量", "銷售值", "估計毛利"],
         ...memberRows.map((r) => [
           r.customerCode,
@@ -174,7 +174,7 @@ export function LegacyStatsWorkspace({
         ]),
       ]);
     } else {
-      downloadCsvFile(`stats-staff-${fromDate}-${toDate}.csv`, [
+      downloadExcelFile(`stats-staff-${fromDate}-${toDate}.xlsx`, [
         ["職員編號", "職員", "按日", "條碼名稱", "銷售筆數", "銷售量", "銷售值", "估計毛利"],
         ...staffRows.map((r) => [
           r.staffCode,
@@ -357,14 +357,14 @@ export function LegacyStatsWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={exportCsv}
+                  onClick={exportExcel}
                   disabled={!hasLoaded}
-                  title="匯出 CSV"
-                  aria-label="匯出 CSV"
+                  title="匯出 Excel"
+                  aria-label="匯出 Excel"
                   className="flex items-center gap-1 border border-[#aca899] bg-white px-2 py-0.5 hover:bg-[#e5e1d5] disabled:opacity-40"
                 >
                   <LegacyIcon name="excel" className="h-3.5 w-3.5" />
-                  <span>匯出 CSV</span>
+                  <span>匯出 Excel</span>
                 </button>
                 <input
                   type="date"

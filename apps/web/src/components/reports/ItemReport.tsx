@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import {
   currentBusinessDate,
-  downloadCsvFile,
+  downloadExcelFile,
   fmtAmt,
   fmtPct,
   fmtQty,
@@ -108,9 +108,9 @@ export function ItemReportPanel({
     return Array.from(map.values()).sort((a, b) => Number(a.key) - Number(b.key));
   }, [data, groupByCat]);
 
-  function handleExportCsv() {
+  function handleExportExcel() {
     if (!data) return;
-    downloadCsvFile(`items-${data.businessDate}-${data.toDate}.csv`, [
+    downloadExcelFile(`items-${data.businessDate}-${data.toDate}.xlsx`, [
       [
         "編碼(BC)",
         "貨碼(UBC)",
@@ -317,8 +317,8 @@ export function ItemReportPanel({
             <button type="button" onClick={() => setReloadTick((n) => n + 1)} className={reportBtn}>
               執行查詢
             </button>
-            <button type="button" disabled={!data} onClick={handleExportCsv} className={reportBtn}>
-              匯出 CSV
+            <button type="button" disabled={!data} onClick={handleExportExcel} className={reportBtn}>
+              匯出 Excel
             </button>
             <button type="button" onClick={() => window.print()} className={reportBtn}>
               列印預覽
@@ -353,7 +353,7 @@ export function ItemReportPanel({
       error={error}
       onClose={onClose}
       onRefresh={() => setReloadTick((n) => n + 1)}
-      onExportCsv={data ? handleExportCsv : undefined}
+      onExportExcel={data ? handleExportExcel : undefined}
       controls={controls}
     >
       {body}

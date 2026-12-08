@@ -2106,6 +2106,26 @@ export function PosClassicClient({
           >
             營運通報表中心
           </button>
+          <button
+            type="button"
+            className={panelBtn}
+            onClick={() => {
+              setCenterTab("legacy_excel");
+              setActiveReport("center");
+            }}
+          >
+            舊版報表
+          </button>
+          <button
+            type="button"
+            className={panelBtn}
+            onClick={() => {
+              setCenterTab("dayend_pack");
+              setActiveReport("center");
+            }}
+          >
+            埋數報表
+          </button>
         </div>
       );
     }

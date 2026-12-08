@@ -3,5 +3,7 @@ export * from "./client";
 export * from "./sequence";
 export * from "./queries";
 export * from "./reports";
+export * from "./legacy-reports";
+export * from "./legacy-xlsx";
 export * from "./auth";
 export * from "./transactions";

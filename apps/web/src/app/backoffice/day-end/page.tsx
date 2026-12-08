@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatHkd } from "@hkharp/domain/money";
+import { LegacyDayEndPackView } from "@/components/reports/LegacyDayEndPackView";
 
 interface DayEndPreview {
   businessDate: string;
@@ -26,6 +27,7 @@ export default function DayEndBackOfficePage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [showDayEndReports, setShowDayEndReports] = useState(false);
 
   async function loadPreview(value: string) {
     const res = await fetch(`/api/day-end?date=${encodeURIComponent(value)}`);
@@ -95,10 +97,22 @@ export default function DayEndBackOfficePage() {
         <label>營業日期<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="ml-2 border border-[#7f9db9] bg-white px-2 py-1" /></label>
         <button type="button" className={button} onClick={() => void loadPreview(date)}>重新計算</button>
         <button type="button" className={button} onClick={() => window.print()}>列印預覽</button>
+        <button type="button" className={`${button} bg-[#e8f0fe] font-bold text-[#1d3f72]`} onClick={() => setShowDayEndReports(true)}>每日埋數報表 (6份)</button>
         <button type="button" disabled={!preview || Boolean(closedBatch) || busy} className={`${button} ml-auto bg-[#fff8dc]`} onClick={() => setConfirmClose(true)}>{closedBatch ? "已日結封存" : "完成日結"}</button>
         <button type="button" className={`${button} bg-[#e1dfff]`} onClick={() => router.push("/")}>離開</button>
       </div>
-      {message ? <div className="border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 055：{message}</div> : null}
+      {message ? (
+        <div className="flex items-center justify-between border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">
+          <span>營運通訊息 - 055：{message}</span>
+          <button
+            type="button"
+            onClick={() => setShowDayEndReports(true)}
+            className="border border-[#7f9db9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1d3f72] hover:bg-[#e8f0fe]"
+          >
+            開啟每日埋數報表 (6份)
+          </button>
+        </div>
+      ) : null}
       {preview ? (
         <>
           <div className="grid grid-cols-4 gap-px border-b border-[#aca899] bg-[#aca899]">
@@ -132,6 +146,26 @@ export default function DayEndBackOfficePage() {
         <span className="font-mono">收銀員簽署 : ____________________　　店主管核實 : ____________________</span>
       </div>
       {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><div className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">營運通訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]">應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="button" disabled={busy} className={button} onClick={() => void closeShift()}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></div></div> : null}
+      {showDayEndReports ? (
+        <div
+          className="fixed inset-0 z-[80] flex flex-col bg-black/25 p-3 print:static print:bg-white print:p-0"
+          role="dialog"
+          aria-modal="true"
+          aria-label="每日埋數報表 (6份)"
+        >
+          <div className="flex min-h-0 flex-1 flex-col border-2 border-[#0a246a] bg-[#f0f0f0] shadow-2xl print:border-0 print:shadow-none">
+            <div className="print-hide flex items-center justify-between bg-[#0a246a] px-3 py-1 text-[12px] font-bold text-white">
+              <span>每日埋數後報表 · {date} (POS330G × 6)</span>
+              <button type="button" onClick={() => setShowDayEndReports(false)} className="px-1 hover:text-[#ffe6a0]">
+                ✕
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <LegacyDayEndPackView initialDate={date} onClose={() => setShowDayEndReports(false)} />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

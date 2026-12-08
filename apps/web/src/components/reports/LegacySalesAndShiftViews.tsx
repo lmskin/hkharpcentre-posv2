@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   currentBusinessDate,
-  downloadCsvFile,
+  downloadExcelFile,
   fmtAmt,
   fmtPct,
   fmtQty,
@@ -82,9 +82,9 @@ export function ShiftDayEndView({ shopLabel = "Central(1)" }: { shopLabel?: stri
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取交更及埋數報表"));
   }, [fromDate, toDate, focusDate, focusBatchId, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    downloadCsvFile(`shift-dayend-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`shift-dayend-${fromDate}-${toDate}.xlsx`, [
       [
         "店舖",
         "機號",
@@ -140,8 +140,8 @@ export function ShiftDayEndView({ shopLabel = "Central(1)" }: { shopLabel?: stri
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽
@@ -417,9 +417,9 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
 
   const subByGroup = new Map((data?.subTotals ?? []).map((s) => [s.groupCode, s]));
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    downloadCsvFile(`allstat-${groupBy}-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`allstat-${groupBy}-${fromDate}-${toDate}.xlsx`, [
       ["組別編號", "組別名稱", "期間", "單數", "數量", "單折前額", "折扣額", "銷售值$", "成本(均)$", "毛利(均)$", "毛利(均)%", "佔比%"],
       ...data.rows.map((r) => [
         r.groupCode,
@@ -482,8 +482,8 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽
@@ -659,9 +659,9 @@ export function BosCostView({ shopLabel = "Central(1)" }: { shopLabel?: string }
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取成本報表"));
   }, [fromDate, toDate, dmy, showShop, showCategory, showUbc, tick]);
 
-  function exportCsv() {
+  function exportExcel() {
     if (!data) return;
-    downloadCsvFile(`bos-cost-10403-${fromDate}-${toDate}.csv`, [
+    downloadExcelFile(`bos-cost-10403-${fromDate}-${toDate}.xlsx`, [
       [
         "日期區間",
         "分店(SN)",
@@ -734,8 +734,8 @@ export function BosCostView({ shopLabel = "Central(1)" }: { shopLabel?: string }
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
-          <button type="button" disabled={!data} onClick={exportCsv} className={reportBtn}>
-            匯出 CSV
+          <button type="button" disabled={!data} onClick={exportExcel} className={reportBtn}>
+            匯出 Excel
           </button>
           <button type="button" onClick={() => window.print()} className={reportBtn}>
             列印預覽

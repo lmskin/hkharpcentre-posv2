@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+export { downloadExcelFile, downloadMultiSheetExcelFile } from "@/lib/excel-export";
 
 export function currentBusinessDate() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
@@ -17,40 +18,6 @@ export function currentHktTimestamp() {
     second: "2-digit",
     hour12: false,
   }).format(new Date());
-}
-
-/**
- * Formats numbers cleanly for CSV export (matching legacy eRunBOS.ReportItem.RptValue:
- * strip currency symbols like "HK$" and commas so Excel opens numeric cells cleanly).
- */
-function sanitizeCsvCell(cell: string | number | null | undefined): string {
-  if (cell === null || cell === undefined) return "";
-  if (typeof cell === "number") return Number.isFinite(cell) ? String(cell) : "";
-  const raw = String(cell).trim();
-  if (/^-?HK\$[\d,.-]+$/i.test(raw)) {
-    return raw.replace(/HK\$/gi, "").replace(/,/g, "");
-  }
-  return raw;
-}
-
-export function downloadCsvFile(filename: string, rows: Array<Array<string | number | null | undefined>>) {
-  const escaped = rows
-    .map((row) =>
-      row
-        .map((cell) => {
-          const text = sanitizeCsvCell(cell);
-          return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-        })
-        .join(","),
-    )
-    .join("\n");
-  const blob = new Blob([`\uFEFF${escaped}`], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 export function fmtAmt(n: number): string {
@@ -165,7 +132,7 @@ export function ReportShell({
   controls,
   children,
   error,
-  onExportCsv,
+  onExportExcel,
   onRefresh,
   onClose,
 }: {
@@ -178,7 +145,7 @@ export function ReportShell({
   controls?: ReactNode;
   children: ReactNode;
   error?: string;
-  onExportCsv?: () => void;
+  onExportExcel?: () => void;
   onRefresh?: () => void;
   onClose?: () => void;
 }) {
@@ -199,9 +166,9 @@ export function ReportShell({
               執行查詢
             </button>
           ) : null}
-          {onExportCsv ? (
-            <button type="button" onClick={onExportCsv} className={reportBtn}>
-              匯出 CSV
+          {onExportExcel ? (
+            <button type="button" onClick={onExportExcel} className={reportBtn}>
+              匯出 Excel
             </button>
           ) : null}
           <button type="button" onClick={() => window.print()} className={reportBtn}>

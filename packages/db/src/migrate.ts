@@ -1,8 +1,32 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { createDb, validateDatabaseUrl } from "./client";
+
+function ensureLocalDatabaseUrlFromDotEnv(currentDir: string) {
+  const existing = process.env.DATABASE_URL;
+  if (existing && !existing.includes("schooltracs") && !existing.includes(":3307")) {
+    return;
+  }
+  const envPath = path.resolve(currentDir, "../../../.env");
+  if (!fs.existsSync(envPath)) return;
+  for (const rawLine of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    if (key !== "DATABASE_URL") continue;
+    let val = trimmed.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    process.env.DATABASE_URL = val;
+    break;
+  }
+}
 
 async function ensureDatabaseExists(rawUrl: string, parsedUrl: URL, dbName: string) {
   try {
@@ -38,13 +62,14 @@ async function ensureDatabaseExists(rawUrl: string, parsedUrl: URL, dbName: stri
 }
 
 async function main() {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  ensureLocalDatabaseUrlFromDotEnv(__dirname);
   const rawUrl = process.env.DATABASE_URL;
   const parsedUrl = validateDatabaseUrl(rawUrl);
   const dbName = parsedUrl.pathname.replace(/^\//, "");
 
   await ensureDatabaseExists(rawUrl!, parsedUrl, dbName);
 
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const migrationsFolder = path.resolve(__dirname, "../drizzle");
   const { db, pool } = createDb(rawUrl!);
 

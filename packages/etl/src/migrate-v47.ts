@@ -579,20 +579,39 @@ async function main() {
       XT: number;
       SD: number;
       CF: boolean;
+      CSTS: number;
       BD: string;
+      BSD: string;
+      PUD: string;
       HK: string;
       GA: number;
       NA: number;
       SC: string | null;
       US: number | null;
       RE: string | null;
+      ORL: string | null;
+      AD1: string | null;
+      AD2: string | null;
+      AD3: string | null;
+      has_dep: number;
       paid_pa: number | null;
       max_pd: string | null;
     }
 
+    const deliverySeedRows: Array<{
+      rl: string;
+      orl: string;
+      ad1: string;
+      ad2: string;
+      ad3: string;
+      bsd: string;
+      csts: number;
+    }> = [];
+
     async function migrateBillTable(tableName: "HistHeader" | "OfficeXHeader", whereExtra: string) {
       let lastRl = "";
       let count = 0;
+      const isHist = tableName === "HistHeader";
       while (true) {
         const escapedLast = lastRl.replace(/'/g, "''");
         const chunk = await querySqlcmdJson<RawBillRow>(
@@ -606,13 +625,21 @@ async function main() {
             H.XT,
             H.SD,
             CAST(H.CF AS BIT) AS CF,
+            ${isHist ? "ISNULL(H.CSTS, 5)" : "5"} AS CSTS,
             CONVERT(VARCHAR(10), H.BD, 120) AS BD,
+            ${isHist ? "CONVERT(VARCHAR(10), ISNULL(H.BSD, H.BD), 120)" : "CONVERT(VARCHAR(10), H.BD, 120)"} AS BSD,
+            ${isHist ? "CONVERT(VARCHAR(10), ISNULL(H.PUD, '1900-01-01'), 120)" : "'1900-01-01'"} AS PUD,
             CONVERT(VARCHAR(19), H.HK, 120) AS HK,
             CAST(ISNULL(H.GA, 0) AS DECIMAL(18,4)) AS GA,
             CAST(ISNULL(H.NA, 0) AS DECIMAL(18,4)) AS NA,
             RTRIM(ISNULL(H.SC, '')) AS SC,
             H.US,
             H.RE,
+            ${isHist ? "RTRIM(ISNULL(H.ORL, ''))" : "''"} AS ORL,
+            ${isHist ? "RTRIM(ISNULL(H.AD1, ''))" : "''"} AS AD1,
+            ${isHist ? "RTRIM(ISNULL(H.AD2, ''))" : "''"} AS AD2,
+            ${isHist ? "RTRIM(ISNULL(H.AD3, ''))" : "''"} AS AD3,
+            ${isHist ? "CASE WHEN EXISTS(SELECT 1 FROM dbo.HistPayment P2 WHERE P2.RL = H.RL AND (P2.PM = 8 OR P2.PK >= 0)) THEN 1 ELSE 0 END" : "0"} AS has_dep,
             P.paid_pa,
             P.max_pd
           FROM dbo.${tableName} H
@@ -629,8 +656,8 @@ async function main() {
 
         await execBatchUpsert(
           conn,
-          "INSERT INTO bills (legacy_rl, shop_id, terminal_id, staff_id, customer_id, invoice_no, doc_type, source_table, legacy_sc, legacy_xc, legacy_xt, legacy_sd, status, payment_status, business_date, gross_amount, discount_amount, net_amount, paid_amount, balance_due, issued_at, paid_at, notes) VALUES",
-          23,
+          "INSERT INTO bills (legacy_rl, shop_id, terminal_id, staff_id, customer_id, invoice_no, doc_type, source_table, legacy_sc, legacy_xc, legacy_xt, legacy_sd, status, payment_status, business_date, gross_amount, discount_amount, net_amount, paid_amount, balance_due, issued_at, paid_at, fulfilled_business_date, pickup_date, is_deposit_order, notes) VALUES",
+          26,
           chunk.map((b) => {
             const rl = clampStr(b.RL, 32);
             const ar = classifyLegacyInvoiceArState({
@@ -642,6 +669,21 @@ async function main() {
             const na = Number(b.NA ?? 0);
             const disc = Math.max(0, ga - na);
             const sc = clampStr(b.SC, 32);
+            const hasPickup = Boolean(b.PUD && b.PUD > "1900-01-01");
+            const isDepositOrder = b.CSTS === 14 || hasPickup || b.has_dep === 1;
+            const fulfilledBusinessDate = !b.CF && b.CSTS === 5 ? b.BSD : null;
+            const pickupDate = !b.CF && hasPickup ? b.PUD : null;
+            if (isHist && !b.CF && b.XC === 23) {
+              deliverySeedRows.push({
+                rl,
+                orl: clampStr(b.ORL, 32) || rl,
+                ad1: clampStr(b.AD1, 200),
+                ad2: clampStr(b.AD2, 200),
+                ad3: clampStr(b.AD3, 200),
+                bsd: b.BSD,
+                csts: b.CSTS,
+              });
+            }
             return [
               rl,
               shopIdBySn.get(b.SN) ?? shopIdBySn.get(1)!,
@@ -665,10 +707,13 @@ async function main() {
               toDec4(ar.balanceDueHkd),
               b.HK,
               ar.paymentStatus === "paid" ? (b.max_pd ?? b.HK) : null,
+              fulfilledBusinessDate,
+              pickupDate,
+              isDepositOrder ? 1 : 0,
               clampStr(b.RE, 500) || null,
             ];
           }),
-          "ON DUPLICATE KEY UPDATE payment_status = VALUES(payment_status), paid_amount = VALUES(paid_amount), balance_due = VALUES(balance_due), paid_at = VALUES(paid_at)",
+          "ON DUPLICATE KEY UPDATE payment_status = VALUES(payment_status), paid_amount = VALUES(paid_amount), balance_due = VALUES(balance_due), paid_at = VALUES(paid_at), fulfilled_business_date = VALUES(fulfilled_business_date), pickup_date = VALUES(pickup_date), is_deposit_order = VALUES(is_deposit_order)",
         );
 
         count += chunk.length;
@@ -689,6 +734,29 @@ async function main() {
       billIdByRl.set(r.legacy_rl, r.id);
     }
 
+    const validDeliveries = deliverySeedRows.filter((d) => billIdByRl.has(d.orl) || billIdByRl.has(d.rl));
+    await execBatchUpsert(
+      conn,
+      "INSERT INTO delivery_orders (bill_id, legacy_orl, delivery_no, delivered_date, delivery_address, address_line1, address_line2, address_line3, delivery_status) VALUES",
+      9,
+      validDeliveries.map((d) => {
+        const deliveryNo = /^[RT]\d{18}$/.test(d.rl) ? d.rl.slice(0, 3) + d.rl.slice(9, 11) + d.rl.slice(13) : d.rl;
+        const fullAddr = [d.ad1, d.ad2, d.ad3].filter(Boolean).join(", ").slice(0, 500);
+        return [
+          billIdByRl.get(d.orl) ?? billIdByRl.get(d.rl)!,
+          d.orl,
+          deliveryNo,
+          d.bsd,
+          fullAddr,
+          d.ad1,
+          d.ad2,
+          d.ad3,
+          d.csts === 5 ? "delivered" : "pending",
+        ];
+      }),
+      "ON DUPLICATE KEY UPDATE address_line1 = VALUES(address_line1), address_line2 = VALUES(address_line2), address_line3 = VALUES(address_line3), delivered_date = VALUES(delivered_date), delivery_status = VALUES(delivery_status)",
+    );
+
     // 8. Bill Lines (254,292 HistDetail + 12,805 OfficeXDetail = 267,097 lines)
     interface RawDetailRow {
       RL: string;
@@ -705,6 +773,7 @@ async function main() {
       TA: number;
       CA: boolean;
       OFG: boolean;
+      REM: string | null;
     }
 
     async function migrateDetailByHeaderList(
@@ -735,7 +804,8 @@ async function main() {
             CAST(ISNULL(D.DA, 0) AS DECIMAL(18,4)) AS DA,
             CAST(ISNULL(D.TA, 0) AS DECIMAL(18,4)) AS TA,
             CAST(ISNULL(D.CA, 0) AS BIT) AS CA,
-            CAST(ISNULL(D.OFG, 0) AS BIT) AS OFG
+            CAST(ISNULL(D.OFG, 0) AS BIT) AS OFG,
+            ${detailTable === "HistDetail" ? "RTRIM(ISNULL(D.REM, ''))" : "''"} AS REM
           FROM dbo.${detailTable} D
           WHERE D.RL >= '${firstRl}' AND D.RL <= '${lastRl}'`,
           120_000,
@@ -744,8 +814,8 @@ async function main() {
         const filtered = detailRows.filter((d) => billIdByRl.has(d.RL));
         await execBatchUpsert(
           conn,
-          "INSERT INTO bill_lines (bill_id, line_no, product_id, sku, name_zh, name_en, category_c1, legacy_dk, quantity, unit_price, discount_rate, line_discount_amount, line_total, cancelled, is_modifier) VALUES",
-          15,
+          "INSERT INTO bill_lines (bill_id, line_no, product_id, sku, name_zh, name_en, category_c1, legacy_dk, quantity, unit_price, discount_rate, line_discount_amount, line_total, cancelled, is_modifier, notes) VALUES",
+          16,
           filtered.map((d) => {
             const sku = clampStr(d.BC, 40) || "UNKNOWN";
             return [
@@ -764,9 +834,10 @@ async function main() {
               toDec4(d.TA),
               d.CA ? 1 : 0,
               d.OFG ? 1 : 0,
+              clampStr(d.REM, 300),
             ];
           }),
-          "ON DUPLICATE KEY UPDATE line_total = VALUES(line_total), cancelled = VALUES(cancelled)",
+          "ON DUPLICATE KEY UPDATE line_total = VALUES(line_total), cancelled = VALUES(cancelled), notes = VALUES(notes)",
         );
         migrated += filtered.length;
       }
@@ -793,6 +864,7 @@ async function main() {
       PD_STR: string;
       CA: boolean;
       APPC: string | null;
+      PF: string | null;
       RMM: string | null;
       US: number | null;
     }
@@ -819,6 +891,7 @@ async function main() {
           CONVERT(VARCHAR(19), PD, 120) AS PD_STR,
           CAST(ISNULL(CA, 0) AS BIT) AS CA,
           APPC,
+          RTRIM(ISNULL(PF, '')) AS PF,
           RMM,
           US
         FROM dbo.HistPayment
@@ -843,11 +916,11 @@ async function main() {
             p.PD_STR,
             p.BD_STR,
             clampStr(p.APPC, 16) || null,
-            clampStr(p.RMM, 255) || null,
+            clampStr(p.PF || p.RMM, 255) || null,
             p.CA ? 1 : 0,
           ];
         }),
-        "ON DUPLICATE KEY UPDATE amount = VALUES(amount), voided = VALUES(voided), tender_code = VALUES(tender_code)",
+        "ON DUPLICATE KEY UPDATE amount = VALUES(amount), voided = VALUES(voided), tender_code = VALUES(tender_code), remarks = VALUES(remarks)",
       );
       paymentCount += validPmts.length;
     }

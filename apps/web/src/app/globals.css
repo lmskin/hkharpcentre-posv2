@@ -21,6 +21,11 @@ body {
     margin: 10mm;
   }
 
+  @page legacy-dayend-portrait {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
   body {
     background: #ffffff !important;
   }
@@ -76,5 +81,30 @@ body {
     width: 100% !important;
     padding: 4mm 0 !important;
     background: #ffffff !important;
+  }
+
+  body:has(#legacy-dayend-print-sheet) {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body:has(#legacy-dayend-print-sheet) header,
+  body:has(#legacy-dayend-print-sheet) nav {
+    display: none !important;
+  }
+
+  #legacy-dayend-print-sheet {
+    page: legacy-dayend-portrait;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  .legacy-dayend-page-break {
+    break-after: page;
+    page-break-after: always;
   }
 }

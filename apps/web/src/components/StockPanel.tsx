@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import { LegacyIcon } from "@/components/LegacyIcons";
-import { downloadCsvFile } from "@/components/reports/ReportShell";
+import { downloadExcelFile } from "@/components/reports/ReportShell";
 
 interface StockRow {
   productId: number;
@@ -188,8 +188,8 @@ export function StockPanel({
     }
   }
 
-  function exportCsv() {
-    downloadCsvFile("stock-balances.csv", [
+  function exportExcel() {
+    downloadExcelFile("stock-balances.xlsx", [
       [
         "貨品",
         "貨碼",
@@ -387,12 +387,12 @@ export function StockPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={exportCsv}
-                  title="產生 Excel (CSV)"
+                  onClick={exportExcel}
+                  title="產生 Excel"
                   className="flex items-center gap-1 border border-[#aca899] bg-white px-2 py-0.5 hover:bg-[#e5e1d5]"
                 >
                   <LegacyIcon name="excel" className="h-3.5 w-3.5" />
-                  <span>產生 Excel (CSV)</span>
+                  <span>產生 Excel</span>
                 </button>
                 <button
                   type="button"
@@ -627,7 +627,7 @@ export function StockPanel({
           </button>
           <button
             type="button"
-            onClick={exportCsv}
+            onClick={exportExcel}
             className="flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5]"
           >
             <LegacyIcon name="excel" className="h-5 w-5" />

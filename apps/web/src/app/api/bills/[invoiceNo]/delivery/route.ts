@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
-import { auditLogs, bills, deliveryOrders, requireSharedDb } from "@hkharp/db";
+import {
+  auditLogs,
+  bills,
+  deliveryOrders,
+  formatHktBusinessDate,
+  requireSharedDb,
+  splitDeliveryAddressLines,
+} from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
 export async function POST(
@@ -58,28 +65,65 @@ export async function POST(
   }
 
   await db.transaction(async (tx) => {
+    const todayHkt = formatHktBusinessDate();
     const existing = await tx.select().from(deliveryOrders).where(eq(deliveryOrders.billId, bill.id)).limit(1);
     const resolvedStatus = nextStatus ?? existing[0]?.deliveryStatus ?? "pending";
+    const splitLines = cleanAddr !== undefined ? splitDeliveryAddressLines(cleanAddr) : null;
     if (existing[0]) {
       await tx
         .update(deliveryOrders)
         .set({
+          deliveryNo: existing[0].deliveryNo ?? `DLY-${bill.invoiceNo}`,
           deliveryStatus: resolvedStatus,
+          ...(resolvedStatus === "delivered" ? { deliveredDate: todayHkt } : {}),
           ...(parsedDate !== undefined ? { scheduledDate: parsedDate } : {}),
           ...(cleanPhone !== undefined ? { recipientPhone: cleanPhone } : {}),
-          ...(cleanAddr !== undefined ? { deliveryAddress: cleanAddr } : {}),
+          ...(cleanAddr !== undefined
+            ? {
+                deliveryAddress: cleanAddr,
+                addressLine1: splitLines![0],
+                addressLine2: splitLines![1],
+                addressLine3: splitLines![2],
+              }
+            : {}),
           ...(cleanRemarks !== undefined ? { remarks: cleanRemarks || null } : {}),
         })
         .where(eq(deliveryOrders.id, existing[0].id));
     } else {
+      const [line1, line2, line3] = splitLines ?? ["", "", ""];
       await tx.insert(deliveryOrders).values({
         billId: bill.id,
+        deliveryNo: `DLY-${bill.invoiceNo}`,
         scheduledDate: parsedDate ?? null,
+        deliveredDate: resolvedStatus === "delivered" ? todayHkt : body?.scheduledDate || bill.businessDate,
         recipientPhone: cleanPhone ?? "",
         deliveryAddress: cleanAddr ?? "",
+        addressLine1: line1,
+        addressLine2: line2,
+        addressLine3: line3,
         deliveryStatus: resolvedStatus,
         remarks: cleanRemarks || null,
       });
+    }
+
+    if (resolvedStatus === "delivered") {
+      await tx
+        .update(bills)
+        .set({
+          isDepositOrder: true,
+          fulfilledBusinessDate: bill.fulfilledBusinessDate ?? todayHkt,
+          pickupDate: todayHkt,
+        })
+        .where(eq(bills.id, bill.id));
+    } else if (action === "reset_pending" || action === "reject") {
+      await tx
+        .update(bills)
+        .set({
+          isDepositOrder: true,
+          fulfilledBusinessDate: null,
+          pickupDate: null,
+        })
+        .where(eq(bills.id, bill.id));
     }
     await tx.insert(auditLogs).values({
       shopId: bill.shopId,

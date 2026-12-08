@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   currentBusinessDate,
-  downloadCsvFile,
+  downloadExcelFile,
   fmtAmt,
   fmtPct,
   reportBtn,
@@ -95,9 +95,9 @@ export function HourlyReportPanel({
       .catch((err) => setError(err instanceof Error ? err.message : "未能產生時報"));
   }, [date, reloadTick]);
 
-  function handleExportCsv() {
+  function handleExportExcel() {
     if (!data) return;
-    downloadCsvFile(`hourly-${data.businessDate}.csv`, [
+    downloadExcelFile(`hourly-${data.businessDate}.xlsx`, [
       [
         "時段",
         "單數",
@@ -249,8 +249,8 @@ export function HourlyReportPanel({
             <button type="button" onClick={() => setReloadTick((n) => n + 1)} className={reportBtn}>
               執行查詢
             </button>
-            <button type="button" disabled={!data} onClick={handleExportCsv} className={reportBtn}>
-              匯出 CSV
+            <button type="button" disabled={!data} onClick={handleExportExcel} className={reportBtn}>
+              匯出 Excel
             </button>
             <button type="button" onClick={() => window.print()} className={reportBtn}>
               列印預覽
@@ -285,7 +285,7 @@ export function HourlyReportPanel({
       error={error}
       onClose={onClose}
       onRefresh={() => setReloadTick((n) => n + 1)}
-      onExportCsv={data ? handleExportCsv : undefined}
+      onExportExcel={data ? handleExportExcel : undefined}
       controls={controls}
     >
       {body}

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   currentBusinessDate,
-  downloadCsvFile,
+  downloadExcelFile,
   fmtAmt,
   fmtQty,
   reportBtn,
@@ -114,10 +114,10 @@ export function ManagerStatsPanel({
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取營業統計"));
   }, [from, to, reloadTick]);
 
-  function handleExportCsv() {
+  function handleExportExcel() {
     if (!data) return;
     if (tab === "customers") {
-      downloadCsvFile(`stats-customers-${from}-${to}.csv`, [
+      downloadExcelFile(`stats-customers-${from}-${to}.xlsx`, [
         ["會員編號", "會員姓名", "級別", "電話", "單數", "平均每單", "結餘積分", "最近惠顧日", "淨消費額"],
         ...data.customerStats.map((r) => [
           r.legacyId,
@@ -134,7 +134,7 @@ export function ManagerStatsPanel({
       return;
     }
     if (tab === "staff") {
-      downloadCsvFile(`stats-staff-${from}-${to}.csv`, [
+      downloadExcelFile(`stats-staff-${from}-${to}.xlsx`, [
         ["職員編號", "職員姓名", "單數", "取消單", "折前額", "折扣額", "退貨額", "淨銷售額"],
         ...data.staffStats.map((r) => [
           r.legacyId,
@@ -150,7 +150,7 @@ export function ManagerStatsPanel({
       return;
     }
     if (tab === "doctypes") {
-      downloadCsvFile(`stats-doctypes-${from}-${to}.csv`, [
+      downloadExcelFile(`stats-doctypes-${from}-${to}.xlsx`, [
         ["交易代碼", "交易種類", "XC", "單據數量", "單面總額", "加減後淨額"],
         ...data.docTypeStats.map((r) => [
           r.docType,
@@ -164,7 +164,7 @@ export function ManagerStatsPanel({
       return;
     }
     if (tab === "suppliers") {
-      downloadCsvFile(`stats-suppliers-${from}-${to}.csv`, [
+      downloadExcelFile(`stats-suppliers-${from}-${to}.xlsx`, [
         ["供應商編號", "供應商名稱", "電話", "到貨單數", "退貨單數", "淨入貨數量", "到貨金額", "退貨金額", "淨採購額"],
         ...data.supplierStats.map((r) => [
           r.legacyId,
@@ -180,7 +180,7 @@ export function ManagerStatsPanel({
       ]);
       return;
     }
-    downloadCsvFile(`stats-activity-${from}-${to}.csv`, [
+    downloadExcelFile(`stats-activity-${from}-${to}.xlsx`, [
       ["ID", "時間(HKT)", "操作職員", "動作", "對象類型", "對象單號", "詳情"],
       ...data.activityLogs.map((r) => [
         r.id,
@@ -516,8 +516,8 @@ export function ManagerStatsPanel({
             <button type="button" onClick={() => setReloadTick((n) => n + 1)} className={reportBtn}>
               執行查詢
             </button>
-            <button type="button" disabled={!data} onClick={handleExportCsv} className={reportBtn}>
-              匯出 CSV
+            <button type="button" disabled={!data} onClick={handleExportExcel} className={reportBtn}>
+              匯出 Excel
             </button>
             <button type="button" onClick={() => window.print()} className={reportBtn}>
               列印預覽
@@ -552,7 +552,7 @@ export function ManagerStatsPanel({
       error={error}
       onClose={onClose}
       onRefresh={() => setReloadTick((n) => n + 1)}
-      onExportCsv={data ? handleExportCsv : undefined}
+      onExportExcel={data ? handleExportExcel : undefined}
       controls={controls}
     >
       {tableBody}

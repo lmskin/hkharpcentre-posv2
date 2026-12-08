@@ -476,7 +476,7 @@ export function LegacyReceiptReportView({
             </button>
             <button
               type="button"
-              title="展開明細報表 / 匯出 CSV"
+              title="展開明細報表 / 匯出 Excel"
               aria-label="報表圖示"
               onClick={onOpenTabularReport}
               className="mb-1 flex h-7 w-7 items-center justify-center border border-[#aca899] bg-[#f0f0f0] hover:bg-[#e5e1d5]"
@@ -530,7 +530,7 @@ export function LegacyReceiptReportView({
             <div className="my-1 w-6 flex-1 border border-[#d4d0c8] bg-[#e6e6e6]" aria-hidden="true" />
             <button
               type="button"
-              title="展開明細報表 / 匯出 CSV"
+              title="展開明細報表 / 匯出 Excel"
               aria-label="報表圖示"
               onClick={onOpenTabularReport}
               className="mb-1 flex h-7 w-7 items-center justify-center border border-[#aca899] bg-[#f0f0f0] hover:bg-[#e5e1d5]"

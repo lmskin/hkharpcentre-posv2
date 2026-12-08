@@ -936,6 +936,54 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     const mgrStats = await (await request.get(`/api/reports?view=stats&from=${repDate}&to=${repDate}`)).json();
     expect(mgrStats.supplierStats.some((s: { legacyId: string; grcCount: number }) => s.legacyId === sup.legacyId && s.grcCount >= 1)).toBe(true);
     expect(mgrStats.activityLogs.length).toBeGreaterThan(0);
+
+    // 12. Legacy 11 Excel Reports JSON + .xlsx binary export & 6-pack Day-End Bundle
+    const legacyIds = [
+      "daily_payment",
+      "daily_sales_by_bill",
+      "delivery",
+      "deposit_report",
+      "deposit_remark",
+      "monthly_sales",
+      "payment_with_remark",
+      "payout_report",
+      "stock_quantity",
+      "stock_value",
+      "yearly_sales",
+    ] as const;
+    for (const rId of legacyIds) {
+      const jsonRes = await request.get(`/api/reports/legacy?report=${rId}&from=${repDate}&to=${repDate}`);
+      expect(jsonRes.status()).toBe(200);
+      const sheet = await jsonRes.json();
+      expect(sheet.reportId).toBe(rId);
+      expect(sheet.columns.length).toBeGreaterThan(0);
+      expect(sheet.grandTotalRow.length).toBe(sheet.columns.length);
+    }
+
+    const xlsxRes = await request.get(`/api/reports/legacy?report=daily_payment&from=${repDate}&to=${repDate}&format=xlsx`);
+    expect(xlsxRes.status()).toBe(200);
+    expect(xlsxRes.headers()["content-type"]).toContain("spreadsheetml.sheet");
+    const xlsxBuf = await xlsxRes.body();
+    expect(xlsxBuf[0]).toBe(0x50);
+    expect(xlsxBuf[1]).toBe(0x4b);
+
+    const packRes = await request.get(`/api/reports/day-end-pack?date=${repDate}`);
+    expect(packRes.status()).toBe(200);
+    const pack = await packRes.json();
+    for (const sc of [pack.m1s, pack.wholeShop]) {
+      const s = sc.simpleSummary;
+      expect(
+        Number(
+          (
+            s.totalSalesIncomeHkd +
+            s.newDepositsHkd -
+            s.priorDepositsAppliedHkd -
+            s.otherExpensesHkd -
+            s.unpaidCompletedHkd
+          ).toFixed(2),
+        ),
+      ).toBe(Number(s.netTotalHkd.toFixed(2)));
+    }
   });
 
   test("Autocomplete & Autosuggestion API (/api/suggest) works passwordless in dev mode", async ({ playwright, baseURL }) => {
