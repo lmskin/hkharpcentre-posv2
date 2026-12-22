@@ -384,3 +384,151 @@ export async function downloadMultiSheetExcelFile(filename: string, sheets: Exce
 export function downloadExcelFile(filename: string, rows: ExcelCell[][], sheetName = "1-"): void {
   void downloadMultiSheetExcelFile(filename, [{ name: sheetName, rows }]);
 }
+
+function colLetterToIndex(letters: string): number {
+  let idx = 0;
+  for (let i = 0; i < letters.length; i++) {
+    idx = idx * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+async function inflateRawBytes(data: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "function") {
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    void writer.write(data as unknown as BufferSource);
+    void writer.close();
+    const out = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(out);
+  }
+  throw new Error("此瀏覽器不支援壓縮檔解壓 (DecompressionStream)");
+}
+
+async function readZipEntries(buf: ArrayBuffer): Promise<Map<string, Uint8Array>> {
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const dec = new TextDecoder("utf-8");
+  const out = new Map<string, Uint8Array>();
+
+  // Locate EOCD
+  let eocdPos = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocdPos = i;
+      break;
+    }
+  }
+  if (eocdPos < 0) {
+    throw new Error("非有效 ZIP / XLSX 檔案");
+  }
+
+  const cdOffset = dv.getUint32(eocdPos + 16, true);
+  const cdCount = dv.getUint16(eocdPos + 10, true);
+  let pos = cdOffset;
+  for (let i = 0; i < cdCount; i++) {
+    if (pos + 46 > bytes.length || dv.getUint32(pos, true) !== 0x02014b50) break;
+    const method = dv.getUint16(pos + 10, true);
+    const compSize = dv.getUint32(pos + 20, true);
+    const nameLen = dv.getUint16(pos + 28, true);
+    const extraLen = dv.getUint16(pos + 30, true);
+    const commentLen = dv.getUint16(pos + 32, true);
+    const localOffset = dv.getUint32(pos + 42, true);
+    const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (localOffset + 30 > bytes.length) continue;
+    const lNameLen = dv.getUint16(localOffset + 26, true);
+    const lExtraLen = dv.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
+    if (method === 0) {
+      out.set(name, rawSlice);
+    } else if (method === 8) {
+      out.set(name, await inflateRawBytes(rawSlice));
+    }
+  }
+  return out;
+}
+
+export async function parseExcelXlsxBytes(buf: ArrayBuffer): Promise<string[][]> {
+  const dec = new TextDecoder("utf-8");
+  const bytes = new Uint8Array(buf);
+  const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+
+  if (!isZip) {
+    // Tab or comma-separated plain text fallback
+    const text = dec.decode(bytes).replace(/^\uFEFF/, "");
+    return text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.split(line.includes("\t") ? "\t" : ",").map((c) => c.trim().replace(/^"|"$/g, "")));
+  }
+
+  const entries = await readZipEntries(buf);
+  const sharedStrings: string[] = [];
+  const ssBytes = entries.get("xl/sharedStrings.xml");
+  if (ssBytes) {
+    const ssXml = dec.decode(ssBytes);
+    const siMatches = ssXml.match(/<si\b[^>]*>[\s\S]*?<\/si>/g) ?? [];
+    for (const si of siMatches) {
+      const tMatches = si.match(/<t\b[^>]*>([\s\S]*?)<\/t>/g) ?? [];
+      const joined = tMatches
+        .map((t) => decodeXmlEntities(t.replace(/<t\b[^>]*>/, "").replace(/<\/t>$/, "")))
+        .join("");
+      sharedStrings.push(joined);
+    }
+  }
+
+  const sheetKey =
+    Array.from(entries.keys())
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort()[0] ?? "xl/worksheets/sheet1.xml";
+  const sheetBytes = entries.get(sheetKey);
+  if (!sheetBytes) throw new Error("Excel 檔案內找不到工作表");
+
+  const sheetXml = dec.decode(sheetBytes);
+  const rowsOut: string[][] = [];
+  const rowMatches = sheetXml.match(/<row\b[^>]*>[\s\S]*?<\/row>/g) ?? [];
+  for (const rowXml of rowMatches) {
+    const cells: string[] = [];
+    const cellRegex = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    let m: RegExpExecArray | null;
+    while ((m = cellRegex.exec(rowXml)) !== null) {
+      const attrs = m[1] ?? "";
+      const inner = m[2] ?? "";
+      const rAttr = /\br="([A-Z]+)\d+"/i.exec(attrs);
+      const tAttr = /\bt="([^"]+)"/i.exec(attrs);
+      const colIdx = rAttr ? colLetterToIndex(rAttr[1]!.toUpperCase()) : cells.length;
+      const cellType = tAttr ? tAttr[1] : "";
+
+      let val = "";
+      if (cellType === "inlineStr") {
+        const tMatch = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(inner);
+        val = tMatch ? decodeXmlEntities(tMatch[1]!) : "";
+      } else {
+        const vMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(inner);
+        const rawV = vMatch ? decodeXmlEntities(vMatch[1]!) : "";
+        if (cellType === "s") {
+          val = sharedStrings[Number(rawV)] ?? "";
+        } else {
+          val = rawV;
+        }
+      }
+      while (cells.length <= colIdx) cells.push("");
+      cells[colIdx] = val.trim();
+    }
+    if (cells.some((c) => c !== "")) rowsOut.push(cells);
+  }
+  return rowsOut;
+}

@@ -9,3 +9,4 @@ export * from "./auth";
 export * from "./transactions";
 export * from "./harps-and-pricing";
 export * from "./catalog-admin";
+export * from "./bos-admin";

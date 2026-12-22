@@ -35,6 +35,8 @@ const UpsertProductSchema = z.object({
   sizeName: z.string().trim().max(80).optional(),
   legacyC1: z.number().int().min(0).max(999),
   legacyC1s1: z.number().int().min(0).max(999).optional(),
+  legacyC2: z.number().int().min(0).max(99999).optional(),
+  legacyC3: z.number().int().min(0).max(99999).optional(),
   unitId: z.number().int().positive().nullable().optional(),
   sellPriceHkd: z.number().nonnegative(),
   fixedPriceHkd: z.number().nonnegative().nullable().optional(),
@@ -78,6 +80,10 @@ export async function GET(request: Request) {
   const categoryC1 = c1Raw !== null && c1Raw !== "" ? Number(c1Raw) : undefined;
   const c1s1Raw = url.searchParams.get("categoryC1s1");
   const categoryC1s1 = c1s1Raw !== null && c1s1Raw !== "" ? Number(c1s1Raw) : undefined;
+  const c2Raw = url.searchParams.get("categoryC2");
+  const categoryC2 = c2Raw !== null && c2Raw !== "" ? Number(c2Raw) : undefined;
+  const c3Raw = url.searchParams.get("categoryC3");
+  const categoryC3 = c3Raw !== null && c3Raw !== "" ? Number(c3Raw) : undefined;
   const activeRaw = url.searchParams.get("active");
   const activeFilter: "all" | "active" | "inactive" =
     activeRaw === "active" || activeRaw === "inactive" ? activeRaw : "all";
@@ -85,8 +91,8 @@ export async function GET(request: Request) {
   const pageSize = Math.min(200, Math.max(1, Number(url.searchParams.get("pageSize") ?? url.searchParams.get("limit") ?? "60") || 60));
 
   const [items, total, lookups] = await Promise.all([
-    searchProducts({ q, categoryC1, categoryC1s1, activeFilter, limit: pageSize, offset: (page - 1) * pageSize }),
-    countProducts({ q, categoryC1, categoryC1s1, activeFilter }),
+    searchProducts({ q, categoryC1, categoryC1s1, categoryC2, categoryC3, activeFilter, limit: pageSize, offset: (page - 1) * pageSize }),
+    countProducts({ q, categoryC1, categoryC1s1, categoryC2, categoryC3, activeFilter }),
     listCategoriesAndUnits(),
   ]);
 
@@ -98,6 +104,7 @@ export async function GET(request: Request) {
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
     categories: lookups.categories,
     subcategories: lookups.subcategories,
+    secondaryCategories: lookups.secondaryCategories,
     units: lookups.units,
   });
 }

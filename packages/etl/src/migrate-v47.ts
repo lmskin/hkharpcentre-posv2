@@ -238,6 +238,26 @@ async function main() {
       "ON DUPLICATE KEY UPDATE category_id = VALUES(category_id), name_zh = VALUES(name_zh), name_en = VALUES(name_en), sort_order = VALUES(sort_order)",
     );
 
+    const secCatRows = await querySqlcmdJson<{ TP: string; KY: number; D1L: string | null; D2L: string | null; SQ: number | null }>(
+      legacy.server,
+      legacy.gsDatabase,
+      "SELECT RTRIM(TP) AS TP, KY, RTRIM(ISNULL(D1L,'')) AS D1L, RTRIM(ISNULL(D2L,'')) AS D2L, ISNULL(SQ, 0) AS SQ FROM dbo.CustomerSetting WHERE RTRIM(TP) IN ('Category2', 'Category3')",
+    );
+    await execBatchUpsert(
+      conn,
+      "INSERT INTO secondary_categories (kind, legacy_key, name_zh, name_en, sort_order, active) VALUES",
+      6,
+      secCatRows.map((s) => [
+        s.TP === "Category2" ? "C2" : "C3",
+        Math.max(0, Number(s.KY ?? 0)),
+        clampStr(s.D1L || s.D2L || "NA", 160),
+        clampStr(s.D2L || s.D1L || "NA", 160),
+        Number(s.SQ ?? 0),
+        1,
+      ]),
+      "ON DUPLICATE KEY UPDATE name_zh = VALUES(name_zh), name_en = VALUES(name_en), sort_order = VALUES(sort_order), active = 1",
+    );
+
     const unitRows = await querySqlcmdJson<{ KY: number; zh: string; en: string }>(
       legacy.server,
       legacy.gsDatabase,
@@ -460,6 +480,8 @@ async function main() {
       ROL: number | null;
       C1: number;
       C1S1: number | null;
+      C2: number | null;
+      C3: number | null;
       UN: number;
       SEP: number | null;
       FP: boolean;
@@ -469,12 +491,12 @@ async function main() {
     }>(
       legacy.server,
       legacy.gsDatabase,
-      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(SN1L,'')) AS SN1L, RTRIM(ISNULL(RE,'')) AS RE, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, ISNULL(ROL, 0) AS ROL, C1, ISNULL(C1S1, 0) AS C1S1, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
+      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(SN1L,'')) AS SN1L, RTRIM(ISNULL(RE,'')) AS RE, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, ISNULL(ROL, 0) AS ROL, C1, ISNULL(C1S1, 0) AS C1S1, ISNULL(C2, 0) AS C2, ISNULL(C3, 0) AS C3, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
     );
     await execBatchUpsert(
       conn,
-      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, short_name, remarks, min_stock, color_name, size_name, category_id, legacy_c1, legacy_c1s1, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
-      21,
+      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, short_name, remarks, min_stock, color_name, size_name, category_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
+      23,
       prodRows.map((p) => {
         const sep = toDec4(p.SEP);
         return [
@@ -491,6 +513,8 @@ async function main() {
           categoryIdByC1.get(p.C1) ?? null,
           p.C1,
           Math.max(0, Number(p.C1S1 ?? 0)),
+          Math.max(0, Number(p.C2 ?? 0)),
+          Math.max(0, Number(p.C3 ?? 0)),
           unitIdByUn.get(p.UN) ?? null,
           sep,
           p.FP ? sep : null,
@@ -501,7 +525,7 @@ async function main() {
           1,
         ];
       }),
-      "ON DUPLICATE KEY UPDATE ubc = VALUES(ubc), name_zh = VALUES(name_zh), name_en = VALUES(name_en), short_name = VALUES(short_name), remarks = VALUES(remarks), min_stock = VALUES(min_stock), color_name = VALUES(color_name), size_name = VALUES(size_name), legacy_c1s1 = VALUES(legacy_c1s1), sell_price = VALUES(sell_price), fixed_price = VALUES(fixed_price), last_purchase_cost = VALUES(last_purchase_cost), avg_cost = VALUES(avg_cost), exclude_from_crm_bonus = VALUES(exclude_from_crm_bonus)",
+      "ON DUPLICATE KEY UPDATE ubc = VALUES(ubc), name_zh = VALUES(name_zh), name_en = VALUES(name_en), short_name = VALUES(short_name), remarks = VALUES(remarks), min_stock = VALUES(min_stock), color_name = VALUES(color_name), size_name = VALUES(size_name), legacy_c1s1 = VALUES(legacy_c1s1), legacy_c2 = VALUES(legacy_c2), legacy_c3 = VALUES(legacy_c3), sell_price = VALUES(sell_price), fixed_price = VALUES(fixed_price), last_purchase_cost = VALUES(last_purchase_cost), avg_cost = VALUES(avg_cost), exclude_from_crm_bonus = VALUES(exclude_from_crm_bonus)",
     );
 
     const [prodDbRows] = await conn.query("SELECT id, barcode FROM products");

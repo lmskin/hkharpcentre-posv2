@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import { LegacyIcon } from "@/components/LegacyIcons";
 import { downloadExcelFile } from "@/components/reports/ReportShell";
+import { parseExcelXlsxBytes } from "@/lib/excel-export";
 
 interface StockRow {
   productId: number;
@@ -103,6 +104,7 @@ export function StockPanel({
   const [showTakeSheet, setShowTakeSheet] = useState(false);
   const [barcodeItem, setBarcodeItem] = useState<StockRow | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -186,6 +188,84 @@ export function StockPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  function downloadStocktakeTemplate() {
+    downloadExcelFile("stocktake-template.xlsx", [
+      ["SKU", "Name", "SystemQty", "CountedQty"],
+      ...data.items.map((item) => [item.sku, item.nameZh || item.nameEn, item.onHandQty, countedMap[item.productId] ?? ""]),
+    ]);
+    setStatusMsg("已下載盤點範本 Excel (.xlsx)");
+  }
+
+  async function handleImportExcel(file: File | null) {
+    if (!file) return;
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const buf = await file.arrayBuffer();
+      const rows = await parseExcelXlsxBytes(buf);
+      if (rows.length < 2) {
+        setStatusMsg("匯入檔案沒有足夠資料列");
+        return;
+      }
+      const res = await fetch("/api/stock?view=stocktake_lookup");
+      if (!res.ok) throw new Error("未能讀取貨品對照表");
+      const lookup = (await res.json()) as {
+        items: Array<{ productId: number; sku: string; ubc: string }>;
+      };
+      const skuMap = new Map<string, number>();
+      for (const it of lookup.items) {
+        skuMap.set(it.sku.trim().toUpperCase(), it.productId);
+        if (it.ubc) skuMap.set(it.ubc.trim().toUpperCase(), it.productId);
+      }
+
+      const header = rows[0]!.map((h) => h.trim().toLowerCase());
+      const skuCol = Math.max(0, header.findIndex((h) => /sku|barcode|條碼|貨碼/.test(h)));
+      let qtyCol = header.findIndex((h) => /counted|actual|實盤|實點/.test(h));
+      if (qtyCol < 0) qtyCol = rows[0]!.length >= 4 ? 3 : 1;
+
+      const updates: Record<number, string> = {};
+      let matched = 0;
+      let unmatched = 0;
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i]!;
+        const code = (r[skuCol] ?? "").trim().toUpperCase();
+        const rawQty = (r[qtyCol] ?? "").trim();
+        if (!code || rawQty === "" || !Number.isFinite(Number(rawQty))) continue;
+        const pid = skuMap.get(code);
+        if (pid) {
+          updates[pid] = String(Number(rawQty));
+          matched += 1;
+        } else {
+          unmatched += 1;
+        }
+      }
+
+      setStocktakeMode(true);
+      setCountedMap((prev) => ({ ...prev, ...updates }));
+      setStatusMsg(`已匯入盤點 Excel：成功比對 ${matched} 項${unmatched > 0 ? `，略過 ${unmatched} 項未知編碼` : ""}`);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "匯入 Excel 失敗");
+    } finally {
+      setBusy(false);
+      if (importInputRef.current) importInputRef.current.value = "";
+    }
+  }
+
+  function handleSetUncountedZero() {
+    let filled = 0;
+    setCountedMap((prev) => {
+      const next = { ...prev };
+      for (const item of data.items) {
+        if ((next[item.productId] ?? "").trim() === "") {
+          next[item.productId] = "0";
+          filled += 1;
+        }
+      }
+      return next;
+    });
+    setStatusMsg(`已將目前頁面 ${filled} 項未盤點貨品設為 0`);
   }
 
   function exportExcel() {
@@ -639,8 +719,40 @@ export function StockPanel({
       {error ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 052：{error}</div> : null}
       {statusMsg ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#0a7a2f]">{statusMsg}</div> : null}
       {stocktakeMode ? (
-        <div className="flex items-center gap-2 border-t border-[#aca899] bg-[#fff8dc] px-3 py-1.5 text-[12px]">
-          <span>輸入點存模式 (XC=93)：請於表格「實盤數」輸入數量。</span>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#aca899] bg-[#fff8dc] px-3 py-1.5 text-[12px]">
+          <span>輸入點存模式 (XC=93)：請於表格「實盤數」輸入數量或匯入 Excel。</span>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".xlsx,.txt,.tsv"
+            aria-label="選擇盤點 Excel 檔案"
+            className="hidden"
+            onChange={(e) => void handleImportExcel(e.target.files?.[0] ?? null)}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={downloadStocktakeTemplate}
+            className="border border-[#7f9db9] bg-white px-2.5 py-1 text-[11px] hover:bg-[#e5e1d5]"
+          >
+            下載盤點範本 Excel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => importInputRef.current?.click()}
+            className="border border-[#1d6f42] bg-[#e6f4ea] px-2.5 py-1 text-[11px] font-bold text-[#135c33] hover:bg-[#d2ebd9]"
+          >
+            匯入盤點 Excel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleSetUncountedZero}
+            className="border border-[#c08000] bg-[#fff4d6] px-2.5 py-1 text-[11px] font-bold text-[#7a4f00] hover:bg-[#ffe7ad]"
+          >
+            未盤點設為 0
+          </button>
           <button
             type="button"
             disabled={busy}

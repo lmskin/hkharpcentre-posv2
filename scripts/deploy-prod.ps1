@@ -58,7 +58,7 @@ try {
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $res = Invoke-RestMethod -Uri 'http://127.0.0.1:3501/api/health' -TimeoutSec 10
-            if ($res.ok -eq $true -and $res.mysql.connected -eq $true -and $res.mysql.tableCount -ge 41) {
+            if ($res.ok -eq $true -and $res.mysql.connected -eq $true -and $res.mysql.tableCount -ge 42) {
                 $healthy = $true
                 $healthBody = $res
                 break

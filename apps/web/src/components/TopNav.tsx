@@ -9,11 +9,13 @@ import { hasPosUnsavedWork, setPosUnsavedWork } from "@/components/WindowCloseGu
 const NAV_LINKS = [
   { href: "/", label: "POS" },
   { href: "/invoices", label: "Invoices & AR" },
+  { href: "/backoffice/work", label: "BOS Work" },
   { href: "/backoffice/products", label: "Products" },
   { href: "/backoffice/categories", label: "Categories" },
   { href: "/backoffice/harps", label: "Harps & Rental" },
   { href: "/backoffice/customers", label: "Customers" },
   { href: "/backoffice/suppliers", label: "Suppliers" },
+  { href: "/backoffice/staff", label: "Staff" },
   { href: "/backoffice/stock", label: "Stock" },
   { href: "/backoffice/other-transactions", label: "Other Transactions" },
   { href: "/backoffice/day-end", label: "Day-End" },

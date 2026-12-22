@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  listAllActiveStockSkusForImport,
   listStockMovements,
   listStockPage,
   recordStockOperationTx,
@@ -30,6 +31,10 @@ export async function GET(request: Request) {
   const storeCtx = await resolveActiveStoreContext();
   const shopId = auth.session.shopId || storeCtx.shopId;
   const url = new URL(request.url);
+  if (url.searchParams.get("view") === "stocktake_lookup") {
+    const items = await listAllActiveStockSkusForImport(shopId);
+    return NextResponse.json({ items });
+  }
   const productIdRaw = url.searchParams.get("productId");
   if (productIdRaw) {
     const productId = Number(productIdRaw);

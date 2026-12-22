@@ -23,14 +23,26 @@ const REPORT_MENU: ReadonlyArray<{
 }> = [
   { id: "daily_payment", fileTitle: "Daily Payment", zhTitle: "每日收款報表" },
   { id: "daily_sales_by_bill", fileTitle: "Daily Sales byBill", zhTitle: "每日銷售明細 (按單)" },
+  { id: "payment_by_bill", fileTitle: "Payment by bill", zhTitle: "按單收款報表" },
+  { id: "sales_with_product", fileTitle: "Sales with Product", zhTitle: "貨品銷售明細報表" },
+  { id: "bill_check", fileTitle: "Bill Check", zhTitle: "貨品單據核對報表" },
   { id: "delivery", fileTitle: "Delivery", zhTitle: "送貨單報表" },
+  { id: "delivery_address", fileTitle: "Delivery Address", zhTitle: "送貨地址列表" },
+  { id: "delivery_detail_report", fileTitle: "Delivery Report", zhTitle: "送貨貨品明細報表" },
+  { id: "harp_delivery", fileTitle: "Harp Delivery", zhTitle: "豎琴送貨明細報表" },
   { id: "deposit_report", fileTitle: "Deposit Report", zhTitle: "訂金及未完成訂單" },
   { id: "deposit_remark", fileTitle: "Deposit remark", zhTitle: "訂金收款備註" },
   { id: "monthly_sales", fileTitle: "Monthly Sales", zhTitle: "每月分類銷售量" },
+  { id: "monthly_sales_by_cat", fileTitle: "Monthly Sales by Cat", zhTitle: "每月分類銷售額" },
   { id: "payment_with_remark", fileTitle: "Payment with remark", zhTitle: "收款連備註" },
   { id: "payout_report", fileTitle: "Payout Report", zhTitle: "門市支出 (Petty Cash)" },
   { id: "stock_quantity", fileTitle: "stock Quantity", zhTitle: "各店存貨數量" },
   { id: "stock_value", fileTitle: "Stock Value", zhTitle: "存貨價值報表" },
+  { id: "stock_office", fileTitle: "Stock Office", zhTitle: "寫字樓/貨倉存貨" },
+  { id: "txn_qty", fileTitle: "Transaction Qty", zhTitle: "交易數量樞紐報表" },
+  { id: "txn_amt", fileTitle: "Transaction Amt", zhTitle: "交易金額樞紐報表" },
+  { id: "txn_qty_by_shop", fileTitle: "Transaction Qty by shop", zhTitle: "各店交易數量報表" },
+  { id: "txn_amt_by_shop", fileTitle: "Transaction Amt by shop", zhTitle: "各店交易金額報表" },
   { id: "yearly_sales", fileTitle: "Yearly Sales", zhTitle: "按年分類銷售毛利" },
 ];
 
@@ -90,9 +102,20 @@ export function LegacyExcelReportsView({
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
 
-  const isStockReport = reportId === "stock_quantity" || reportId === "stock_value";
+  const isStockReport =
+    reportId === "stock_quantity" || reportId === "stock_value" || reportId === "stock_office";
+  const supportsCategoryFilter = isStockReport || reportId === "sales_with_product";
+  const supportsSearchFilter =
+    isStockReport ||
+    reportId === "sales_with_product" ||
+    reportId === "bill_check" ||
+    reportId === "delivery_detail_report" ||
+    reportId === "harp_delivery";
   const supportsBasis =
-    reportId === "daily_payment" || reportId === "deposit_remark" || reportId === "payment_with_remark";
+    reportId === "daily_payment" ||
+    reportId === "deposit_remark" ||
+    reportId === "payment_with_remark" ||
+    reportId === "payment_by_bill";
 
   function buildQueryParams(format: "json" | "xlsx" = "json"): URLSearchParams {
     const sp = new URLSearchParams({
@@ -102,8 +125,8 @@ export function LegacyExcelReportsView({
       format,
     });
     if (supportsBasis) sp.set("dateBasis", dateBasis);
-    if (isStockReport && categoryC1 !== "") sp.set("categoryC1", categoryC1);
-    if (isStockReport && q.trim()) sp.set("q", q.trim());
+    if (supportsCategoryFilter && categoryC1 !== "") sp.set("categoryC1", categoryC1);
+    if (supportsSearchFilter && q.trim()) sp.set("q", q.trim());
     return sp;
   }
 
@@ -190,32 +213,35 @@ export function LegacyExcelReportsView({
               上月
             </button>
           </>
-        ) : (
-          <>
-            <label>
-              主分類
-              <select
-                value={categoryC1}
-                onChange={(e) => setCategoryC1(e.target.value)}
-                className={`${reportInput} ml-1`}
-              >
-                <option value="">全部分類</option>
-                {categories.map((c) => (
-                  <option key={c.legacyC1} value={String(c.legacyC1)}>
-                    {c.legacyC1} - {c.nameEn || c.nameZh}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <input
-              type="text"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="搜尋條碼 / 貨品"
-              className={`${reportInput} w-44`}
-            />
-          </>
-        )}
+        ) : null}
+
+        {supportsCategoryFilter ? (
+          <label>
+            主分類
+            <select
+              value={categoryC1}
+              onChange={(e) => setCategoryC1(e.target.value)}
+              className={`${reportInput} ml-1`}
+            >
+              <option value="">全部分類</option>
+              {categories.map((c) => (
+                <option key={c.legacyC1} value={String(c.legacyC1)}>
+                  {c.legacyC1} - {c.nameEn || c.nameZh}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
+        {supportsSearchFilter ? (
+          <input
+            type="text"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={reportId === "bill_check" ? "搜尋貨碼 / 條碼 / 貨品" : "搜尋條碼 / 貨品"}
+            className={`${reportInput} w-44`}
+          />
+        ) : null}
 
         {supportsBasis ? (
           <label>
@@ -262,7 +288,7 @@ export function LegacyExcelReportsView({
           className="print-hide w-56 shrink-0 overflow-y-auto border-r border-[#aca899] bg-[#f4f4f2] p-1.5"
         >
           <div className="mb-1 border-b border-[#aca899] px-1.5 py-1 text-[11px] font-bold text-[#1d3f72]">
-            舊版標準報表 (11 份)
+            舊版標準報表 ({REPORT_MENU.length} 份)
           </div>
           <div className="space-y-1">
             {REPORT_MENU.map((item) => {

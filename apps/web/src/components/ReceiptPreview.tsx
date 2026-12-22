@@ -377,27 +377,40 @@ export function ReceiptPreview({
       ) : null}
 
       <div className="my-2 border-t border-black" />
-      <div className="text-[9.5px] leading-snug">
-        <div>Bank Name: Hang Seng Bank LTD</div>
-        <div>Bank Address: Head Office. 83 Des Voeux RoadCentral. H.K.</div>
-        <div>Swift Code: HASE HKHH</div>
-        <div>Bank Code: 024</div>
-        <div>Beneficiary A/C Name: Hong Kong Harp Centre Ltd.</div>
-        <div>Beneficiary A/C No.: 395-417017-883</div>
-        <div className="mt-1 text-center text-[9.5px]">
-          Tel: 25293039 · Whatsapp: 9438 9605
-        </div>
-        <div className="mt-0.5 text-center text-[10px]">
-          {isEn ? "Thank you for your purchase" : "歡迎再次光臨 · Thank you for your purchase"}
-        </div>
-        <div
-          className="pos-print-barcode mt-2 h-10 w-full"
-          style={{
-            background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
-          }}
-        />
-        <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
-      </div>
+      {(() => {
+        const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
+        const bankName = rt.bankName?.trim() || "Hang Seng Bank LTD";
+        const bankAddress = rt.bankAddress?.trim() || "Head Office. 83 Des Voeux RoadCentral. H.K.";
+        const swiftCode = rt.swiftCode?.trim() || "HASE HKHH";
+        const bankCode = rt.bankCode?.trim() || "024";
+        const beneficiaryName = rt.beneficiaryName?.trim() || "Hong Kong Harp Centre Ltd.";
+        const beneficiaryAcct = rt.beneficiaryAcct?.trim() || "395-417017-883";
+        const tel = rt.tel?.trim() || "25293039";
+        const whatsapp = rt.whatsapp?.trim() || "9438 9605";
+        return (
+          <div className="text-[9.5px] leading-snug">
+            <div>Bank Name: {bankName}</div>
+            <div>Bank Address: {bankAddress}</div>
+            <div>Swift Code: {swiftCode}</div>
+            <div>Bank Code: {bankCode}</div>
+            <div>Beneficiary A/C Name: {beneficiaryName}</div>
+            <div>Beneficiary A/C No.: {beneficiaryAcct}</div>
+            <div className="mt-1 text-center text-[9.5px]">
+              Tel: {tel} · Whatsapp: {whatsapp}
+            </div>
+            <div className="mt-0.5 text-center text-[10px]">
+              {isEn ? "Thank you for your purchase" : "歡迎再次光臨 · Thank you for your purchase"}
+            </div>
+            <div
+              className="pos-print-barcode mt-2 h-10 w-full"
+              style={{
+                background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
+              }}
+            />
+            <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+          </div>
+        );
+      })()}
       </div>
     </div>
   );

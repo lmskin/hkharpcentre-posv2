@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  adjustCustomerPointsTx,
   countCustomers,
   getCustomerPointLedger,
   getNextCustomerLegacyId,
@@ -11,6 +12,13 @@ import {
   type CustomerSortBy,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
+
+const AdjustPointsSchema = z.object({
+  action: z.literal("adjust_points"),
+  customerId: z.number().int().positive(),
+  deltaPoints: z.number().int().refine((n) => n !== 0, "必須為非零整數"),
+  reason: z.string().trim().min(1).max(120),
+});
 
 const UpsertCustomerSchema = z.object({
   id: z.number().int().positive().optional(),
@@ -63,10 +71,34 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const body = await request.json().catch(() => null);
+  if (body && typeof body === "object" && (body as { action?: unknown }).action === "adjust_points") {
+    const auth = await requireAuthenticatedSession(4);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const parsedAdj = AdjustPointsSchema.safeParse(body);
+    if (!parsedAdj.success) {
+      return NextResponse.json({ error: "積分調整資料錯誤", issues: parsedAdj.error.issues }, { status: 400 });
+    }
+    try {
+      const res = await adjustCustomerPointsTx({
+        customerId: parsedAdj.data.customerId,
+        deltaPoints: parsedAdj.data.deltaPoints,
+        reason: parsedAdj.data.reason,
+        staffId: auth.session.staffId,
+        shopId: auth.session.shopId,
+      });
+      return NextResponse.json(res, { status: 200 });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "積分調整失敗" },
+        { status: 422 },
+      );
+    }
+  }
+
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  const body = await request.json().catch(() => null);
   const parsed = UpsertCustomerSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid customer payload", issues: parsed.error.issues }, { status: 400 });

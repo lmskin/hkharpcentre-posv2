@@ -29,9 +29,76 @@ export interface DbSnapshot {
     customerSpecialPrices: number;
     categories: number;
     subcategories: number;
+    secondaryCategories: number;
     posMenus: number;
     posMenuButtons: number;
+    staff: number;
+    shops: number;
+    terminals: number;
+    units: number;
+    customerGrades: number;
+    payMethods: number;
+    crmRules: number;
   };
+  secondaryCategoriesRows: Array<{
+    id: number;
+    kind: string;
+    legacyKey: number;
+    nameZh: string;
+    nameEn: string;
+    sortOrder: number;
+    active: number;
+  }>;
+  staffRows: Array<{
+    id: number;
+    legacyUs: number | null;
+    legacyId: string | null;
+    displayName: string;
+    phone: string;
+    cardNo: string;
+    roleId: number;
+    shopId: number;
+    passwordHash: string;
+    pinHash: string | null;
+    active: number;
+  }>;
+  shopsRows: Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string; active: number }>;
+  terminalsRows: Array<{
+    id: number;
+    shopId: number;
+    legacyMn: number;
+    name: string;
+    octopusEnabled: number;
+    integratedPaxEdcEnabled: number;
+    active: number;
+  }>;
+  rolePermissionsRows: Array<{ id: number; roleId: number; permissionKey: string; allowed: number }>;
+  unitsRows: Array<{ id: number; legacyUn: number; nameZh: string; nameEn: string }>;
+  customerGradesRows: Array<{
+    id: number;
+    legacyCode: number;
+    nameZh: string;
+    nameEn: string;
+    defaultDiscountRate: string;
+  }>;
+  payMethodsRows: Array<{
+    id: number;
+    legacyPm: number | null;
+    code: string;
+    mode: string;
+    nameZh: string;
+    nameEn: string;
+    active: number;
+  }>;
+  crmRulesRows: Array<{
+    id: number;
+    legacyRid: number;
+    ruleName: string;
+    descriptionEn: string;
+    actionType: number;
+    enabled: number;
+    priority: number;
+  }>;
   categoriesRows: Array<{
     id: number;
     legacyC1: number;
@@ -117,6 +184,8 @@ export interface DbSnapshot {
     unitId: number | null;
     legacyC1: number;
     legacyC1s1: number;
+    legacyC2: number;
+    legacyC3: number;
     sellPrice: string;
     fixedPrice: string | null;
     lastPurchaseCost: string;
@@ -168,8 +237,16 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       (SELECT COALESCE(MAX(id), 0) FROM customer_special_prices) AS customerSpecialPrices,
       (SELECT COALESCE(MAX(id), 0) FROM categories) AS categories,
       (SELECT COALESCE(MAX(id), 0) FROM subcategories) AS subcategories,
+      (SELECT COALESCE(MAX(id), 0) FROM secondary_categories) AS secondaryCategories,
       (SELECT COALESCE(MAX(id), 0) FROM pos_menus) AS posMenus,
-      (SELECT COALESCE(MAX(id), 0) FROM pos_menu_buttons) AS posMenuButtons
+      (SELECT COALESCE(MAX(id), 0) FROM pos_menu_buttons) AS posMenuButtons,
+      (SELECT COALESCE(MAX(id), 0) FROM staff) AS staff,
+      (SELECT COALESCE(MAX(id), 0) FROM shops) AS shops,
+      (SELECT COALESCE(MAX(id), 0) FROM terminals) AS terminals,
+      (SELECT COALESCE(MAX(id), 0) FROM units) AS units,
+      (SELECT COALESCE(MAX(id), 0) FROM customer_grades) AS customerGrades,
+      (SELECT COALESCE(MAX(id), 0) FROM pay_methods) AS payMethods,
+      (SELECT COALESCE(MAX(id), 0) FROM crm_rules) AS crmRules
   `);
   const rawMax = (maxRows as Array<Record<string, number>>)[0]!;
   const bills = Number(rawMax.bills);
@@ -198,8 +275,16 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
   const customerSpecialPrices = Number(rawMax.customerSpecialPrices);
   const categories = Number(rawMax.categories);
   const subcategories = Number(rawMax.subcategories);
+  const secondaryCategories = Number(rawMax.secondaryCategories);
   const posMenus = Number(rawMax.posMenus);
   const posMenuButtons = Number(rawMax.posMenuButtons);
+  const staffMaxId = Number(rawMax.staff);
+  const shopsMaxId = Number(rawMax.shops);
+  const terminalsMaxId = Number(rawMax.terminals);
+  const unitsMaxId = Number(rawMax.units);
+  const customerGradesMaxId = Number(rawMax.customerGrades);
+  const payMethodsMaxId = Number(rawMax.payMethods);
+  const crmRulesMaxId = Number(rawMax.crmRules);
 
   const [seqRows] = await conn.query("SELECT id, next_seq FROM bill_sequences");
   const [staffRows] = await conn.query(
@@ -218,7 +303,7 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
     "SELECT id, legacy_id, name_zh, name_en, phone, active FROM suppliers",
   );
   const [prodRows] = await conn.query(
-    "SELECT id, barcode, ubc, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active FROM products",
+    "SELECT id, barcode, ubc, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active FROM products",
   );
   const [balRows] = await conn.query("SELECT id, on_hand_qty, moving_avg_cost FROM stock_balances");
   const [harpInvRows] = await conn.query(
@@ -229,9 +314,30 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
   const [subcatRows] = await conn.query(
     "SELECT id, category_id, legacy_c1, legacy_c1s1, name_zh, name_en, sort_order FROM subcategories",
   );
+  const [secCatRows] = await conn.query(
+    "SELECT id, kind, legacy_key, name_zh, name_en, sort_order, active FROM secondary_categories",
+  );
   const [posMenuRows] = await conn.query("SELECT id, shop_id, code, title_zh, title_en, sort_order FROM pos_menus");
   const [posMenuBtnRows] = await conn.query(
     "SELECT id, menu_id, product_id, label_zh, label_en, grid_position, color_hex FROM pos_menu_buttons",
+  );
+  const [allStaffRows] = await conn.query(
+    "SELECT id, legacy_us, legacy_id, display_name, phone, card_no, role_id, shop_id, password_hash, pin_hash, active FROM staff",
+  );
+  const [shopsAllRows] = await conn.query("SELECT id, legacy_sn, code, name_zh, name_en, active FROM shops");
+  const [termsAllRows] = await conn.query(
+    "SELECT id, shop_id, legacy_mn, name, octopus_enabled, integrated_pax_edc_enabled, active FROM terminals",
+  );
+  const [rpAllRows] = await conn.query("SELECT id, role_id, permission_key, allowed FROM role_permissions");
+  const [unitsAllRows] = await conn.query("SELECT id, legacy_un, name_zh, name_en FROM units");
+  const [gradesAllRows] = await conn.query(
+    "SELECT id, legacy_code, name_zh, name_en, default_discount_rate FROM customer_grades",
+  );
+  const [pmAllRows] = await conn.query(
+    "SELECT id, legacy_pm, code, mode, name_zh, name_en, active FROM pay_methods",
+  );
+  const [crmAllRows] = await conn.query(
+    "SELECT id, legacy_rid, rule_name, description_en, action_type, enabled, priority FROM crm_rules",
   );
 
   return {
@@ -262,9 +368,161 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       customerSpecialPrices,
       categories,
       subcategories,
+      secondaryCategories,
       posMenus,
       posMenuButtons,
+      staff: staffMaxId,
+      shops: shopsMaxId,
+      terminals: terminalsMaxId,
+      units: unitsMaxId,
+      customerGrades: customerGradesMaxId,
+      payMethods: payMethodsMaxId,
+      crmRules: crmRulesMaxId,
     },
+    secondaryCategoriesRows: (
+      secCatRows as Array<{
+        id: number;
+        kind: string;
+        legacy_key: number;
+        name_zh: string;
+        name_en: string;
+        sort_order: number;
+        active: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      legacyKey: r.legacy_key,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      sortOrder: r.sort_order,
+      active: Number(r.active),
+    })),
+    staffRows: (
+      allStaffRows as Array<{
+        id: number;
+        legacy_us: number | null;
+        legacy_id: string | null;
+        display_name: string;
+        phone: string;
+        card_no: string;
+        role_id: number;
+        shop_id: number;
+        password_hash: string;
+        pin_hash: string | null;
+        active: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      legacyUs: r.legacy_us,
+      legacyId: r.legacy_id,
+      displayName: r.display_name,
+      phone: r.phone ?? "",
+      cardNo: r.card_no ?? "",
+      roleId: r.role_id,
+      shopId: r.shop_id,
+      passwordHash: r.password_hash,
+      pinHash: r.pin_hash,
+      active: Number(r.active),
+    })),
+    shopsRows: (
+      shopsAllRows as Array<{ id: number; legacy_sn: number; code: string; name_zh: string; name_en: string; active: number }>
+    ).map((r) => ({
+      id: r.id,
+      legacySn: r.legacy_sn,
+      code: r.code,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      active: Number(r.active),
+    })),
+    terminalsRows: (
+      termsAllRows as Array<{
+        id: number;
+        shop_id: number;
+        legacy_mn: number;
+        name: string;
+        octopus_enabled: number;
+        integrated_pax_edc_enabled: number;
+        active: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      shopId: r.shop_id,
+      legacyMn: r.legacy_mn,
+      name: r.name,
+      octopusEnabled: Number(r.octopus_enabled),
+      integratedPaxEdcEnabled: Number(r.integrated_pax_edc_enabled),
+      active: Number(r.active),
+    })),
+    rolePermissionsRows: (
+      rpAllRows as Array<{ id: number; role_id: number; permission_key: string; allowed: number }>
+    ).map((r) => ({
+      id: r.id,
+      roleId: r.role_id,
+      permissionKey: r.permission_key,
+      allowed: Number(r.allowed),
+    })),
+    unitsRows: (unitsAllRows as Array<{ id: number; legacy_un: number; name_zh: string; name_en: string }>).map(
+      (r) => ({
+        id: r.id,
+        legacyUn: r.legacy_un,
+        nameZh: r.name_zh,
+        nameEn: r.name_en,
+      }),
+    ),
+    customerGradesRows: (
+      gradesAllRows as Array<{
+        id: number;
+        legacy_code: number;
+        name_zh: string;
+        name_en: string;
+        default_discount_rate: string;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      legacyCode: r.legacy_code,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      defaultDiscountRate: r.default_discount_rate,
+    })),
+    payMethodsRows: (
+      pmAllRows as Array<{
+        id: number;
+        legacy_pm: number | null;
+        code: string;
+        mode: string;
+        name_zh: string;
+        name_en: string;
+        active: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      legacyPm: r.legacy_pm,
+      code: r.code,
+      mode: r.mode,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      active: Number(r.active),
+    })),
+    crmRulesRows: (
+      crmAllRows as Array<{
+        id: number;
+        legacy_rid: number;
+        rule_name: string;
+        description_en: string;
+        action_type: number;
+        enabled: number;
+        priority: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      legacyRid: r.legacy_rid,
+      ruleName: r.rule_name,
+      descriptionEn: r.description_en,
+      actionType: r.action_type,
+      enabled: Number(r.enabled),
+      priority: r.priority,
+    })),
     categoriesRows: (
       catRows as Array<{ id: number; legacy_c1: number; name_zh: string; name_en: string; sort_order: number }>
     ).map((r) => ({
@@ -429,6 +687,8 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
         unit_id: number | null;
         legacy_c1: number;
         legacy_c1s1: number;
+        legacy_c2: number;
+        legacy_c3: number;
         sell_price: string;
         fixed_price: string | null;
         last_purchase_cost: string;
@@ -452,6 +712,8 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       unitId: r.unit_id,
       legacyC1: r.legacy_c1,
       legacyC1s1: Number(r.legacy_c1s1),
+      legacyC2: Number(r.legacy_c2 ?? 0),
+      legacyC3: Number(r.legacy_c3 ?? 0),
       sellPrice: r.sell_price,
       fixedPrice: r.fixed_price,
       lastPurchaseCost: r.last_purchase_cost,
@@ -589,7 +851,7 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
 
   // Restore any modified existing products, customers, member_cards, suppliers, or stock balances
   const [curProd] = await conn.query(
-    "SELECT id, barcode, ubc, sell_price, fixed_price, last_purchase_cost, avg_cost, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, allow_item_discount, exclude_from_crm_bonus, active FROM products WHERE id <= ?",
+    "SELECT id, barcode, ubc, sell_price, fixed_price, last_purchase_cost, avg_cost, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, allow_item_discount, exclude_from_crm_bonus, active FROM products WHERE id <= ?",
     [m.products],
   );
   const snapProdMap = new Map(snap.products.map((p) => [p.id, p]));
@@ -612,6 +874,8 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
     unit_id: number | null;
     legacy_c1: number;
     legacy_c1s1: number;
+    legacy_c2: number;
+    legacy_c3: number;
     allow_item_discount: number;
     exclude_from_crm_bonus: number;
     active: number;
@@ -636,12 +900,14 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
         orig.unitId !== row.unit_id ||
         orig.legacyC1 !== row.legacy_c1 ||
         orig.legacyC1s1 !== Number(row.legacy_c1s1) ||
+        orig.legacyC2 !== Number(row.legacy_c2 ?? 0) ||
+        orig.legacyC3 !== Number(row.legacy_c3 ?? 0) ||
         orig.allowItemDiscount !== Number(row.allow_item_discount) ||
         orig.excludeFromCrmBonus !== Number(row.exclude_from_crm_bonus) ||
         orig.active !== Number(row.active))
     ) {
       await conn.query(
-        "UPDATE products SET barcode=?, ubc=?, sell_price=?, fixed_price=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, short_name=?, remarks=?, brand=?, min_stock=?, color_name=?, size_name=?, unit_id=?, legacy_c1=?, legacy_c1s1=?, allow_item_discount=?, exclude_from_crm_bonus=?, active=? WHERE id=?",
+        "UPDATE products SET barcode=?, ubc=?, sell_price=?, fixed_price=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, short_name=?, remarks=?, brand=?, min_stock=?, color_name=?, size_name=?, unit_id=?, legacy_c1=?, legacy_c1s1=?, legacy_c2=?, legacy_c3=?, allow_item_discount=?, exclude_from_crm_bonus=?, active=? WHERE id=?",
         [
           orig.barcode,
           orig.ubc,
@@ -660,6 +926,8 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
           orig.unitId,
           orig.legacyC1,
           orig.legacyC1s1,
+          orig.legacyC2,
+          orig.legacyC3,
           orig.allowItemDiscount,
           orig.excludeFromCrmBonus,
           orig.active,
@@ -696,6 +964,91 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
     await conn.query(
       "INSERT INTO pos_menu_buttons (id, menu_id, product_id, label_zh, label_en, grid_position, color_hex) VALUES (?, ?, ?, ?, ?, ?, ?)",
       [orig.id, orig.menuId, orig.productId, orig.labelZh, orig.labelEn, orig.gridPosition, orig.colorHex],
+    );
+  }
+
+  // Restore BOSMaint parity tables (secondary_categories, staff, shops, terminals, role_permissions, units, customer_grades, pay_methods, crm_rules)
+  await conn.query("DELETE FROM secondary_categories WHERE id > ?", [m.secondaryCategories]);
+  for (const orig of snap.secondaryCategoriesRows) {
+    await conn.query(
+      "INSERT INTO secondary_categories (id, kind, legacy_key, name_zh, name_en, sort_order, active) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE kind=VALUES(kind), legacy_key=VALUES(legacy_key), name_zh=VALUES(name_zh), name_en=VALUES(name_en), sort_order=VALUES(sort_order), active=VALUES(active)",
+      [orig.id, orig.kind, orig.legacyKey, orig.nameZh, orig.nameEn, orig.sortOrder, orig.active],
+    );
+  }
+
+  await conn.query("DELETE FROM staff WHERE id > ?", [m.staff]);
+  for (const orig of snap.staffRows) {
+    await conn.query(
+      "UPDATE staff SET legacy_us=?, legacy_id=?, display_name=?, phone=?, card_no=?, role_id=?, shop_id=?, password_hash=?, pin_hash=?, active=? WHERE id=?",
+      [
+        orig.legacyUs,
+        orig.legacyId,
+        orig.displayName,
+        orig.phone,
+        orig.cardNo,
+        orig.roleId,
+        orig.shopId,
+        orig.passwordHash,
+        orig.pinHash,
+        orig.active,
+        orig.id,
+      ],
+    );
+  }
+
+  await conn.query("DELETE FROM terminals WHERE id > ?", [m.terminals]);
+  for (const orig of snap.terminalsRows) {
+    await conn.query(
+      "UPDATE terminals SET shop_id=?, legacy_mn=?, name=?, octopus_enabled=?, integrated_pax_edc_enabled=?, active=? WHERE id=?",
+      [orig.shopId, orig.legacyMn, orig.name, orig.octopusEnabled, orig.integratedPaxEdcEnabled, orig.active, orig.id],
+    );
+  }
+
+  await conn.query("DELETE FROM shops WHERE id > ?", [m.shops]);
+  for (const orig of snap.shopsRows) {
+    await conn.query(
+      "UPDATE shops SET legacy_sn=?, code=?, name_zh=?, name_en=?, active=? WHERE id=?",
+      [orig.legacySn, orig.code, orig.nameZh, orig.nameEn, orig.active, orig.id],
+    );
+  }
+
+  await conn.query("DELETE FROM role_permissions");
+  for (const orig of snap.rolePermissionsRows) {
+    await conn.query(
+      "INSERT INTO role_permissions (id, role_id, permission_key, allowed) VALUES (?, ?, ?, ?)",
+      [orig.id, orig.roleId, orig.permissionKey, orig.allowed],
+    );
+  }
+
+  await conn.query("DELETE FROM units WHERE id > ?", [m.units]);
+  for (const orig of snap.unitsRows) {
+    await conn.query(
+      "INSERT INTO units (id, legacy_un, name_zh, name_en) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE legacy_un=VALUES(legacy_un), name_zh=VALUES(name_zh), name_en=VALUES(name_en)",
+      [orig.id, orig.legacyUn, orig.nameZh, orig.nameEn],
+    );
+  }
+
+  await conn.query("DELETE FROM customer_grades WHERE id > ?", [m.customerGrades]);
+  for (const orig of snap.customerGradesRows) {
+    await conn.query(
+      "INSERT INTO customer_grades (id, legacy_code, name_zh, name_en, default_discount_rate) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE legacy_code=VALUES(legacy_code), name_zh=VALUES(name_zh), name_en=VALUES(name_en), default_discount_rate=VALUES(default_discount_rate)",
+      [orig.id, orig.legacyCode, orig.nameZh, orig.nameEn, orig.defaultDiscountRate],
+    );
+  }
+
+  await conn.query("DELETE FROM pay_methods WHERE id > ?", [m.payMethods]);
+  for (const orig of snap.payMethodsRows) {
+    await conn.query(
+      "INSERT INTO pay_methods (id, legacy_pm, code, mode, name_zh, name_en, active) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE legacy_pm=VALUES(legacy_pm), code=VALUES(code), mode=VALUES(mode), name_zh=VALUES(name_zh), name_en=VALUES(name_en), active=VALUES(active)",
+      [orig.id, orig.legacyPm, orig.code, orig.mode, orig.nameZh, orig.nameEn, orig.active],
+    );
+  }
+
+  await conn.query("DELETE FROM crm_rules WHERE id > ?", [m.crmRules]);
+  for (const orig of snap.crmRulesRows) {
+    await conn.query(
+      "INSERT INTO crm_rules (id, legacy_rid, rule_name, description_en, action_type, enabled, priority) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE legacy_rid=VALUES(legacy_rid), rule_name=VALUES(rule_name), description_en=VALUES(description_en), action_type=VALUES(action_type), enabled=VALUES(enabled), priority=VALUES(priority)",
+      [orig.id, orig.legacyRid, orig.ruleName, orig.descriptionEn, orig.actionType, orig.enabled, orig.priority],
     );
   }
 

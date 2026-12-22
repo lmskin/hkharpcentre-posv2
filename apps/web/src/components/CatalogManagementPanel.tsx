@@ -5,7 +5,27 @@ import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import type { PosMenuGroup, PosProduct } from "@/components/PosRegisterClient";
 
-type CatalogTab = "products" | "categories" | "pos_buttons";
+type CatalogTab = "products" | "categories" | "pos_buttons" | "batch_labels";
+
+interface SecondaryCategoryItem {
+  id: number;
+  kind: "C2" | "C3";
+  legacyKey: number;
+  nameZh: string;
+  nameEn: string;
+  sortOrder: number;
+  active: boolean;
+  productCount?: number;
+}
+
+interface BatchLabelEntry {
+  sku: string;
+  ubc: string;
+  nameZh: string;
+  nameEn: string;
+  priceHkd: number;
+  qty: number;
+}
 
 interface SubcategoryItem {
   id: number;
@@ -57,6 +77,8 @@ interface ProductRow {
   categoryLabel: string;
   categoryC1: number;
   categoryC1s1: number;
+  categoryC2?: number;
+  categoryC3?: number;
   unitId: number | null;
   unitPriceHkd: number;
   fixedPriceHkd: number | null;
@@ -114,7 +136,21 @@ export function CatalogManagementPanel({
   const [q, setQ] = useState("");
   const [filterC1, setFilterC1] = useState("");
   const [filterC1s1, setFilterC1s1] = useState("");
+  const [filterC2, setFilterC2] = useState("");
+  const [filterC3, setFilterC3] = useState("");
   const [filterActive, setFilterActive] = useState<"all" | "active" | "inactive">("all");
+  const [c2List, setC2List] = useState<SecondaryCategoryItem[]>([]);
+  const [c3List, setC3List] = useState<SecondaryCategoryItem[]>([]);
+  const [secKind, setSecKind] = useState<"C2" | "C3">("C2");
+  const [secFormId, setSecFormId] = useState<number | null>(null);
+  const [secFormKey, setSecFormKey] = useState("");
+  const [secFormZh, setSecFormZh] = useState("");
+  const [secFormEn, setSecFormEn] = useState("");
+  const [secFormSort, setSecFormSort] = useState("0");
+  // Batch barcode label queue (Tab 4)
+  const [batchQueue, setBatchQueue] = useState<BatchLabelEntry[]>([]);
+  const [batchSkuInput, setBatchSkuInput] = useState("");
+  const [recentReceipts, setRecentReceipts] = useState<Array<{ invoiceNo: string; businessDate: string; notes: string }>>([]);
   const [page, setPage] = useState(1);
   const [loadedPage, setLoadedPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -135,6 +171,8 @@ export function CatalogManagementPanel({
   const [remarks, setRemarks] = useState("");
   const [c1, setC1] = useState("1");
   const [c1s1, setC1s1] = useState("0");
+  const [c2, setC2] = useState("0");
+  const [c3, setC3] = useState("0");
   const [unitId, setUnitId] = useState("");
   const [price, setPrice] = useState("0");
   const [fixedPrice, setFixedPrice] = useState("");
@@ -215,6 +253,8 @@ export function CatalogManagementPanel({
     setRemarks("");
     setC1(defaultC1);
     setC1s1("0");
+    setC2("0");
+    setC3("0");
     setUnitId("");
     setPrice("0");
     setFixedPrice("");
@@ -240,6 +280,8 @@ export function CatalogManagementPanel({
     setRemarks(p.remarks ?? "");
     setC1(String(p.categoryC1));
     setC1s1(String(p.categoryC1s1 ?? 0));
+    setC2(String(p.categoryC2 ?? 0));
+    setC3(String(p.categoryC3 ?? 0));
     setUnitId(p.unitId !== null && p.unitId !== undefined ? String(p.unitId) : "");
     setPrice(String(p.unitPriceHkd));
     setFixedPrice(p.fixedPriceHkd !== null ? String(p.fixedPriceHkd) : "");
@@ -278,6 +320,15 @@ export function CatalogManagementPanel({
     });
   }, []);
 
+  const loadSecondaryCategories = useCallback(async () => {
+    const res = await fetch("/api/bos-admin?section=secondary_categories");
+    if (!res.ok) return;
+    const data = (await res.json()) as { items?: SecondaryCategoryItem[] };
+    const list = data.items ?? [];
+    setC2List(list.filter((i) => i.kind === "C2"));
+    setC3List(list.filter((i) => i.kind === "C3"));
+  }, []);
+
   const loadProducts = useCallback(
     async (
       query: string,
@@ -285,6 +336,8 @@ export function CatalogManagementPanel({
       categoryC1s1Val: string,
       activeVal: "all" | "active" | "inactive",
       targetPage: number,
+      categoryC2Val = filterC2,
+      categoryC3Val = filterC3,
     ) => {
       const seq = ++reqSeqRef.current;
       const params = new URLSearchParams({
@@ -295,6 +348,8 @@ export function CatalogManagementPanel({
       });
       if (categoryC1Val !== "") params.set("categoryC1", categoryC1Val);
       if (categoryC1s1Val !== "") params.set("categoryC1s1", categoryC1s1Val);
+      if (categoryC2Val !== "") params.set("categoryC2", categoryC2Val);
+      if (categoryC3Val !== "") params.set("categoryC3", categoryC3Val);
       const res = await fetch(`/api/products?${params.toString()}`);
       if (res.ok) {
         const data = (await res.json()) as {
@@ -304,6 +359,7 @@ export function CatalogManagementPanel({
           pageCount: number;
           categories?: CategoryItem[];
           subcategories?: SubcategoryItem[];
+          secondaryCategories?: { c2List?: SecondaryCategoryItem[]; c3List?: SecondaryCategoryItem[] };
           units?: UnitItem[];
         };
         if (seq !== reqSeqRef.current) return;
@@ -312,20 +368,33 @@ export function CatalogManagementPanel({
         setLoadedPage(data.page);
         setPageCount(data.pageCount);
         if (data.subcategories) setAllSubcats(data.subcategories);
+        if (data.secondaryCategories?.c2List) setC2List(data.secondaryCategories.c2List);
+        if (data.secondaryCategories?.c3List) setC3List(data.secondaryCategories.c3List);
         if (data.units) setUnits(data.units);
         if (data.categories && categories.length === 0) setCategories(data.categories);
       }
     },
-    [categories.length],
+    [categories.length, filterC2, filterC3],
   );
 
   useEffect(() => {
     void loadCategoriesAndMenus();
-  }, [loadCategoriesAndMenus]);
+    void loadSecondaryCategories();
+  }, [loadCategoriesAndMenus, loadSecondaryCategories]);
 
   useEffect(() => {
-    void loadProducts(q, filterC1, filterC1s1, filterActive, page);
-  }, [q, filterC1, filterC1s1, filterActive, page, loadProducts]);
+    if (tab !== "batch_labels") return;
+    fetch("/api/bos-admin?section=work&folder=complete&docType=GOODS_RECEIPT&limit=15")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { rows?: Array<{ invoiceNo: string; businessDate: string; notes: string }> } | null) => {
+        if (data?.rows) setRecentReceipts(data.rows);
+      })
+      .catch(() => {});
+  }, [tab]);
+
+  useEffect(() => {
+    void loadProducts(q, filterC1, filterC1s1, filterActive, page, filterC2, filterC3);
+  }, [q, filterC1, filterC1s1, filterC2, filterC3, filterActive, page, loadProducts]);
 
   useEffect(() => {
     if (initialCreateNew) {
@@ -464,6 +533,8 @@ export function CatalogManagementPanel({
           remarks: remarks.trim(),
           legacyC1: Number(c1),
           legacyC1s1: Number(c1s1 || 0),
+          legacyC2: Number(c2 || 0),
+          legacyC3: Number(c3 || 0),
           unitId: unitId !== "" ? Number(unitId) : null,
           sellPriceHkd: Number(price || 0),
           fixedPriceHkd: parsedFixed,
@@ -760,6 +831,7 @@ export function CatalogManagementPanel({
                 ["products", "1. 貨品管理 (Maint)"],
                 ["categories", "2. 主分類 & 副分類"],
                 ["pos_buttons", "3. POS 右面按鈕排版"],
+                ["batch_labels", "4. 批量條碼標籤 (Batch Labels)"],
               ] as Array<[CatalogTab, string]>
             ).map(([k, lbl]) => (
               <button
@@ -877,6 +949,38 @@ export function CatalogManagementPanel({
                       <option value="active">運賣中</option>
                       <option value="inactive">已停賣</option>
                     </select>
+                    <select
+                      aria-label="Filter Composer C2"
+                      value={filterC2}
+                      onChange={(e) => {
+                        setFilterC2(e.target.value);
+                        setPage(1);
+                      }}
+                      className="max-w-[130px] rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    >
+                      <option value="">全部作曲家 (C2)</option>
+                      {c2List.filter((i) => i.legacyKey !== 0).map((i) => (
+                        <option key={i.id} value={String(i.legacyKey)}>
+                          {i.nameZh || i.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter Publisher C3"
+                      value={filterC3}
+                      onChange={(e) => {
+                        setFilterC3(e.target.value);
+                        setPage(1);
+                      }}
+                      className="max-w-[130px] rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    >
+                      <option value="">全部出版社 (C3)</option>
+                      {c3List.filter((i) => i.legacyKey !== 0).map((i) => (
+                        <option key={i.id} value={String(i.legacyKey)}>
+                          {i.nameZh || i.nameEn}
+                        </option>
+                      ))}
+                    </select>
                     <AutoSuggestInput
                       theme="modern"
                       type="search"
@@ -933,7 +1037,7 @@ export function CatalogManagementPanel({
                           </td>
                           <td className="py-1.5">
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                                 p.active
                                   ? "bg-emerald-50 text-emerald-700"
                                   : "bg-slate-200 text-slate-600"
@@ -1141,6 +1245,41 @@ export function CatalogManagementPanel({
                         {units.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.nameZh || u.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-medium text-slate-600">作曲家 (C2 Composer)</label>
+                      <select
+                        name="productCategoryC2"
+                        value={c2}
+                        onChange={(e) => setC2(e.target.value)}
+                        className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5"
+                      >
+                        <option value="0">0 · NA</option>
+                        {c2List.filter((i) => i.legacyKey !== 0).map((i) => (
+                          <option key={i.id} value={String(i.legacyKey)}>
+                            {i.legacyKey} · {i.nameZh || i.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600">出版社 (C3 Publisher)</label>
+                      <select
+                        name="productCategoryC3"
+                        value={c3}
+                        onChange={(e) => setC3(e.target.value)}
+                        className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5"
+                      >
+                        <option value="0">0 · NA</option>
+                        {c3List.filter((i) => i.legacyKey !== 0).map((i) => (
+                          <option key={i.id} value={String(i.legacyKey)}>
+                            {i.legacyKey} · {i.nameZh || i.nameEn}
                           </option>
                         ))}
                       </select>
@@ -1668,6 +1807,171 @@ export function CatalogManagementPanel({
                 </div>
               </form>
             </section>
+
+            {/* Secondary Categories: C2 作曲家 / C3 出版社 */}
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-12">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    另分類維護 · Category2 (作曲家) / Category3 (出版社)
+                  </h2>
+                  <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSecKind("C2");
+                        setSecFormId(null);
+                        setSecFormKey("");
+                        setSecFormZh("");
+                        setSecFormEn("");
+                      }}
+                      className={`rounded px-2.5 py-0.5 font-semibold ${secKind === "C2" ? "bg-slate-900 text-white" : "text-slate-700"}`}
+                    >
+                      C2 作曲家 ({c2List.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSecKind("C3");
+                        setSecFormId(null);
+                        setSecFormKey("");
+                        setSecFormZh("");
+                        setSecFormEn("");
+                      }}
+                      className={`rounded px-2.5 py-0.5 font-semibold ${secKind === "C3" ? "bg-slate-900 text-white" : "text-slate-700"}`}
+                    >
+                      C3 出版社 ({c3List.length})
+                    </button>
+                  </div>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!secFormZh.trim()) return;
+                    void fetch("/api/bos-admin", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "upsert_secondary_category",
+                        id: secFormId ?? undefined,
+                        kind: secKind,
+                        legacyKey: secFormKey.trim() !== "" ? Number(secFormKey) : undefined,
+                        nameZh: secFormZh.trim(),
+                        nameEn: secFormEn.trim() || secFormZh.trim(),
+                        sortOrder: Number(secFormSort || 0),
+                      }),
+                    }).then(async (res) => {
+                      const d = (await res.json()) as { error?: string };
+                      if (!res.ok) return showToast(d.error ?? "儲存另分類失敗", true);
+                      setSecFormId(null);
+                      setSecFormKey("");
+                      setSecFormZh("");
+                      setSecFormEn("");
+                      showToast(`已儲存 ${secKind}：${secFormZh.trim()}`);
+                      await loadSecondaryCategories();
+                    });
+                  }}
+                  className="flex flex-wrap items-center gap-1.5 text-xs"
+                >
+                  <input
+                    type="number"
+                    placeholder="Key(自動)"
+                    value={secFormKey}
+                    disabled={secFormId !== null}
+                    onChange={(e) => setSecFormKey(e.target.value)}
+                    className="w-20 rounded border border-slate-300 px-2 py-1 font-mono disabled:bg-slate-100"
+                  />
+                  <input
+                    placeholder="名稱 (中文 / Composer)"
+                    value={secFormZh}
+                    onChange={(e) => setSecFormZh(e.target.value)}
+                    required
+                    className="w-44 rounded border border-slate-300 px-2 py-1"
+                  />
+                  <input
+                    placeholder="English"
+                    value={secFormEn}
+                    onChange={(e) => setSecFormEn(e.target.value)}
+                    className="w-40 rounded border border-slate-300 px-2 py-1"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded bg-slate-900 px-3 py-1 font-semibold text-white hover:bg-slate-800"
+                  >
+                    {secFormId ? "更新" : "新增"}
+                  </button>
+                  {secFormId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSecFormId(null);
+                        setSecFormKey("");
+                        setSecFormZh("");
+                        setSecFormEn("");
+                      }}
+                      className="rounded border border-slate-300 px-2 py-1"
+                    >
+                      取消
+                    </button>
+                  ) : null}
+                </form>
+              </div>
+              <div className="mt-3 max-h-56 overflow-auto border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50">
+                    <tr className="border-b border-slate-200 text-slate-600">
+                      <th className="px-2 py-1">Key</th>
+                      <th className="px-2 py-1">名稱 (ZH)</th>
+                      <th className="px-2 py-1">English</th>
+                      <th className="px-2 py-1 text-right">貨品數</th>
+                      <th className="px-2 py-1 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(secKind === "C2" ? c2List : c3List).map((item) => (
+                      <tr
+                        key={item.id}
+                        onClick={() => {
+                          setSecFormId(item.id);
+                          setSecFormKey(String(item.legacyKey));
+                          setSecFormZh(item.nameZh);
+                          setSecFormEn(item.nameEn);
+                          setSecFormSort(String(item.sortOrder));
+                        }}
+                        className={`cursor-pointer ${secFormId === item.id ? "bg-indigo-50" : "hover:bg-slate-50"}`}
+                      >
+                        <td className="px-2 py-1 font-mono">{item.legacyKey}</td>
+                        <td className="px-2 py-1 font-medium">{item.nameZh}</td>
+                        <td className="px-2 py-1 text-slate-600">{item.nameEn}</td>
+                        <td className="px-2 py-1 text-right font-mono">{item.productCount ?? 0}</td>
+                        <td className="px-2 py-1 text-right" onClick={(e) => e.stopPropagation()}>
+                          {item.legacyKey !== 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void fetch("/api/bos-admin", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ action: "delete_secondary_category", id: item.id }),
+                                }).then(async (res) => {
+                                  const d = (await res.json()) as { error?: string };
+                                  if (!res.ok) return showToast(d.error ?? "刪除失敗", true);
+                                  showToast(`已刪除 ${secKind}：${item.nameZh}`);
+                                  await loadSecondaryCategories();
+                                });
+                              }}
+                              className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700"
+                            >
+                              刪除
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
         ) : null}
 
@@ -2125,6 +2429,181 @@ export function CatalogManagementPanel({
                 </div>
               ) : null}
             </section>
+          </div>
+        ) : null}
+
+        {/* ═══ TAB 4: BATCH BARCODE LABELS (frmPrintBarcode) ═══ */}
+        {tab === "batch_labels" ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 lg:grid-cols-12 print:hidden">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">批量條碼標籤佇列 ({batchQueue.length} 款 / {batchQueue.reduce((s, r) => s + r.qty, 0)} 張)</h2>
+                  <div className="flex gap-1.5 text-xs">
+                    <input
+                      value={batchSkuInput}
+                      onChange={(e) => setBatchSkuInput(e.target.value)}
+                      placeholder="輸入 SKU / 條碼 加入"
+                      className="w-44 rounded border border-slate-300 px-2 py-1 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const code = batchSkuInput.trim();
+                        if (!code) return;
+                        void fetch(`/api/products?exactCode=${encodeURIComponent(code)}`)
+                          .then((r) => (r.ok ? r.json() : null))
+                          .then((d: { item?: ProductRow | null } | null) => {
+                            if (!d?.item) return showToast(`找不到貨品：${code}`, true);
+                            const p = d.item;
+                            setBatchQueue((prev) => {
+                              const idx = prev.findIndex((e) => e.sku === p.sku);
+                              if (idx >= 0) return prev.map((e, i) => (i === idx ? { ...e, qty: e.qty + 1 } : e));
+                              return [...prev, { sku: p.sku, ubc: p.ubc ?? "", nameZh: p.nameZh, nameEn: p.nameEn, priceHkd: p.fixedPriceHkd ?? p.unitPriceHkd, qty: 1 }];
+                            });
+                            setBatchSkuInput("");
+                          });
+                      }}
+                      className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white"
+                    >
+                      + 加入
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchQueue.length === 0}
+                      onClick={() => window.print()}
+                      className="rounded bg-slate-900 px-3 py-1 font-semibold text-white disabled:opacity-40"
+                    >
+                      列印全部標籤
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBatchQueue([])}
+                      className="rounded border border-slate-300 px-2 py-1"
+                    >
+                      清空
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-3 max-h-64 overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-1.5">SKU</th>
+                        <th className="py-1.5">貨品名稱</th>
+                        <th className="py-1.5 text-right">售價</th>
+                        <th className="py-1.5 text-right">張數</th>
+                        <th className="py-1.5 text-right">移除</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {batchQueue.map((entry, idx) => (
+                        <tr key={entry.sku}>
+                          <td className="py-1.5 font-mono">{entry.sku}</td>
+                          <td className="py-1.5">{entry.nameZh || entry.nameEn}</td>
+                          <td className="py-1.5 text-right font-mono">{formatHkd(entry.priceHkd)}</td>
+                          <td className="py-1.5 text-right">
+                            <input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={entry.qty}
+                              onChange={(e) => {
+                                const qVal = Math.max(1, Math.min(50, Number(e.target.value) || 1));
+                                setBatchQueue((prev) => prev.map((it, i) => (i === idx ? { ...it, qty: qVal } : it)));
+                              }}
+                              className="w-16 rounded border border-slate-300 px-1.5 py-0.5 text-right font-mono"
+                            />
+                          </td>
+                          <td className="py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setBatchQueue((prev) => prev.filter((_, i) => i !== idx))}
+                              className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] text-rose-700"
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {batchQueue.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-6 text-center text-slate-400">
+                            請輸入 SKU 加入標籤，或從右側到貨單 (GOODS_RECEIPT) 一鍵載入。
+                          </td>
+                        </tr>
+                      ) : null}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-5">
+                <h2 className="text-sm font-bold text-slate-900">從最近到貨單 (GOODS_RECEIPT) 載入</h2>
+                <div className="mt-2 max-h-64 space-y-1.5 overflow-auto text-xs">
+                  {recentReceipts.map((rc) => (
+                    <div key={rc.invoiceNo} className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono font-semibold">{rc.invoiceNo}</div>
+                        <div className="truncate text-[10px] text-slate-500">{rc.businessDate} · {rc.notes || "到貨單"}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void fetch(`/api/bills/${encodeURIComponent(rc.invoiceNo)}`)
+                            .then((r) => (r.ok ? r.json() : null))
+                            .then((d: { lines?: Array<{ sku: string; ubc?: string; nameZh: string; nameEn: string; quantity: number; unitPriceHkd: number }> } | null) => {
+                              const lines = d?.lines ?? [];
+                              if (lines.length === 0) return showToast("此單據沒有貨品明細", true);
+                              setBatchQueue(
+                                lines.map((l) => ({
+                                  sku: l.sku,
+                                  ubc: l.ubc ?? "",
+                                  nameZh: l.nameZh,
+                                  nameEn: l.nameEn,
+                                  priceHkd: l.unitPriceHkd,
+                                  qty: Math.max(1, Math.round(l.quantity)),
+                                })),
+                              );
+                              showToast(`已從 ${rc.invoiceNo} 載入 ${lines.length} 款標籤`);
+                            });
+                        }}
+                        className="whitespace-nowrap rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white"
+                      >
+                        載入標籤
+                      </button>
+                    </div>
+                  ))}
+                  {recentReceipts.length === 0 ? (
+                    <div className="p-4 text-center text-slate-400">暫無最近到貨單</div>
+                  ) : null}
+                </div>
+              </section>
+            </div>
+
+            {batchQueue.length > 0 ? (
+              <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 md:grid-cols-4 print:border-0 print:p-0">
+                {batchQueue.flatMap((entry) =>
+                  Array.from({ length: entry.qty }).map((_, i) => (
+                    <div key={`${entry.sku}-${i}`} className="w-56 border border-dashed border-slate-400 bg-white p-3 text-center text-black">
+                      <div className="text-[10px] font-bold tracking-wider">HK HARP CENTRE</div>
+                      <div className="mt-0.5 truncate text-xs font-semibold">{entry.nameZh || entry.nameEn || entry.sku}</div>
+                      <div
+                        className="mx-auto mt-2 h-10 w-44"
+                        style={{
+                          background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 7px)",
+                        }}
+                      />
+                      <div className="mt-1 font-mono text-[11px] font-bold">
+                        {entry.sku}
+                        {entry.ubc ? ` · ${entry.ubc}` : ""}
+                      </div>
+                      <div className="mt-0.5 font-mono text-sm font-bold">{formatHkd(entry.priceHkd)}</div>
+                    </div>
+                  )),
+                )}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

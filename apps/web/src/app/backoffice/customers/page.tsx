@@ -74,6 +74,9 @@ export default function CustomersBackOfficePage() {
   const [spValue, setSpValue] = useState("");
   const [spRemarks, setSpRemarks] = useState("");
   const [spBusy, setSpBusy] = useState(false);
+  const [adjDelta, setAdjDelta] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+  const [adjBusy, setAdjBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
   async function loadCustomers(query: string, targetPage: number) {
@@ -199,6 +202,46 @@ export default function CustomersBackOfficePage() {
       }
     } finally {
       setSpBusy(false);
+    }
+  }
+
+  async function handleAdjustPoints() {
+    if (!editingId) return;
+    const delta = Math.round(Number(adjDelta));
+    if (!Number.isFinite(delta) || delta === 0) {
+      setMsg("請輸入非零整數積分變動值 (例如 +100 或 -50)");
+      return;
+    }
+    const reason = adjReason.trim() || "後台手動積分調整 (XC=54)";
+    setAdjBusy(true);
+    setMsg("");
+    try {
+      const res = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "adjust_points",
+          customerId: editingId,
+          deltaPoints: delta,
+          reason,
+        }),
+      });
+      const data = (await res.json()) as { newPointsBalance?: number; error?: string };
+      if (!res.ok) {
+        setMsg(data.error ?? "積分調整失敗 (需要 L4+ 權限)");
+        return;
+      }
+      setAdjDelta("");
+      setAdjReason("");
+      setMsg(`已完成積分調整 (${delta > 0 ? `+${delta}` : delta})，最新結餘：${data.newPointsBalance ?? ""}`);
+      const lRes = await fetch(`/api/customers?customerId=${editingId}`);
+      if (lRes.ok) {
+        const lData = (await lRes.json()) as { ledger: PointLedgerRow[] };
+        setLedger(lData.ledger ?? []);
+      }
+      await loadCustomers(q, page);
+    } finally {
+      setAdjBusy(false);
     }
   }
 
@@ -535,6 +578,37 @@ export default function CustomersBackOfficePage() {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="text-xs font-bold text-slate-700">積分調整 (XC=54 Point Adjustment)</div>
+              <div className="mt-2 flex gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px]">
+                <input
+                  type="number"
+                  step="1"
+                  aria-label="積分變動"
+                  value={adjDelta}
+                  onChange={(e) => setAdjDelta(e.target.value)}
+                  placeholder="+100 / -50"
+                  className="w-24 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                />
+                <input
+                  type="text"
+                  aria-label="調整原因"
+                  value={adjReason}
+                  onChange={(e) => setAdjReason(e.target.value)}
+                  placeholder="調整原因"
+                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1"
+                />
+                <button
+                  type="button"
+                  disabled={adjBusy}
+                  onClick={() => void handleAdjustPoints()}
+                  className="whitespace-nowrap rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+                >
+                  確認調整
+                </button>
               </div>
             </div>
 

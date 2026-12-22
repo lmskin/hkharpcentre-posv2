@@ -41,6 +41,23 @@ export const subcategories = mysqlTable(
   ],
 );
 
+export const secondaryCategories = mysqlTable(
+  "secondary_categories",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    kind: varchar("kind", { length: 8 }).notNull(), // 'C2' | 'C3'
+    legacyKey: int("legacy_key").notNull(),
+    nameZh: varchar("name_zh", { length: 160 }).notNull(),
+    nameEn: varchar("name_en", { length: 160 }).notNull().default(""),
+    sortOrder: int("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [
+    uniqueIndex("uq_secondary_cat_kind_key").on(t.kind, t.legacyKey),
+    index("idx_secondary_cat_kind").on(t.kind, t.sortOrder),
+  ],
+);
+
 export const units = mysqlTable(
   "units",
   {
@@ -72,6 +89,8 @@ export const products = mysqlTable(
     categoryId: int("category_id").references(() => categories.id),
     legacyC1: int("legacy_c1").notNull().default(0),
     legacyC1s1: int("legacy_c1s1").notNull().default(0),
+    legacyC2: int("legacy_c2").notNull().default(0),
+    legacyC3: int("legacy_c3").notNull().default(0),
     unitId: int("unit_id").references(() => units.id),
     sellPrice: decimal("sell_price", { precision: 18, scale: 4 }).notNull().default("0.0000"),
     fixedPrice: decimal("fixed_price", { precision: 18, scale: 4 }),

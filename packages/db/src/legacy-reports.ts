@@ -11,11 +11,23 @@ export type LegacyExcelReportId =
   | "deposit_report"
   | "deposit_remark"
   | "monthly_sales"
+  | "monthly_sales_by_cat"
   | "payment_with_remark"
   | "payout_report"
   | "stock_quantity"
   | "stock_value"
-  | "yearly_sales";
+  | "stock_office"
+  | "yearly_sales"
+  | "sales_with_product"
+  | "delivery_address"
+  | "txn_qty"
+  | "txn_amt"
+  | "txn_qty_by_shop"
+  | "txn_amt_by_shop"
+  | "delivery_detail_report"
+  | "harp_delivery"
+  | "bill_check"
+  | "payment_by_bill";
 
 export type LegacyReportDateBasis = "fulfilled" | "paid" | "order";
 
@@ -1191,6 +1203,781 @@ export async function getLegacySheetReport(params: {
       ],
       rows,
       grandTotalRow: [null, null, null, sumQty, sumSalesVal, sumCostVal],
+    };
+  }
+
+  if (params.reportId === "monthly_sales_by_cat") {
+    const [catRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         COALESCE(NULLIF(c.name_en, ''), NULLIF(c.name_zh, ''), CONCAT('Category ', bl.category_c1)) AS cat_name,
+         DATE_FORMAT(STR_TO_DATE(${EFF_FULFILLED_SQL}, '%Y-%m-%d'), '%Y/%m') AS ym,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS amt
+       FROM bill_lines bl
+       INNER JOIN bills b ON b.id = bl.bill_id
+       LEFT JOIN categories c ON c.legacy_c1 = bl.category_c1
+       WHERE b.shop_id = ?
+         AND ${COMPLETED_SALES_SQL}
+         AND ${EFF_FULFILLED_SQL} BETWEEN ? AND ?
+         AND bl.cancelled = 0
+         AND bl.legacy_dk > 0
+       GROUP BY cat_name, ym`,
+      [shopId, fromDate, toDate],
+    );
+
+    const monthSet = new Set<string>();
+    const catMap = new Map<string, Record<string, number>>();
+    for (const r of catRows) {
+      const cat = str(r.cat_name);
+      const ym = str(r.ym);
+      const amt = round2(num(r.amt));
+      monthSet.add(ym);
+      const bucket = catMap.get(cat) ?? {};
+      bucket[ym] = round2((bucket[ym] ?? 0) + amt);
+      catMap.set(cat, bucket);
+    }
+
+    const months =
+      monthSet.size > 0
+        ? Array.from(monthSet).sort((a, b) => a.localeCompare(b))
+        : [`${fromDate.slice(0, 4)}/${fromDate.slice(5, 7)}`];
+    const cats = Array.from(catMap.keys()).sort((a, b) => a.localeCompare(b, "en-US", { sensitivity: "base" }));
+    const monthTotals: Record<string, number> = {};
+    let grandAmt = 0;
+
+    const rows = cats.map((cat) => {
+      const bkt = catMap.get(cat) ?? {};
+      let rowSum = 0;
+      const cells: Array<string | number | null> = [cat];
+      for (const ym of months) {
+        const v = round2(bkt[ym] ?? 0);
+        if (v !== 0) {
+          cells.push(v);
+          monthTotals[ym] = round2((monthTotals[ym] ?? 0) + v);
+          rowSum = round2(rowSum + v);
+        } else {
+          cells.push(null);
+        }
+      }
+      grandAmt = round2(grandAmt + rowSum);
+      cells.push(rowSum);
+      return cells;
+    });
+
+    const columns: LegacySheetColumn[] = [
+      { key: "category1", label: "Category1", kind: "dimension", widthChars: 24, align: "left" },
+      ...months.map((ym) => ({
+        key: ym,
+        label: ym,
+        kind: "currency" as const,
+        widthChars: 13,
+        align: "right" as const,
+      })),
+      { key: "total", label: "總計", kind: "total_currency", widthChars: 14, align: "right" },
+    ];
+
+    return {
+      reportId: "monthly_sales_by_cat",
+      fileBaseName: "Monthly Sales by Cat",
+      titleZh: "每月分類銷售額報表 (Monthly Sales by Cat)",
+      titleEn: "Monthly Sales by Cat",
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "fulfilled",
+      fromDate,
+      toDate,
+      headerLine1: `Column:  ByMonth   /  Data:  $Value | Bus Dt : Enter Dates ${dateSpan}`,
+      headerLine2: "Row: / List Cat1",
+      columns,
+      rows,
+      grandTotalRow: ["總計", ...months.map((ym) => monthTotals[ym] ?? 0), grandAmt],
+    };
+  }
+
+  if (params.reportId === "stock_office") {
+    const whereParts = ["p.active = 1", "s.legacy_sn = 0"];
+    const args: Array<string | number> = [];
+    if (params.categoryC1 !== undefined && Number.isFinite(params.categoryC1)) {
+      whereParts.push("p.legacy_c1 = ?");
+      args.push(params.categoryC1);
+    }
+    const cleanQ = params.q?.trim();
+    if (cleanQ) {
+      const pat = `%${cleanQ}%`;
+      whereParts.push("(p.barcode LIKE ? OR p.ubc LIKE ? OR p.name_zh LIKE ? OR p.name_en LIKE ?)");
+      args.push(pat, pat, pat, pat);
+    }
+
+    const [svRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         s.name_en AS shop_name,
+         COALESCE(NULLIF(c.name_en, ''), NULLIF(c.name_zh, ''), CONCAT('Category ', p.legacy_c1)) AS cat_name,
+         p.barcode,
+         p.ubc,
+         p.size_name,
+         p.name_en,
+         p.name_zh,
+         sb.on_hand_qty,
+         p.sell_price,
+         COALESCE(NULLIF(sb.moving_avg_cost, 0), NULLIF(p.avg_cost, 0), p.last_purchase_cost, 0) AS unit_cost
+       FROM stock_balances sb
+       INNER JOIN products p ON p.id = sb.product_id
+       INNER JOIN shops s ON s.id = sb.shop_id
+       LEFT JOIN categories c ON c.legacy_c1 = p.legacy_c1
+       WHERE ${whereParts.join(" AND ")}
+       ORDER BY s.name_en ASC, cat_name ASC, COALESCE(NULLIF(p.ubc, ''), p.barcode) ASC, p.barcode ASC`,
+      args,
+    );
+
+    let sumQty = 0;
+    let sumSalesVal = 0;
+    let sumCostVal = 0;
+
+    const rows = svRows.map((r) => {
+      const bc = str(r.barcode);
+      const ubc = str(r.ubc) || bc;
+      const desc = str(r.size_name) || str(r.name_en) || str(r.name_zh) || bc;
+      const qty = round2(num(r.on_hand_qty));
+      const salesVal = round2(qty * num(r.sell_price));
+      const costVal = round2(qty * num(r.unit_cost));
+      sumQty = round2(sumQty + qty);
+      sumSalesVal = round2(sumSalesVal + salesVal);
+      sumCostVal = round2(sumCostVal + costVal);
+      return [
+        str(r.shop_name),
+        str(r.cat_name),
+        `${ubc} - ${desc}`,
+        bc,
+        qty !== 0 ? qty : "-",
+        salesVal !== 0 ? salesVal : "-",
+        costVal !== 0 ? costVal : "-",
+      ] as Array<string | number | null>;
+    });
+
+    return {
+      reportId: "stock_office",
+      fileBaseName: "Stock Office",
+      titleZh: "寫字樓/貨倉存貨報表 (Stock Office)",
+      titleEn: "Stock (Office)",
+      requiresDateRange: false,
+      supportsDateBasis: false,
+      dateBasis: "order",
+      fromDate,
+      toDate,
+      headerLine1: "Column:  Detail   /  Data:  Detail",
+      headerLine2: "Row:   Kwun Tong Office / List Cat1(Show Product)",
+      columns: [
+        { key: "shop", label: "Shop", kind: "dimension", widthChars: 12, align: "left" },
+        { key: "category1", label: "Category1", kind: "dimension", widthChars: 22, align: "left" },
+        { key: "product", label: "Product", kind: "dimension", widthChars: 44, align: "left" },
+        { key: "barcode", label: "Barcode", kind: "dimension", widthChars: 12, align: "left" },
+        { key: "stock", label: "Stock", kind: "integer", widthChars: 8, align: "right" },
+        { key: "salesVal", label: "Sales Value $", kind: "currency", widthChars: 14, align: "right" },
+        { key: "avgCost", label: "Avg Cost", kind: "currency", widthChars: 12, align: "right" },
+      ],
+      rows,
+      grandTotalRow: [null, null, null, null, sumQty, sumSalesVal, sumCostVal],
+    };
+  }
+
+  if (params.reportId === "sales_with_product") {
+    const whereParts = [
+      "b.shop_id = ?",
+      COMPLETED_SALES_SQL,
+      `${EFF_FULFILLED_SQL} BETWEEN ? AND ?`,
+      "bl.cancelled = 0",
+      "bl.legacy_dk > 0",
+    ];
+    const args: Array<string | number> = [shopId, fromDate, toDate];
+    if (params.categoryC1 !== undefined && Number.isFinite(params.categoryC1)) {
+      whereParts.push("bl.category_c1 = ?");
+      args.push(params.categoryC1);
+    }
+    const cleanQ = params.q?.trim();
+    if (cleanQ) {
+      const pat = `%${cleanQ}%`;
+      whereParts.push("(bl.sku LIKE ? OR p.ubc LIKE ? OR bl.name_zh LIKE ? OR bl.name_en LIKE ?)");
+      args.push(pat, pat, pat, pat);
+    }
+
+    const [swpRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         ${EFF_FULFILLED_SQL} AS eff_date,
+         b.invoice_no,
+         COALESCE(NULLIF(c.name_zh, ''), NULLIF(c.name_en, ''), CONCAT('Category ', bl.category_c1)) AS cat_name,
+         COALESCE(NULLIF(p.name_en, ''), NULLIF(p.name_zh, ''), NULLIF(bl.name_en, ''), bl.name_zh, bl.sku) AS prod_name,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS sales_amt,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -(bl.quantity * bl.unit_price - bl.line_total) ELSE (bl.quantity * bl.unit_price - bl.line_total) END), 0) AS disc_given,
+         COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(NULLIF(sb.moving_avg_cost, 0), NULLIF(p.avg_cost, 0), 0)), 0) AS cost_amt
+       FROM bill_lines bl
+       INNER JOIN bills b ON b.id = bl.bill_id
+       LEFT JOIN categories c ON c.legacy_c1 = bl.category_c1
+       LEFT JOIN products p ON p.id = bl.product_id
+       LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+       WHERE ${whereParts.join(" AND ")}
+       GROUP BY eff_date, b.invoice_no, cat_name, prod_name
+       ORDER BY eff_date ASC, b.invoice_no ASC, cat_name ASC, prod_name ASC`,
+      args,
+    );
+
+    let sumQty = 0;
+    let sumSales = 0;
+    let sumDisc = 0;
+    let sumCost = 0;
+    let sumMargin = 0;
+
+    const rows = swpRows.map((r) => {
+      const qty = round2(num(r.qty));
+      const sales = round2(num(r.sales_amt));
+      const disc = round2(num(r.disc_given));
+      const cost = round2(num(r.cost_amt));
+      const margin = round2(sales - cost);
+      sumQty = round2(sumQty + qty);
+      sumSales = round2(sumSales + sales);
+      sumDisc = round2(sumDisc + disc);
+      sumCost = round2(sumCost + cost);
+      sumMargin = round2(sumMargin + margin);
+      return [
+        str(r.eff_date),
+        formatLegacyByBill(str(r.invoice_no)),
+        str(r.cat_name),
+        str(r.prod_name),
+        qty,
+        sales,
+        disc,
+        0,
+        sales,
+        margin,
+        cost,
+      ] as Array<string | number | null>;
+    });
+
+    return {
+      reportId: "sales_with_product",
+      fileBaseName: "Sales with Product",
+      titleZh: "貨品銷售明細報表 (Sales with Product)",
+      titleEn: "Sales with Product",
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "fulfilled",
+      fromDate,
+      toDate,
+      headerLine1: `欄標題:  詳細資料   /  內容:  詳細資料 | 營業日 : ${dateSpan}`,
+      headerLine2: `列標題: / ${params.categoryC1 !== undefined ? `分類 ${params.categoryC1}` : "所有分類"}(顯示貨品) / 按日`,
+      columns: [
+        { key: "byDay", label: "ByDay", kind: "dimension_date", widthChars: 11, align: "left" },
+        { key: "byBill", label: "ByBill", kind: "dimension", widthChars: 14, align: "left" },
+        { key: "category1", label: "Category1", kind: "dimension", widthChars: 20, align: "left" },
+        { key: "product", label: "Product", kind: "dimension", widthChars: 38, align: "left" },
+        { key: "qty", label: "Quantity", kind: "integer", widthChars: 9, align: "right" },
+        { key: "sales", label: "Sales $", kind: "currency", widthChars: 13, align: "right" },
+        { key: "discGiven", label: "Disc Given", kind: "currency", widthChars: 11, align: "right" },
+        { key: "discProrata", label: "Disc Prorata", kind: "currency", widthChars: 11, align: "right" },
+        { key: "postDisc", label: "Post Disc Val", kind: "currency", widthChars: 13, align: "right" },
+        { key: "margin", label: "Margin(fx) $", kind: "currency", widthChars: 13, align: "right" },
+        { key: "cost", label: "Cost(fx) $", kind: "currency", widthChars: 11, align: "right" },
+      ],
+      rows,
+      grandTotalRow: [null, null, null, null, sumQty, sumSales, sumDisc, null, sumSales, sumMargin, sumCost],
+    };
+  }
+
+  if (params.reportId === "delivery_address") {
+    const [daRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         COALESCE(NULLIF(d.delivery_no, ''), CONCAT('DLY-', b.invoice_no)) AS delivery_bill,
+         COALESCE(NULLIF(d.legacy_orl, ''), b.invoice_no) AS invoice_no,
+         COALESCE(NULLIF(c.name_zh, ''), NULLIF(c.name_en, ''), '一般顧客') AS cust_name,
+         COALESCE(NULLIF(d.recipient_phone, ''), NULLIF(c.phone, ''), '') AS phone,
+         COALESCE(NULLIF(d.remarks, ''), NULLIF(b.notes, ''), '') AS remark,
+         COALESCE(NULLIF(d.address_line1, ''), d.delivery_address, '') AS addr1,
+         COALESCE(d.address_line2, '') AS addr2,
+         COALESCE(d.address_line3, '') AS addr3
+       FROM delivery_orders d
+       INNER JOIN bills b ON b.id = d.bill_id
+       LEFT JOIN customers c ON c.id = b.customer_id
+       WHERE b.shop_id = ?
+         AND b.status <> 'cancelled'
+         AND COALESCE(d.delivered_date, DATE_FORMAT(d.scheduled_date, '%Y-%m-%d'), b.business_date) BETWEEN ? AND ?
+       ORDER BY delivery_bill ASC, invoice_no ASC`,
+      [shopId, fromDate, toDate],
+    );
+
+    const rows = daRows.map((r) => [
+      str(r.delivery_bill),
+      str(r.invoice_no),
+      str(r.cust_name),
+      str(r.phone) || null,
+      str(r.remark) || null,
+      str(r.addr1) || null,
+      str(r.addr2) || null,
+      str(r.addr3) || null,
+    ]);
+
+    return {
+      reportId: "delivery_address",
+      fileBaseName: "Delivery Address",
+      titleZh: "送貨地址列表 (Delivery Address)",
+      titleEn: "Delivery Address",
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "order",
+      fromDate,
+      toDate,
+      headerLine1: `Column:  List Detail   /  Data:  Bill Count | Bus Dt : ${dateSpan}`,
+      headerLine2: "Row: / By Customer / By Bill",
+      columns: [
+        { key: "deliveryBill", label: "Delivery Bill", kind: "dimension", widthChars: 15, align: "left" },
+        { key: "invoice", label: "Invoice", kind: "dimension", widthChars: 16, align: "left" },
+        { key: "customer", label: "Customer", kind: "dimension", widthChars: 22, align: "left" },
+        { key: "phone", label: "Phone", kind: "dimension", widthChars: 14, align: "left" },
+        { key: "remark", label: "Remark", kind: "dimension", widthChars: 24, align: "left" },
+        { key: "addr1", label: "Address1", kind: "dimension", widthChars: 34, align: "left" },
+        { key: "addr2", label: "Address2", kind: "dimension", widthChars: 22, align: "left" },
+        { key: "addr3", label: "Address3", kind: "dimension", widthChars: 22, align: "left" },
+      ],
+      rows,
+      grandTotalRow: ["總計", `${rows.length} 筆`, null, null, null, null, null, null],
+    };
+  }
+
+  if (
+    params.reportId === "txn_qty" ||
+    params.reportId === "txn_amt" ||
+    params.reportId === "txn_qty_by_shop" ||
+    params.reportId === "txn_amt_by_shop"
+  ) {
+    const byShop = params.reportId === "txn_qty_by_shop" || params.reportId === "txn_amt_by_shop";
+    const isAmt = params.reportId === "txn_amt" || params.reportId === "txn_amt_by_shop";
+
+    const DOC_TYPE_LABELS: Readonly<Record<string, string>> = {
+      RETAIL_SALE: "零售",
+      SALES_INVOICE: "發票",
+      SALES_RETURN: "退貨",
+      PETTY_PAYOUT: "支出",
+      GOODS_RECEIPT: "入貨",
+      PURCHASE_RETURN: "退廠",
+      TRANSFER_OUT: "調出",
+      TRANSFER_IN: "調入",
+      STOCK_ADJUST: "調整",
+      STOCKTAKE: "盤點",
+      DELIVERY_NOTE: "送貨",
+    };
+
+    const shopWhere = byShop ? "" : "AND b.shop_id = ?";
+    const args: Array<string | number> = byShop ? [fromDate, toDate] : [shopId, fromDate, toDate];
+    const [txRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         s.name_en AS shop_name,
+         DATE_FORMAT(STR_TO_DATE(COALESCE(b.fulfilled_business_date, b.business_date), '%Y-%m-%d'), '%Y/%m') AS ym,
+         COALESCE(NULLIF(c.name_en, ''), NULLIF(c.name_zh, ''), CONCAT('Category ', bl.category_c1)) AS cat_name,
+         b.doc_type,
+         COALESCE(SUM(${isAmt ? "bl.line_total * b.legacy_sd" : "bl.quantity * b.legacy_sd"}), 0) AS val
+       FROM bill_lines bl
+       INNER JOIN bills b ON b.id = bl.bill_id
+       INNER JOIN shops s ON s.id = b.shop_id
+       LEFT JOIN categories c ON c.legacy_c1 = bl.category_c1
+       WHERE b.status NOT IN ('cancelled', 'held')
+         AND bl.cancelled = 0
+         ${shopWhere}
+         AND COALESCE(b.fulfilled_business_date, b.business_date) BETWEEN ? AND ?
+       GROUP BY s.name_en, ym, cat_name, b.doc_type`,
+      args,
+    );
+
+    const activeTypes = new Set<string>();
+    const rowMap = new Map<
+      string,
+      { shopName: string; ym: string; catName: string; byType: Record<string, number> }
+    >();
+
+    for (const r of txRows) {
+      const shopName = str(r.shop_name);
+      const ym = str(r.ym);
+      const catName = str(r.cat_name);
+      const docType = str(r.doc_type);
+      const val = round2(num(r.val));
+      if (val === 0) continue;
+      activeTypes.add(docType);
+      const key = byShop ? `${shopName}|${ym}|${catName}` : `${ym}|${catName}`;
+      const bkt = rowMap.get(key) ?? { shopName, ym, catName, byType: {} };
+      bkt.byType[docType] = round2((bkt.byType[docType] ?? 0) + val);
+      rowMap.set(key, bkt);
+    }
+
+    const typeCols = Array.from(activeTypes).sort((a, b) =>
+      (DOC_TYPE_LABELS[a] ?? a).localeCompare(DOC_TYPE_LABELS[b] ?? b, "zh-Hant"),
+    );
+    const sortedBuckets = Array.from(rowMap.values()).sort(
+      (a, b) =>
+        (byShop ? a.shopName.localeCompare(b.shopName) : 0) ||
+        a.ym.localeCompare(b.ym) ||
+        a.catName.localeCompare(b.catName, "en-US", { sensitivity: "base" }),
+    );
+
+    const colTotals: Record<string, number> = {};
+    let grandTotal = 0;
+
+    const rows = sortedBuckets.map((bkt) => {
+      let rowSum = 0;
+      const cells: Array<string | number | null> = byShop
+        ? [bkt.shopName, bkt.ym, bkt.catName]
+        : [bkt.ym, bkt.catName];
+      for (const dt of typeCols) {
+        const v = round2(bkt.byType[dt] ?? 0);
+        if (v !== 0) {
+          cells.push(v);
+          colTotals[dt] = round2((colTotals[dt] ?? 0) + v);
+          rowSum = round2(rowSum + v);
+        } else {
+          cells.push(null);
+        }
+      }
+      grandTotal = round2(grandTotal + rowSum);
+      cells.push(rowSum);
+      return cells;
+    });
+
+    const dimCols: LegacySheetColumn[] = byShop
+      ? [
+          { key: "shop", label: "Shop", kind: "dimension", widthChars: 11, align: "left" },
+          { key: "byMonth", label: "ByMonth", kind: "dimension", widthChars: 10, align: "left" },
+          { key: "category1", label: "Category1", kind: "dimension", widthChars: 24, align: "left" },
+        ]
+      : [
+          { key: "byMonth", label: "ByMonth", kind: "dimension", widthChars: 10, align: "left" },
+          { key: "category1", label: "Category1", kind: "dimension", widthChars: 24, align: "left" },
+        ];
+
+    const titleMap: Record<typeof params.reportId, { file: string; zh: string; en: string }> = {
+      txn_qty: { file: "Transaction Qty", zh: "交易數量樞紐報表 (Transaction Qty)", en: "Transaction (Qty)" },
+      txn_amt: { file: "Transaction Amt", zh: "交易金額樞紐報表 (Transaction Amt)", en: "Transaction (Amt)" },
+      txn_qty_by_shop: {
+        file: "Transaction Qty by shop",
+        zh: "各店交易數量報表 (Qty by shop)",
+        en: "Transaction (Qty by shop)",
+      },
+      txn_amt_by_shop: {
+        file: "Transaction Amt by shop",
+        zh: "各店交易金額報表 (Amt by shop)",
+        en: "Transaction (Amt by shop)",
+      },
+    };
+    const meta = titleMap[params.reportId];
+
+    return {
+      reportId: params.reportId,
+      fileBaseName: meta.file,
+      titleZh: meta.zh,
+      titleEn: meta.en,
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "fulfilled",
+      fromDate,
+      toDate,
+      headerLine1: `Column:  By Transaction   /  Data:  ${isAmt ? "$Value" : "Quantity"} | Bus Dt : ${dateSpan}`,
+      headerLine2: `Row: ${byShop ? "List Shop / " : ""}/ List Cat1 / ByMonth`,
+      columns: [
+        ...dimCols,
+        ...typeCols.map((dt) => ({
+          key: dt,
+          label: DOC_TYPE_LABELS[dt] ?? dt,
+          kind: (isAmt ? "currency" : "integer") as LegacyColKind,
+          widthChars: isAmt ? 13 : 9,
+          align: "right" as const,
+        })),
+        {
+          key: "total",
+          label: "總計",
+          kind: isAmt ? "total_currency" : "total_integer",
+          widthChars: isAmt ? 14 : 10,
+          align: "right",
+        },
+      ],
+      rows,
+      grandTotalRow: [
+        "總計",
+        ...(byShop ? [null, null] : [null]),
+        ...typeCols.map((dt) => colTotals[dt] ?? null),
+        grandTotal,
+      ],
+    };
+  }
+
+  if (params.reportId === "delivery_detail_report" || params.reportId === "harp_delivery") {
+    const isHarpOnly = params.reportId === "harp_delivery";
+    const whereParts = [
+      "b.shop_id = ?",
+      "b.status <> 'cancelled'",
+      "bl.cancelled = 0",
+      "COALESCE(d.delivered_date, DATE_FORMAT(d.scheduled_date, '%Y-%m-%d'), b.business_date) BETWEEN ? AND ?",
+    ];
+    const args: Array<string | number> = [shopId, fromDate, toDate];
+    if (isHarpOnly) {
+      whereParts.push("bl.category_c1 = 3");
+    }
+    const cleanQ = params.q?.trim();
+    if (cleanQ) {
+      const pat = `%${cleanQ}%`;
+      whereParts.push("(d.delivery_no LIKE ? OR b.invoice_no LIKE ? OR c.name_zh LIKE ? OR c.name_en LIKE ? OR bl.name_zh LIKE ? OR bl.name_en LIKE ?)");
+      args.push(pat, pat, pat, pat, pat, pat);
+    }
+
+    const [ddRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         s.name_en AS shop_name,
+         COALESCE(NULLIF(d.delivery_no, ''), CONCAT('DLY-', b.invoice_no)) AS delivery_no,
+         COALESCE(NULLIF(c.name_zh, ''), NULLIF(c.name_en, ''), '一般顧客') AS cust_name,
+         COALESCE(NULLIF(d.recipient_phone, ''), NULLIF(c.phone, ''), '') AS phone,
+         COALESCE(NULLIF(d.address_line1, ''), d.delivery_address, '') AS addr,
+         b.business_date AS by_day,
+         COALESCE(d.delivered_date, DATE_FORMAT(d.scheduled_date, '%Y-%m-%d'), '') AS dly_date,
+         COALESCE(NULLIF(d.legacy_orl, ''), b.invoice_no) AS by_bill,
+         COALESCE(NULLIF(p.name_en, ''), NULLIF(p.name_zh, ''), NULLIF(bl.name_en, ''), bl.name_zh, bl.sku) AS prod_name,
+         COALESCE(p.color_name, '') AS color_name,
+         COALESCE(NULLIF(d.remarks, ''), NULLIF(b.notes, ''), '') AS remark,
+         COALESCE(st.display_name, '') AS staff_name,
+         COALESCE(SUM(bl.quantity), 0) AS qty
+       FROM delivery_orders d
+       INNER JOIN bills b ON b.id = d.bill_id
+       INNER JOIN bill_lines bl ON bl.bill_id = b.id
+       INNER JOIN shops s ON s.id = b.shop_id
+       LEFT JOIN customers c ON c.id = b.customer_id
+       LEFT JOIN products p ON p.id = bl.product_id
+       LEFT JOIN staff st ON st.id = b.staff_id
+       WHERE ${whereParts.join(" AND ")}
+       GROUP BY s.name_en, delivery_no, cust_name, phone, addr, by_day, dly_date, by_bill, prod_name, color_name, remark, staff_name
+       ORDER BY by_day ASC, delivery_no ASC, prod_name ASC`,
+      args,
+    );
+
+    let sumQty = 0;
+    const rows = ddRows.map((r) => {
+      const qty = round2(num(r.qty));
+      sumQty = round2(sumQty + qty);
+      return [
+        str(r.shop_name),
+        str(r.delivery_no),
+        str(r.cust_name),
+        str(r.phone) || null,
+        str(r.addr) || null,
+        str(r.by_day),
+        str(r.dly_date) || null,
+        str(r.by_bill),
+        str(r.prod_name),
+        str(r.color_name) || null,
+        str(r.remark) || null,
+        str(r.staff_name) || null,
+        qty,
+      ] as Array<string | number | null>;
+    });
+
+    return {
+      reportId: params.reportId,
+      fileBaseName: isHarpOnly ? "Harp Delivery" : "Delivery Report",
+      titleZh: isHarpOnly ? "豎琴送貨明細報表 (Harp Delivery)" : "送貨貨品明細報表 (Delivery Report)",
+      titleEn: isHarpOnly ? "Harp Delivery" : "Delivery Report",
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "order",
+      fromDate,
+      toDate,
+      headerLine1: `Column:  List Detail   /  Data:  Detail | Bus Dt : ${dateSpan}`,
+      headerLine2: isHarpOnly ? "Row: / Harp (C1=3) / ByMonth" : "Row: / ByMonth",
+      columns: [
+        { key: "shop", label: "分店", kind: "dimension", widthChars: 9, align: "left" },
+        { key: "dlyNo", label: "送貨單號", kind: "dimension", widthChars: 14, align: "left" },
+        { key: "customer", label: "客戶", kind: "dimension", widthChars: 18, align: "left" },
+        { key: "phone", label: "電話號碼", kind: "dimension", widthChars: 13, align: "left" },
+        { key: "addr", label: "送貨地址", kind: "dimension", widthChars: 28, align: "left" },
+        { key: "byDay", label: "按日", kind: "dimension_date", widthChars: 11, align: "left" },
+        { key: "dlyDate", label: "送貨日期", kind: "dimension_date", widthChars: 11, align: "left" },
+        { key: "byBill", label: "按單", kind: "dimension", widthChars: 15, align: "left" },
+        { key: "product", label: "貨品", kind: "dimension", widthChars: 28, align: "left" },
+        { key: "color", label: "顏色", kind: "dimension", widthChars: 10, align: "left" },
+        { key: "remark", label: "備註", kind: "dimension", widthChars: 20, align: "left" },
+        { key: "staff", label: "職員", kind: "dimension", widthChars: 10, align: "left" },
+        { key: "qty", label: "總數", kind: "integer", widthChars: 8, align: "right" },
+      ],
+      rows,
+      grandTotalRow: ["總計", null, null, null, null, null, null, null, null, null, null, null, sumQty],
+    };
+  }
+
+  if (params.reportId === "bill_check") {
+    const whereParts = [
+      "b.shop_id = ?",
+      COMPLETED_SALES_SQL,
+      `${EFF_FULFILLED_SQL} BETWEEN ? AND ?`,
+      "bl.cancelled = 0",
+      "bl.legacy_dk > 0",
+    ];
+    const args: Array<string | number> = [shopId, fromDate, toDate];
+    const cleanQ = params.q?.trim();
+    if (cleanQ) {
+      const pat = `%${cleanQ}%`;
+      whereParts.push("(bl.sku LIKE ? OR p.ubc LIKE ? OR p.barcode LIKE ? OR bl.name_zh LIKE ? OR bl.name_en LIKE ?)");
+      args.push(pat, pat, pat, pat, pat);
+    }
+
+    const [bcRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         ${EFF_FULFILLED_SQL} AS eff_date,
+         b.invoice_no,
+         COALESCE(NULLIF(p.ubc, ''), bl.sku) AS ubc,
+         COALESCE(NULLIF(p.name_en, ''), NULLIF(p.name_zh, ''), NULLIF(bl.name_en, ''), bl.name_zh, bl.sku) AS prod_name,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS sales_amt
+       FROM bill_lines bl
+       INNER JOIN bills b ON b.id = bl.bill_id
+       LEFT JOIN products p ON p.id = bl.product_id
+       WHERE ${whereParts.join(" AND ")}
+       GROUP BY eff_date, b.invoice_no, ubc, prod_name
+       ORDER BY eff_date ASC, b.invoice_no ASC, ubc ASC`,
+      args,
+    );
+
+    let sumQty = 0;
+    let sumSales = 0;
+    const rows = bcRows.map((r) => {
+      const qty = round2(num(r.qty));
+      const sales = round2(num(r.sales_amt));
+      sumQty = round2(sumQty + qty);
+      sumSales = round2(sumSales + sales);
+      return [
+        str(r.eff_date),
+        formatLegacyByBill(str(r.invoice_no)),
+        str(r.ubc),
+        str(r.prod_name),
+        qty,
+        sales,
+      ] as Array<string | number | null>;
+    });
+
+    return {
+      reportId: "bill_check",
+      fileBaseName: "Bill Check",
+      titleZh: "貨品單據核對報表 (Bill Check)",
+      titleEn: "Bill Check",
+      requiresDateRange: true,
+      supportsDateBasis: false,
+      dateBasis: "fulfilled",
+      fromDate,
+      toDate,
+      headerLine1: `欄標題:  詳細資料   /  內容:  詳細資料 | 營業日 : ${dateSpan}${cleanQ ? ` | 貨碼/關鍵字: ${cleanQ}` : ""}`,
+      headerLine2: "列標題: / 按單(顯示貨品) / 按日",
+      columns: [
+        { key: "byDay", label: "按日", kind: "dimension_date", widthChars: 11, align: "left" },
+        { key: "byBill", label: "按單", kind: "dimension", widthChars: 14, align: "left" },
+        { key: "ubc", label: "貨碼", kind: "dimension", widthChars: 16, align: "left" },
+        { key: "product", label: "貨品", kind: "dimension", widthChars: 42, align: "left" },
+        { key: "qty", label: "數量", kind: "integer", widthChars: 8, align: "right" },
+        { key: "sales", label: "營業額 $", kind: "currency", widthChars: 13, align: "right" },
+      ],
+      rows,
+      grandTotalRow: ["總計", null, null, null, sumQty, sumSales],
+    };
+  }
+
+  if (params.reportId === "payment_by_bill") {
+    const billDateFilter =
+      dateBasis === "paid"
+        ? "DATE_FORMAT(bp.paid_at, '%Y-%m-%d') BETWEEN ? AND ?"
+        : "COALESCE(b.fulfilled_business_date, b.business_date) BETWEEN ? AND ?";
+
+    const [pmtRows] = await pool.query<SqlRow[]>(
+      `SELECT
+         DATE_FORMAT(bp.paid_at, '%Y-%m-%d') AS pay_day,
+         b.invoice_no,
+         bp.tender_code,
+         COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bp.amount ELSE bp.amount END), 0) AS amt
+       FROM bill_payments bp
+       INNER JOIN bills b ON b.id = bp.bill_id
+       WHERE b.shop_id = ?
+         AND ${COMPLETED_SALES_SQL}
+         AND bp.voided = 0
+         AND ${billDateFilter}
+       GROUP BY pay_day, b.invoice_no, bp.tender_code
+       ORDER BY pay_day ASC, b.invoice_no ASC`,
+      [shopId, fromDate, toDate],
+    );
+
+    const activeCodes = new Set<string>();
+    const rowMap = new Map<string, { byDay: string; byBill: string; tenders: Record<string, number> }>();
+    for (const r of pmtRows) {
+      const byDay = str(r.pay_day);
+      const byBill = formatLegacyByBill(str(r.invoice_no));
+      const code = str(r.tender_code);
+      const amt = round2(num(r.amt));
+      if (amt !== 0) activeCodes.add(code);
+      const key = `${byDay}|${byBill}`;
+      const bkt = rowMap.get(key) ?? { byDay, byBill, tenders: {} };
+      bkt.tenders[code] = round2((bkt.tenders[code] ?? 0) + amt);
+      rowMap.set(key, bkt);
+    }
+
+    const tenderCols =
+      activeCodes.size > 0
+        ? sortTenderCodes(activeCodes, ZH_TENDER_LABELS)
+        : ["BANK_XFER", "VISA", "OCTOPUS", "CASH"];
+    const sortedBuckets = Array.from(rowMap.values()).sort(
+      (a, b) => a.byDay.localeCompare(b.byDay) || a.byBill.localeCompare(b.byBill),
+    );
+
+    const colTotals: Record<string, number> = {};
+    let grandTotal = 0;
+
+    const rows = sortedBuckets.map((bkt) => {
+      let rowSum = 0;
+      const cells: Array<string | number | null> = [bkt.byDay, bkt.byBill];
+      for (const code of tenderCols) {
+        const val = round2(bkt.tenders[code] ?? 0);
+        if (val !== 0) {
+          cells.push(val);
+          colTotals[code] = round2((colTotals[code] ?? 0) + val);
+          rowSum = round2(rowSum + val);
+        } else {
+          cells.push(null);
+        }
+      }
+      grandTotal = round2(grandTotal + rowSum);
+      cells.push(rowSum);
+      return cells;
+    });
+
+    const columns: LegacySheetColumn[] = [
+      { key: "byDay", label: "按日", kind: "dimension_date", widthChars: 11, align: "left" },
+      { key: "byBill", label: "按單", kind: "dimension", widthChars: 14, align: "left" },
+      ...tenderCols.map((code) => ({
+        key: code,
+        label: ZH_TENDER_LABELS[code] ?? code,
+        kind: "currency" as const,
+        widthChars: Math.max(9, (ZH_TENDER_LABELS[code] ?? code).length + 3),
+        align: "right" as const,
+      })),
+      { key: "total", label: "總計", kind: "total_currency", widthChars: 13, align: "right" },
+    ];
+
+    return {
+      reportId: "payment_by_bill",
+      fileBaseName: "Payment by bill",
+      titleZh: "按單收款報表 (Payment by bill)",
+      titleEn: "Payment by bill",
+      requiresDateRange: true,
+      supportsDateBasis: true,
+      dateBasis,
+      fromDate,
+      toDate,
+      headerLine1: `欄標題:  付款方法   /  內容:  金額 | 營業日 : ${dateSpan}`,
+      headerLine2: "列標題: / 按單 / 按日",
+      columns,
+      rows,
+      grandTotalRow: [
+        "總計",
+        null,
+        ...tenderCols.map((code) => (colTotals[code] ? colTotals[code] : null)),
+        grandTotal,
+      ],
     };
   }
 

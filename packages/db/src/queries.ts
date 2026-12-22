@@ -3,7 +3,7 @@ import type mysql from "mysql2/promise";
 import { createDb, type HarpDb } from "./client";
 import { verifySecret, type SessionPayload } from "./auth";
 import { auditLogs, shops, staff, staffRoles, terminals } from "./schema/org-auth";
-import { categories, posMenuButtons, posMenus, products, subcategories, units } from "./schema/catalog";
+import { categories, posMenuButtons, posMenus, products, secondaryCategories, subcategories, units } from "./schema/catalog";
 import { crmPointLedger, customerGrades, customers, memberCards, suppliers } from "./schema/crm";
 import { billLines, bills, deliveryOrders } from "./schema/sales-ar";
 import { billPayments, payMethods } from "./schema/payments";
@@ -352,6 +352,8 @@ export async function listCatalogProducts(limit = 60) {
       sizeName: products.sizeName,
       categoryC1: products.legacyC1,
       categoryC1s1: products.legacyC1s1,
+      categoryC2: products.legacyC2,
+      categoryC3: products.legacyC3,
       categoryNameZh: categories.nameZh,
       categoryNameEn: categories.nameEn,
       unitId: products.unitId,
@@ -384,6 +386,8 @@ export async function listCatalogProducts(limit = 60) {
     categoryLabel: `${r.categoryNameEn ?? "General"} (C1=${r.categoryC1})`,
     categoryC1: r.categoryC1,
     categoryC1s1: r.categoryC1s1,
+    categoryC2: r.categoryC2,
+    categoryC3: r.categoryC3,
     categoryNameZh: r.categoryNameZh ?? "",
     categoryNameEn: r.categoryNameEn ?? "",
     unitId: r.unitId,
@@ -402,6 +406,8 @@ export async function searchProducts(params: {
   q?: string;
   categoryC1?: number;
   categoryC1s1?: number;
+  categoryC2?: number;
+  categoryC3?: number;
   activeFilter?: "all" | "active" | "inactive";
   limit?: number;
   offset?: number;
@@ -432,6 +438,12 @@ export async function searchProducts(params: {
   if (params.categoryC1s1 !== undefined && Number.isFinite(params.categoryC1s1)) {
     filters.push(eq(products.legacyC1s1, params.categoryC1s1));
   }
+  if (params.categoryC2 !== undefined && Number.isFinite(params.categoryC2)) {
+    filters.push(eq(products.legacyC2, params.categoryC2));
+  }
+  if (params.categoryC3 !== undefined && Number.isFinite(params.categoryC3)) {
+    filters.push(eq(products.legacyC3, params.categoryC3));
+  }
   if (params.activeFilter === "active") {
     filters.push(eq(products.active, true));
   } else if (params.activeFilter === "inactive") {
@@ -453,6 +465,8 @@ export async function searchProducts(params: {
       sizeName: products.sizeName,
       categoryC1: products.legacyC1,
       categoryC1s1: products.legacyC1s1,
+      categoryC2: products.legacyC2,
+      categoryC3: products.legacyC3,
       categoryNameZh: categories.nameZh,
       categoryNameEn: categories.nameEn,
       unitId: products.unitId,
@@ -486,6 +500,8 @@ export async function searchProducts(params: {
     categoryLabel: `${r.categoryNameEn ?? "General"} (C1=${r.categoryC1})`,
     categoryC1: r.categoryC1,
     categoryC1s1: r.categoryC1s1,
+    categoryC2: r.categoryC2,
+    categoryC3: r.categoryC3,
     categoryNameZh: r.categoryNameZh ?? "",
     categoryNameEn: r.categoryNameEn ?? "",
     unitId: r.unitId,
@@ -504,6 +520,8 @@ export async function countProducts(params: {
   q?: string;
   categoryC1?: number;
   categoryC1s1?: number;
+  categoryC2?: number;
+  categoryC3?: number;
   activeFilter?: "all" | "active" | "inactive";
 }) {
   const conn = requireSharedDb();
@@ -528,6 +546,12 @@ export async function countProducts(params: {
   }
   if (params.categoryC1s1 !== undefined && Number.isFinite(params.categoryC1s1)) {
     filters.push(eq(products.legacyC1s1, params.categoryC1s1));
+  }
+  if (params.categoryC2 !== undefined && Number.isFinite(params.categoryC2)) {
+    filters.push(eq(products.legacyC2, params.categoryC2));
+  }
+  if (params.categoryC3 !== undefined && Number.isFinite(params.categoryC3)) {
+    filters.push(eq(products.legacyC3, params.categoryC3));
   }
   if (params.activeFilter === "active") {
     filters.push(eq(products.active, true));
@@ -559,6 +583,8 @@ export async function findExactProductByCode(code: string) {
     sizeName: products.sizeName,
     categoryC1: products.legacyC1,
     categoryC1s1: products.legacyC1s1,
+    categoryC2: products.legacyC2,
+    categoryC3: products.legacyC3,
     unitId: products.unitId,
     sellPrice: products.sellPrice,
     fixedPrice: products.fixedPrice,
@@ -588,6 +614,8 @@ export async function findExactProductByCode(code: string) {
     sizeName: r.sizeName,
     categoryC1: r.categoryC1,
     categoryC1s1: r.categoryC1s1,
+    categoryC2: r.categoryC2,
+    categoryC3: r.categoryC3,
     unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
@@ -602,15 +630,27 @@ export async function findExactProductByCode(code: string) {
 
 export async function listCategoriesAndUnits() {
   const conn = requireSharedDb();
-  const [cats, subcats, unitList] = await Promise.all([
+  const [cats, subcats, secCats, unitList] = await Promise.all([
     conn.db.select().from(categories).orderBy(categories.sortOrder, categories.legacyC1),
     conn.db
       .select()
       .from(subcategories)
       .orderBy(subcategories.legacyC1, subcategories.sortOrder, subcategories.legacyC1s1),
+    conn.db
+      .select()
+      .from(secondaryCategories)
+      .orderBy(secondaryCategories.kind, secondaryCategories.sortOrder, secondaryCategories.legacyKey),
     conn.db.select().from(units).orderBy(units.legacyUn),
   ]);
-  return { categories: cats, subcategories: subcats, units: unitList };
+  return {
+    categories: cats,
+    subcategories: subcats,
+    secondaryCategories: {
+      c2List: secCats.filter((s) => s.kind === "C2"),
+      c3List: secCats.filter((s) => s.kind === "C3"),
+    },
+    units: unitList,
+  };
 }
 
 export async function upsertProductRecord(input: {
@@ -627,6 +667,8 @@ export async function upsertProductRecord(input: {
   sizeName?: string;
   legacyC1: number;
   legacyC1s1?: number;
+  legacyC2?: number;
+  legacyC3?: number;
   unitId?: number | null;
   sellPriceHkd: number;
   fixedPriceHkd?: number | null;
@@ -672,6 +714,8 @@ export async function upsertProductRecord(input: {
         sizeName: input.sizeName !== undefined ? input.sizeName : current.sizeName,
         legacyC1: input.legacyC1,
         legacyC1s1: input.legacyC1s1 !== undefined ? Math.max(0, Math.round(input.legacyC1s1)) : current.legacyC1s1,
+        legacyC2: input.legacyC2 !== undefined ? Math.max(0, Math.round(input.legacyC2)) : current.legacyC2,
+        legacyC3: input.legacyC3 !== undefined ? Math.max(0, Math.round(input.legacyC3)) : current.legacyC3,
         categoryId: cat?.id ?? current.categoryId,
         unitId: input.unitId !== undefined ? input.unitId : current.unitId,
         sellPrice: input.sellPriceHkd.toFixed(4),
@@ -707,6 +751,8 @@ export async function upsertProductRecord(input: {
     sizeName: input.sizeName ?? "",
     legacyC1: input.legacyC1,
     legacyC1s1: input.legacyC1s1 !== undefined ? Math.max(0, Math.round(input.legacyC1s1)) : 0,
+    legacyC2: input.legacyC2 !== undefined ? Math.max(0, Math.round(input.legacyC2)) : 0,
+    legacyC3: input.legacyC3 !== undefined ? Math.max(0, Math.round(input.legacyC3)) : 0,
     categoryId: cat?.id ?? null,
     unitId: input.unitId ?? null,
     sellPrice: input.sellPriceHkd.toFixed(4),
@@ -977,6 +1023,10 @@ export async function listStaffPage(params: { q?: string; page?: number; pageSiz
         id: staff.id,
         legacyId: staff.legacyId,
         displayName: staff.displayName,
+        phone: staff.phone,
+        cardNo: staff.cardNo,
+        shopId: staff.shopId,
+        roleId: staff.roleId,
         roleLevel: staffRoles.legacyAuthorityLevel,
         active: staff.active,
       })
@@ -992,8 +1042,8 @@ export async function listStaffPage(params: { q?: string; page?: number; pageSiz
   return {
     items: rows.map((r) => ({
       ...r,
-      phone: "",
-      cardNo: "",
+      phone: r.phone ?? "",
+      cardNo: r.cardNo ?? "",
     })),
     total,
     page,

@@ -158,10 +158,13 @@ export function FormalInvoiceSheet({
         <div className="flex items-start justify-between gap-4">
           <HarpCentreLogo variant="invoice" />
           <div className={`text-right leading-[1.35] text-black ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
-            <div>2016,2/F</div>
-            <div>United Center</div>
-            <div>95 Queensway, Admiralty</div>
-            <div>Hong Kong</div>
+            {(() => {
+              const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
+              const addrLines = rt.addressLines
+                ? rt.addressLines.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+                : ["2016,2/F", "United Center", "95 Queensway, Admiralty", "Hong Kong"];
+              return addrLines.map((line, i) => <div key={i}>{line}</div>);
+            })()}
           </div>
         </div>
 
@@ -411,47 +414,73 @@ export function FormalInvoiceSheet({
           </div>
         </div>
 
-        {/* Bank Details */}
-        <div
-          className={`mt-7 space-y-1 text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.3]" : "text-[8.5pt] leading-[1.35]"
-          }`}
-        >
-          <div>Bank Name: Hang Seng Bank LTD</div>
-          <div>Bank Address: Head Office. 83 Des Voeux RoadCentral. H.K.</div>
-          <div>Swift Code: HASE HKHH</div>
-          <div>Bank Code: 024</div>
-          <div>Beneficiary A/C Name: Hong Kong Harp Centre Ltd.</div>
-          <div>Beneficiary A/C No.: 395-417017-883</div>
-        </div>
+        {(() => {
+          const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
+          const bankName = rt.bankName?.trim() || "Hang Seng Bank LTD";
+          const bankAddress = rt.bankAddress?.trim() || "Head Office. 83 Des Voeux RoadCentral. H.K.";
+          const swiftCode = rt.swiftCode?.trim() || "HASE HKHH";
+          const bankCode = rt.bankCode?.trim() || "024";
+          const beneficiaryName = rt.beneficiaryName?.trim() || "Hong Kong Harp Centre Ltd.";
+          const beneficiaryAcct = rt.beneficiaryAcct?.trim() || "395-417017-883";
+          const termsLines = rt.termsLines
+            ? rt.termsLines.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+            : [
+                "In case of disputes, Hong Kong Harp Centre reserves the right to make the final decision.",
+                "All payment non-refundable",
+                "Full payment must settled before delivery",
+              ];
+          const website = rt.website?.trim() || "www.hkHarpCentre.com";
+          const email = rt.email?.trim() || "HongKongHarpCentre@gmail.com";
+          const tel = rt.tel?.trim() || "25293039";
+          const whatsapp = rt.whatsapp?.trim() || "9438 9605";
+          return (
+            <>
+              {/* Bank Details */}
+              <div
+                className={`mt-7 space-y-1 text-black ${
+                  isA5 ? "text-[7.5pt] leading-[1.3]" : "text-[8.5pt] leading-[1.35]"
+                }`}
+              >
+                <div>Bank Name: {bankName}</div>
+                <div>Bank Address: {bankAddress}</div>
+                <div>Swift Code: {swiftCode}</div>
+                <div>Bank Code: {bankCode}</div>
+                <div>Beneficiary A/C Name: {beneficiaryName}</div>
+                <div>Beneficiary A/C No.: {beneficiaryAcct}</div>
+              </div>
 
-        {/* Terms & Staff */}
-        <div
-          className={`mt-3 flex items-start justify-between gap-4 text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
-          }`}
-        >
-          <div>
-            <div>Terms: In case of disputes, Hong Kong Harp Centre reserves the right to make the final decision.</div>
-            <div className="pl-11">All payment non-refundable</div>
-            <div className="pl-11">Full payment must settled before delivery</div>
-          </div>
-          <div className="flex shrink-0 items-baseline gap-8 whitespace-nowrap pt-2">
-            <span>Staff:</span>
-            <span className="min-w-[60px] text-left">{staffName}</span>
-          </div>
-        </div>
+              {/* Terms & Staff */}
+              <div
+                className={`mt-3 flex items-start justify-between gap-4 text-black ${
+                  isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+                }`}
+              >
+                <div>
+                  {termsLines.map((line, i) => (
+                    <div key={i} className={i === 0 ? "" : "pl-11"}>
+                      {i === 0 ? `Terms: ${line}` : line}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex shrink-0 items-baseline gap-8 whitespace-nowrap pt-2">
+                  <span>Staff:</span>
+                  <span className="min-w-[60px] text-left">{staffName}</span>
+                </div>
+              </div>
 
-        {/* Centered Contact Footer */}
-        <div
-          className={`mt-3 text-center text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
-          }`}
-        >
-          <div>www.hkHarpCentre.com</div>
-          <div>HongKongHarpCentre@gmail.com</div>
-          <div>Tel: 25293039&nbsp;&nbsp;&nbsp;Whatsapp: 9438 9605</div>
-        </div>
+              {/* Centered Contact Footer */}
+              <div
+                className={`mt-3 text-center text-black ${
+                  isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+                }`}
+              >
+                <div>{website}</div>
+                <div>{email}</div>
+                <div>Tel: {tel}&nbsp;&nbsp;&nbsp;Whatsapp: {whatsapp}</div>
+              </div>
+            </>
+          );
+        })()}
       </div>
     </div>
   );

@@ -43,6 +43,13 @@
       "when": 1797200000000,
       "tag": "0005_catalog_categories_and_pos_menus",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797400000000,
+      "tag": "0006_bos_maint_full_parity",
+      "breakpoints": true
     }
   ]
 }

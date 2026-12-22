@@ -77,6 +77,8 @@ export const staff = mysqlTable(
       .notNull()
       .references(() => shops.id),
     displayName: varchar("display_name", { length: 120 }).notNull(),
+    phone: varchar("phone", { length: 40 }).notNull().default(""),
+    cardNo: varchar("card_no", { length: 40 }).notNull().default(""),
     passwordHash: varchar("password_hash", { length: 255 }).notNull(),
     pinHash: varchar("pin_hash", { length: 255 }),
     active: boolean("active").notNull().default(true),

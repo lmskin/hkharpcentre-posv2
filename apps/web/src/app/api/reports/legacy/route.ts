@@ -15,11 +15,23 @@ const ALLOWED_REPORTS = new Set<LegacyExcelReportId>([
   "deposit_report",
   "deposit_remark",
   "monthly_sales",
+  "monthly_sales_by_cat",
   "payment_with_remark",
   "payout_report",
   "stock_quantity",
   "stock_value",
+  "stock_office",
   "yearly_sales",
+  "sales_with_product",
+  "delivery_address",
+  "txn_qty",
+  "txn_amt",
+  "txn_qty_by_shop",
+  "txn_amt_by_shop",
+  "delivery_detail_report",
+  "harp_delivery",
+  "bill_check",
+  "payment_by_bill",
 ]);
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;

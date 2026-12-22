@@ -77,7 +77,7 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     };
     expect(health.ok).toBe(true);
     expect(health.mysql.connected).toBe(true);
-    expect(health.mysql.tableCount).toBe(41);
+    expect(health.mysql.tableCount).toBe(42);
     expect(health.mysql.productCount).toBe(1984);
 
     // Compare MySQL bills.doc_type counts directly against SQL Server DataGXHarpS1V47 when sqlcmd is available
@@ -1130,6 +1130,115 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
       expect(staffJson.suggestions.some((s) => s.value === "5002")).toBe(true);
     } finally {
       await anonCtx.dispose();
+    }
+  });
+
+  test("BOSMaint full parity APIs: Staff CRUD, bos-admin, adjust_points & all 12 new MyFavorites reports", async ({ request }) => {
+    // 1. Staff CRUD & PIN login verification
+    const adminStaffGet = await request.get("/api/staff?admin=1&includeInactive=1");
+    expect(adminStaffGet.status()).toBe(200);
+    const staffJson = (await adminStaffGet.json()) as {
+      items: Array<{ id: number; legacyId: string }>;
+      shops: Array<{ id: number }>;
+    };
+    expect(staffJson.items.length).toBeGreaterThanOrEqual(8);
+    const centralShopId = staffJson.shops[0]!.id;
+
+    const createStaffRes = await request.post("/api/staff", {
+      data: {
+        legacyId: "9988",
+        displayName: "E2E Staff Parity",
+        roleLevel: 1,
+        shopId: centralShopId,
+        phone: "91234567",
+        cardNo: "CARD-9988",
+        newPassword: "TempPassword!1",
+        newPin: "246810",
+      },
+    });
+    expect(createStaffRes.status()).toBe(201);
+    const createdStaff = (await createStaffRes.json()) as { id: number };
+
+    const deactStaffRes = await request.delete(`/api/staff?id=${createdStaff.id}`);
+    expect(deactStaffRes.status()).toBe(200);
+
+    // 2. bos-admin GET sections & C2/C3 CRUD + lookups + work template
+    for (const sec of ["shops", "permissions", "lookups", "work", "secondary_categories"] as const) {
+      const r = await request.get(`/api/bos-admin?section=${sec}`);
+      expect(r.status(), `bos-admin GET ${sec}`).toBe(200);
+    }
+
+    const c2Res = await request.post("/api/bos-admin", {
+      data: { action: "upsert_secondary_category", kind: "C2", nameZh: "E2E Composer", nameEn: "E2E Composer" },
+    });
+    expect(c2Res.status()).toBe(200);
+    const c2Body = (await c2Res.json()) as { id: number; legacyKey: number };
+    const delC2Res = await request.post("/api/bos-admin", {
+      data: { action: "delete_secondary_category", id: c2Body.id },
+    });
+    expect(delC2Res.status()).toBe(200);
+
+    const tplRes = await request.post("/api/bos-admin", {
+      data: {
+        action: "upsert_work_template",
+        name: "E2E Work Template",
+        docType: "GOODS_RECEIPT",
+        reference: "PO-E2E",
+        lines: [{ sku: "210810", nameZh: "Test String", quantity: 1, unitPriceHkd: 100 }],
+      },
+    });
+    expect(tplRes.status()).toBe(200);
+    const tplBody = (await tplRes.json()) as { id: string };
+    const delTplRes = await request.post("/api/bos-admin", {
+      data: { action: "delete_work_template", id: tplBody.id },
+    });
+    expect(delTplRes.status()).toBe(200);
+
+    // 3. Manual customer point adjustment (XC=54)
+    const custRes = await request.get("/api/customers?q=2261&pageSize=1");
+    expect(custRes.status()).toBe(200);
+    const custList = (await custRes.json()) as { customers: Array<{ id: number; pointsBalance: number }> };
+    const sampleCust = custList.customers[0]!;
+    const adjRes = await request.post("/api/customers", {
+      data: { action: "adjust_points", customerId: sampleCust.id, deltaPoints: 25, reason: "E2E XC=54 test" },
+    });
+    expect(adjRes.status()).toBe(200);
+    const adjJson = (await adjRes.json()) as { newPointsBalance: number };
+    expect(adjJson.newPointsBalance).toBe(sampleCust.pointsBalance + 25);
+
+    // 4. Stocktake lookup helper
+    const stLookup = await request.get("/api/stock?view=stocktake_lookup");
+    expect(stLookup.status()).toBe(200);
+    const stBody = (await stLookup.json()) as { items: Array<{ productId: number; sku: string }> };
+    expect(stBody.items.length).toBeGreaterThanOrEqual(1900);
+
+    // 5. All 12 new MyFavorites legacy reports (JSON + XLSX)
+    const newReports = [
+      "monthly_sales_by_cat",
+      "stock_office",
+      "sales_with_product",
+      "delivery_address",
+      "txn_qty",
+      "txn_amt",
+      "txn_qty_by_shop",
+      "txn_amt_by_shop",
+      "delivery_detail_report",
+      "harp_delivery",
+      "bill_check",
+      "payment_by_bill",
+    ];
+    for (const rep of newReports) {
+      const jsonRes = await request.get(`/api/reports/legacy?report=${rep}&from=2025-01-01&to=2025-01-31`);
+      expect(jsonRes.status(), `report JSON ${rep}`).toBe(200);
+      const sheet = (await jsonRes.json()) as { reportId: string; columns: unknown[] };
+      expect(sheet.reportId).toBe(rep);
+      expect(sheet.columns.length).toBeGreaterThan(0);
+
+      const xlsxRes = await request.get(`/api/reports/legacy?report=${rep}&from=2025-01-01&to=2025-01-31&format=xlsx`);
+      expect(xlsxRes.status(), `report XLSX ${rep}`).toBe(200);
+      expect(xlsxRes.headers()["content-type"]).toContain("spreadsheetml.sheet");
+      const bytes = await xlsxRes.body();
+      expect(bytes.length).toBeGreaterThan(100);
     }
   });
 });

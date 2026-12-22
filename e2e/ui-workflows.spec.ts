@@ -632,7 +632,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     expect(health.ok).toBe(true);
     expect(health.mysql.connected).toBe(true);
     expect(health.mysql.mysqlVersion).toContain("8.4");
-    expect(health.mysql.tableCount).toBe(41);
+    expect(health.mysql.tableCount).toBe(42);
     expect(health.mysql.productCount).toBeGreaterThanOrEqual(1983);
     expect(health.mysql.billCount).toBeGreaterThanOrEqual(58112);
 
@@ -2101,5 +2101,56 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("dialog", { name: "移除 POS 按鈕分類" }).getByRole("button", { name: "確定" }).click();
     await expect(catList.getByRole("button", { name: "UI21自訂分類", exact: true })).toHaveCount(0);
     await expect(catList.getByRole("button")).toHaveCount(17);
+  });
+
+  test("UI BOSMaint full parity: staff, work, settings tabs, customers XC=54, C2/C3 & batch labels, reports & stocktake Excel", async ({ page }) => {
+    // 1. /backoffice/staff
+    await page.goto("/backoffice/staff");
+    await expect(page.getByText("職員管理 (BOSMaint 10801 Staff)")).toBeVisible();
+    await expect(page.getByText("Morris")).toBeVisible();
+
+    // 2. /backoffice/work
+    await page.goto("/backoffice/work");
+    await expect(page.getByText("BOS 工作夾")).toBeVisible();
+    await page.getByRole("button", { name: /模板 \(Templates\)/ }).click();
+    await expect(page.getByText("單據模板列表")).toBeVisible();
+
+    // 3. /backoffice/settings 4 tabs
+    await page.goto("/backoffice/settings");
+    await expect(page.getByRole("heading", { name: /Invoice & Terminal Settings/ })).toBeVisible();
+    await expect(page.locator('form[data-loaded="true"]')).toBeVisible();
+    await page.getByRole("button", { name: /分店與終端/ }).click();
+    await expect(page.getByText("收銀機終端 (Terminals)")).toBeVisible();
+    await page.getByRole("button", { name: /權限矩陣/ }).click();
+    await expect(page.getByText("角色功能與交易權限矩陣")).toBeVisible();
+    await page.getByRole("button", { name: /主檔與 CRM 規則/ }).click();
+    await expect(page.getByText("送貨地區及原因預設清單")).toBeVisible();
+
+    // 4. /backoffice/customers point adjustment UI (XC=54)
+    await page.goto("/backoffice/customers");
+    await page.locator("tbody tr").first().click();
+    await expect(page.getByText("積分調整 (XC=54 Point Adjustment)")).toBeVisible();
+
+    // 5. /backoffice/products C2/C3 filters + Batch Labels tab
+    await page.goto("/backoffice/products");
+    await expect(page.getByLabel("Filter Composer C2")).toBeVisible();
+    await expect(page.getByLabel("Filter Publisher C3")).toBeVisible();
+    await page.getByRole("button", { name: /4\. 批量條碼標籤/ }).click();
+    await expect(page.getByText("批量條碼標籤佇列")).toBeVisible();
+
+    // 6. /backoffice/reports shows all 23 reports & zero CSV buttons
+    await page.goto("/backoffice/reports");
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+    await expect(page.getByText("舊版標準報表 (23 份)")).toBeVisible();
+    await page.getByRole("button", { name: /Monthly Sales by Cat/ }).click();
+    await expect(page.getByText("每月分類銷售額報表")).toBeVisible();
+
+    // 7. /backoffice/stock stocktake Excel import & 未盤點設為 0
+    await page.goto("/backoffice/stock");
+    await page.getByRole("button", { name: "輸入點存" }).click();
+    await expect(page.getByRole("button", { name: "下載盤點範本 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "匯入盤點 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "未盤點設為 0" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
   });
 });

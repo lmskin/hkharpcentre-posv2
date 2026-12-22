@@ -2866,6 +2866,15 @@ export function PosClassicClient({
           >
             分類管理
           </button>
+          <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/staff")}>
+            職員管理
+          </button>
+          <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/work")}>
+            BOS 工作
+          </button>
+          <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/settings")}>
+            系統設定
+          </button>
           <button type="button" className={panelBtn} onClick={() => setShowPassword(true)}>
             更改密碼
           </button>
@@ -4695,6 +4704,20 @@ export function PosClassicClient({
                       className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-[11px] hover:bg-[#e5e1d5]"
                     >
                       後台維護
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => router.push("/backoffice/work")}
+                      className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-[11px] hover:bg-[#e5e1d5]"
+                    >
+                      BOS 工作
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => router.push("/backoffice/staff")}
+                      className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-[11px] hover:bg-[#e5e1d5]"
+                    >
+                      職員管理
                     </button>
                   </div>
                 </div>
