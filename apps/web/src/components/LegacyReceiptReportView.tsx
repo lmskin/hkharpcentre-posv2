@@ -211,7 +211,7 @@ export function LegacyReceiptReportView({
 
         {error ? (
           <div className="mx-auto mb-3 max-w-md border border-[#c00000] bg-[#ffffe1] p-2 text-[12px] text-[#c00000]">
-            營運通訊息 - 053：{error}
+            系統訊息 - 053：{error}
           </div>
         ) : null}
 

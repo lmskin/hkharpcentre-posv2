@@ -51,6 +51,7 @@ interface StockInvRow {
 interface StockInvData {
   subView: "valuation" | "last_sale" | "reorder";
   asOfDate: string;
+  isHistorical?: boolean;
   rows: StockInvRow[];
   totals: {
     skuCount: number;
@@ -70,7 +71,9 @@ export function StockValueView({
   shopLabel?: string;
   categories?: CategoryOpt[];
 }) {
+  const today = currentBusinessDate();
   const [subView, setSubView] = useState<"valuation" | "last_sale" | "reorder">("valuation");
+  const [asOfDate, setAsOfDate] = useState(today);
   const [categoryC1, setCategoryC1] = useState("");
   const [q, setQ] = useState("");
   const [positiveOnly, setPositiveOnly] = useState(true);
@@ -85,6 +88,7 @@ export function StockValueView({
     const sp = new URLSearchParams({
       view: "stock_val",
       subView,
+      asOfDate,
       positiveOnly: positiveOnly ? "1" : "0",
       minDays,
       threshold,
@@ -99,7 +103,7 @@ export function StockValueView({
         setError("");
       })
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取存貨價值及呆貨報表"));
-  }, [subView, categoryC1, q, positiveOnly, minDays, threshold, tick]);
+  }, [subView, asOfDate, categoryC1, q, positiveOnly, minDays, threshold, tick]);
 
   function exportExcel() {
     if (!data) return;
@@ -168,6 +172,16 @@ export function StockValueView({
             </button>
           ))}
         </div>
+        <label className="flex items-center gap-1">
+          存貨於 (As At)
+          <input
+            type="date"
+            max={today}
+            value={asOfDate}
+            onChange={(e) => setAsOfDate(e.target.value || today)}
+            className={reportInput}
+          />
+        </label>
         <select value={categoryC1} onChange={(e) => setCategoryC1(e.target.value)} className={reportInput}>
           <option value="">全部分類</option>
           {categories.map((c) => (
@@ -227,7 +241,7 @@ export function StockValueView({
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle={
@@ -238,7 +252,7 @@ export function StockValueView({
                 : "存貨量及補貨建議報表 (productqty)"
           }
           legacyCode="clsStockValRpt / productlastsale / productqty"
-          subtitle={`結算基準日: ${data?.asOfDate ?? ""}`}
+          subtitle={`結算基準日: ${data?.asOfDate ?? asOfDate}${data?.isHistorical ? " (歷史倒推還原 · Stock Value as at)" : " (現時即時存量)"}`}
           shopLabel={shopLabel}
           recordCount={data?.rows.length}
         >
@@ -506,7 +520,7 @@ export function StockMovementMatrixView({
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="10407 存貨變動報表 (BOS Stock Movement Report)"
@@ -815,7 +829,7 @@ export function CheckLedgerView({ shopLabel = "Central(1)" }: { shopLabel?: stri
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="查單・單項明細・收款及應收帳齡報表"
@@ -1387,7 +1401,7 @@ export function OtherTxnReportView({ shopLabel = "Central(1)" }: { shopLabel?: s
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="每日其他交易(非零售)及盤點結果報表"

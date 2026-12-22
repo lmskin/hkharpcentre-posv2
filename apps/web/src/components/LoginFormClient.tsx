@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
+import { HarpCentreLogo } from "@/components/LegacyIcons";
 
-/** Legacy eRun frmLogin1 form used when AUTH_REQUIRED=true. */
+/** Cashier login form used when AUTH_REQUIRED=true. */
 export function LoginFormClient() {
   const router = useRouter();
   const [mode, setMode] = useState<"password" | "pin">("password");
@@ -61,13 +62,15 @@ export function LoginFormClient() {
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#316ac5] p-4 font-[Tahoma,'Microsoft_JhengHei',sans-serif]">
       <div className="w-[410px] border border-[#0a246a] bg-[#f0f0f0] shadow-[8px_8px_20px_rgba(0,0,0,0.45)]">
         <div className="flex items-center justify-between bg-gradient-to-r from-[#0a246a] to-[#a6caf0] px-3 py-2 text-white">
-          <span className="text-[13px] font-bold">營運通 - 零售系統</span>
-          <span className="text-[11px]">frmLogin1</span>
+          <span className="text-[13px] font-bold">香港豎琴中心 - 零售系統</span>
+          <span className="text-[11px]">POS v2</span>
         </div>
         <div className="p-6">
           <div className="mb-5 text-center">
-            <div className="text-[28px] font-bold italic text-[#2e7ec2]">eRun</div>
-            <div className="text-[13px] font-bold text-black">POSGV3.3 678</div>
+            <div className="mb-1 flex justify-center">
+              <HarpCentreLogo compact />
+            </div>
+            <div className="text-[13px] font-bold text-black">HK Harp Centre POS v2</div>
             <div className="mt-1 text-[12px] text-[#444]">香港豎琴中心 · 收銀員登入</div>
           </div>
           <div className="mb-4 flex border border-[#7f9db9] text-[12px]">
@@ -95,7 +98,7 @@ export function LoginFormClient() {
                 </button>
               ))}
             </div>
-            {error ? <div role="alert" className="border border-[#c00000] bg-[#ffffe1] p-2"><div className="font-bold text-[#2e7ec2]">營運通訊息 - {error.code}</div><div className="mt-1 font-bold text-[#c00000]">{error.text}</div></div> : null}
+            {error ? <div role="alert" className="border border-[#c00000] bg-[#ffffe1] p-2"><div className="font-bold text-[#2e7ec2]">系統訊息 - {error.code}</div><div className="mt-1 font-bold text-[#c00000]">{error.text}</div></div> : null}
             <div className="flex justify-end gap-2 pt-2">
               <button type="submit" disabled={submitting} className="border border-[#7f9db9] bg-[#e1dfff] px-7 py-1.5 text-[12px] text-black hover:bg-[#d0ccff] disabled:opacity-40">{submitting ? "登入中…" : "確定"}</button>
               <button type="button" onClick={() => router.push("/")} className="border border-[#7f9db9] bg-[#f0f0f0] px-7 py-1.5 text-[12px] text-black hover:bg-[#e5e1d5]">離開</button>

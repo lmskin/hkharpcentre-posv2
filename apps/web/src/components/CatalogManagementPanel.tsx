@@ -204,6 +204,19 @@ export function CatalogManagementPanel({
 
   const [showLabelPreview, setShowLabelPreview] = useState(false);
   const [labelQty, setLabelQty] = useState(2);
+  const [labelBrand, setLabelBrand] = useState("HK HARP CENTRE");
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { settings?: { shop_profile?: { displayName?: string } } } | null) => {
+        const custom = d?.settings?.shop_profile?.displayName?.trim();
+        if (custom && custom !== "Hong Kong Harp Centre") {
+          setLabelBrand(custom.toUpperCase());
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Tab 2: Main/Sub-categories state
   const [selectedCatC1, setSelectedCatC1] = useState<number | null>(null);
@@ -1819,7 +1832,7 @@ export function CatalogManagementPanel({
                 <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
                   {Array.from({ length: labelQty }).map((_, idx) => (
                     <div key={idx} className="w-56 border border-dashed border-slate-400 bg-white p-3 text-center text-black">
-                      <div className="text-[10px] font-bold tracking-wider">HK HARP CENTRE</div>
+                      <div className="text-[10px] font-bold tracking-wider">{labelBrand}</div>
                       <div className="mt-0.5 truncate text-xs font-semibold">{nameZh || nameEn || barcode}</div>
                       <div
                         className="mx-auto mt-2 h-10 w-44"
@@ -2925,7 +2938,7 @@ export function CatalogManagementPanel({
                 {batchQueue.flatMap((entry) =>
                   Array.from({ length: entry.qty }).map((_, i) => (
                     <div key={`${entry.sku}-${i}`} className="w-56 border border-dashed border-slate-400 bg-white p-3 text-center text-black">
-                      <div className="text-[10px] font-bold tracking-wider">HK HARP CENTRE</div>
+                      <div className="text-[10px] font-bold tracking-wider">{labelBrand}</div>
                       <div className="mt-0.5 truncate text-xs font-semibold">{entry.nameZh || entry.nameEn || entry.sku}</div>
                       <div
                         className="mx-auto mt-2 h-10 w-44"

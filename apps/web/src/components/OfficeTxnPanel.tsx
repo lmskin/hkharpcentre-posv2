@@ -74,6 +74,17 @@ export function OfficeTxnPanel({
   const [docType, setDocType] = useState<OfficeDocType>(initialType);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [selectedSupplier, setSelectedSupplier] = useState("");
+  const [activeShops, setActiveShops] = useState<Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }>>([]);
+  const [effectivePerms, setEffectivePerms] = useState<Record<string, boolean> | null>(null);
+  const [lookupPresets, setLookupPresets] = useState<{
+    returnReasons: string[];
+    disposalReasons: string[];
+    adjustmentReasons: string[];
+  }>({
+    returnReasons: [],
+    disposalReasons: [],
+    adjustmentReasons: [],
+  });
   const [txnDate, setTxnDate] = useState(() =>
     new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date()),
   );
@@ -108,7 +119,58 @@ export function OfficeTxnPanel({
         if (Array.isArray(data?.suppliers)) setSuppliers(data.suppliers);
       })
       .catch(() => {});
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            storeContext?: { shops?: Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }> };
+            effectivePermissions?: Record<string, boolean>;
+            lookupPresets?: {
+              returnReasons?: string[];
+              disposalReasons?: string[];
+              adjustmentReasons?: string[];
+            };
+          } | null,
+        ) => {
+          if (Array.isArray(d?.storeContext?.shops) && d.storeContext.shops.length > 0) {
+            setActiveShops(d.storeContext.shops);
+          }
+          if (d?.effectivePermissions) setEffectivePerms(d.effectivePermissions);
+          if (d?.lookupPresets) {
+            setLookupPresets({
+              returnReasons: d.lookupPresets.returnReasons ?? [],
+              disposalReasons: d.lookupPresets.disposalReasons ?? [],
+              adjustmentReasons: d.lookupPresets.adjustmentReasons ?? [],
+            });
+          }
+        },
+      )
+      .catch(() => {});
   }, []);
+
+  const visibleTypes = useMemo(() => {
+    if (!effectivePerms) return TYPES;
+    const permKeyMap: Record<OfficeDocType, string> = {
+      GOODS_RECEIPT: "TXN_GOODS_RECEIPT",
+      PURCHASE_RETURN: "TXN_PURCHASE_RETURN",
+      SALES_RETURN: "TXN_SALES_RETURN",
+      STOCK_TRANSFER_OUT: "TXN_STOCK_TRANSFER",
+      STOCK_TRANSFER_IN: "TXN_STOCK_TRANSFER",
+      WRITE_OFF: "TXN_WRITE_OFF",
+      STOCK_ADJUSTMENT: "TXN_STOCK_ADJUSTMENT",
+      PETTY_PAYOUT: "TXN_PETTY_PAYOUT",
+    };
+    const filtered = TYPES.filter((t) => effectivePerms[permKeyMap[t.id]] !== false);
+    return filtered.length > 0 ? filtered : TYPES;
+  }, [effectivePerms]);
+
+  const reasonChips = useMemo(() => {
+    if (docType === "SALES_RETURN" || docType === "PURCHASE_RETURN") return lookupPresets.returnReasons;
+    if (docType === "WRITE_OFF") return lookupPresets.disposalReasons;
+    if (docType === "STOCK_ADJUSTMENT") return lookupPresets.adjustmentReasons;
+    return [] as string[];
+  }, [docType, lookupPresets]);
 
   useEffect(() => {
     if (retailMenus.length > 0 && activeMenuId === null) {
@@ -412,7 +474,7 @@ export function OfficeTxnPanel({
           其他交易 - {type.label}
         </div>
         <div className="flex border-b border-[#aca899]">
-          {TYPES.map((item) => (
+          {visibleTypes.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -503,7 +565,7 @@ export function OfficeTxnPanel({
                       theme="legacy"
                       name="officeNotes"
                       autoComplete="on"
-                      suggestions={["破損報銷", "斷弦更換", "陳列老化", "過期/失竊", "經理批核"]}
+                      suggestions={reasonChips.length > 0 ? reasonChips : ["破損報銷", "斷弦更換", "陳列老化", "過期/失竊", "經理批核"]}
                       historyKey="office_notes_writeoff"
                       value={notes}
                       onChange={(event) => {
@@ -514,6 +576,28 @@ export function OfficeTxnPanel({
                       className="w-full border border-[#7fa07f] bg-white px-2 py-1 text-[12px] text-black"
                     />
                   </label>
+                  {reasonChips.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {reasonChips.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => {
+                            setCompletedNo("");
+                            setNotes(chip);
+                            setReference(chip);
+                          }}
+                          className={`border px-1.5 py-0.5 text-[10px] ${
+                            notes === chip
+                              ? "border-[#14532d] bg-[#ffe6a0] font-bold text-[#14532d]"
+                              : "border-[#7fa07f] bg-white text-[#14532d] hover:bg-[#eef8ee]"
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="flex items-center justify-between text-[11px] text-[#14532d]">
                     <span>請從右方琴弦分類／八度按鈕直接點選，或掃描條碼加入報銷項目</span>
                     <span className="font-mono font-bold">項目：{lines.length}</span>
@@ -624,7 +708,7 @@ export function OfficeTxnPanel({
                     completedNo ? "text-[#0a7a2f]" : "text-[#c00000]"
                   }`}
                 >
-                  營運通訊息 - {completedNo ? "000" : "054"}：{message}
+                  系統訊息 - {completedNo ? "000" : "054"}：{message}
                 </div>
               ) : null}
 
@@ -944,9 +1028,22 @@ export function OfficeTxnPanel({
                     onChange={(e) => setTransferShop(e.target.value)}
                     className={`${input} ml-1`}
                   >
-                    <option value="Warehouse(0)">Warehouse(0)</option>
-                    <option value="Central(1)">Central(1)</option>
-                    <option value="Office">Office (寫字樓)</option>
+                    {activeShops.length > 0 ? (
+                      activeShops.map((s) => {
+                        const label = `${s.nameEn || s.nameZh}(${s.legacySn})`;
+                        return (
+                          <option key={s.id} value={label}>
+                            {label}
+                          </option>
+                        );
+                      })
+                    ) : (
+                      <>
+                        <option value="Warehouse(0)">Warehouse(0)</option>
+                        <option value="Central(1)">Central(1)</option>
+                        <option value="Office">Office (寫字樓)</option>
+                      </>
+                    )}
                   </select>
                 </label>
               ) : null}
@@ -984,13 +1081,31 @@ export function OfficeTxnPanel({
                     name="officeReference"
                     autoComplete="on"
                     suggestKind={docType === "GOODS_RECEIPT" || docType === "PURCHASE_RETURN" ? "supplier" : "payment_ref"}
-                    suggestions={docType === "STOCK_ADJUSTMENT" ? ["盤點修正", "入帳更正"] : undefined}
+                    suggestions={reasonChips.length > 0 ? reasonChips : (docType === "STOCK_ADJUSTMENT" ? ["盤點修正", "入帳更正"] : undefined)}
                     historyKey={`office_ref_${docType}`}
                     value={reference}
                     onChange={(event) => setReference(event.target.value)}
                     className={`${input} ml-2 w-56`}
                   />
                 </label>
+              ) : null}
+              {!isPettyPayout && reasonChips.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  {reasonChips.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setReference(chip)}
+                      className={`border px-1.5 py-0.5 text-[10px] ${
+                        reference === chip
+                          ? "border-[#0a246a] bg-[#ffe6a0] font-bold text-[#0a246a]"
+                          : "border-[#7f9db9] bg-white text-[#0a246a] hover:bg-[#eef4ff]"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
               ) : null}
               {!isPettyPayout ? (
                 <label>
@@ -1296,7 +1411,7 @@ export function OfficeTxnPanel({
               <div
                 className={`bg-[#ffffe1] px-2 py-1 text-[12px] ${completedNo ? "text-[#0a7a2f]" : "text-[#c00000]"}`}
               >
-                營運通訊息 - {completedNo ? "000" : "054"}：{message}
+                系統訊息 - {completedNo ? "000" : "054"}：{message}
               </div>
             ) : null}
             <div className="flex items-center gap-2 border-t border-[#aca899] p-2">

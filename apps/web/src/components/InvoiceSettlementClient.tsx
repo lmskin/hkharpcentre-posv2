@@ -1,11 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { TenderCode } from "@hkharp/contracts";
 import { formatHkd } from "@hkharp/domain/money";
 import { validateOctopusAmountHkd } from "@hkharp/domain/octopus-rules";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
+import { resolveReceiptTemplate, type ResolvedReceiptTemplate } from "@/lib/receipt-template";
+
+const DEFAULT_AR_TENDERS: ReadonlyArray<{ code: TenderCode; label: string }> = [
+  { code: "BANK_XFER", label: "Bank Transfer (PM=5)" },
+  { code: "CHEQUE", label: "Cheque (PM=7)" },
+  { code: "OCTOPUS", label: "八達通 Octopus (PM=1)" },
+  { code: "VISA", label: "Visa Standalone (PM=2)" },
+  { code: "MASTERCARD", label: "MasterCard Standalone (PM=3)" },
+  { code: "UNIONPAY", label: "UnionPay Standalone (PM=4)" },
+  { code: "AMEX", label: "AMEX Standalone (PM=6)" },
+  { code: "ALIPAY", label: "支付寶 (Alipay)" },
+  { code: "WECHAT_PAY", label: "WeChat Pay" },
+  { code: "CASH", label: "Cash (PM=0)" },
+];
 
 export interface InvoiceListItem {
   invoiceNo: string;
@@ -40,6 +54,31 @@ export function InvoiceSettlementClient({
   const [referenceNo, setReferenceNo] = useState<string>("");
   const [feedback, setFeedback] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [bankTpl, setBankTpl] = useState<ResolvedReceiptTemplate | null>(null);
+  const [activePmCodes, setActivePmCodes] = useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            settings?: Record<string, Record<string, unknown>>;
+            payMethods?: Array<{ code: string; active: boolean }>;
+          } | null,
+        ) => {
+          if (d?.settings) setBankTpl(resolveReceiptTemplate(d.settings));
+          if (Array.isArray(d?.payMethods) && d.payMethods.length > 0) {
+            setActivePmCodes(new Set(d.payMethods.filter((p) => p.active).map((p) => p.code)));
+          }
+        },
+      )
+      .catch(() => {});
+  }, []);
+
+  const tenderOptions = activePmCodes
+    ? DEFAULT_AR_TENDERS.filter((t) => activePmCodes.has(t.code))
+    : DEFAULT_AR_TENDERS;
 
   const activeInvoice = invoices.find((inv) => inv.invoiceNo === selectedNo) ?? invoices[0];
 
@@ -220,6 +259,18 @@ export function InvoiceSettlementClient({
                 </div>
               </div>
 
+              {bankTpl ? (
+                <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-2.5 text-[11px] text-slate-700 space-y-0.5">
+                  <div className="font-semibold text-indigo-900">Bank Transfer / FPS Instructions</div>
+                  <div>Bank: {bankTpl.bankName}</div>
+                  <div>
+                    Beneficiary: {bankTpl.beneficiaryName} · A/C: <span className="font-mono">{bankTpl.beneficiaryAcct}</span>
+                  </div>
+                  {bankTpl.fpsId ? <div>FPS ID: <span className="font-mono">{bankTpl.fpsId}</span></div> : null}
+                  {bankTpl.paymentTermsNote ? <div className="text-slate-600">{bankTpl.paymentTermsNote}</div> : null}
+                </div>
+              ) : null}
+
               <div>
                 <label className="block text-xs font-medium text-slate-600">Settlement Tender</label>
                 <select
@@ -227,16 +278,11 @@ export function InvoiceSettlementClient({
                   onChange={(e) => setTenderCode(e.target.value as TenderCode)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="BANK_XFER">Bank Transfer (PM=5)</option>
-                  <option value="CHEQUE">Cheque (PM=7)</option>
-                  <option value="OCTOPUS">八達通 Octopus (PM=1)</option>
-                  <option value="VISA">Visa Standalone (PM=2)</option>
-                  <option value="MASTERCARD">MasterCard Standalone (PM=3)</option>
-                  <option value="UNIONPAY">UnionPay Standalone (PM=4)</option>
-                  <option value="AMEX">AMEX Standalone (PM=6)</option>
-                  <option value="ALIPAY">支付寶 (Alipay)</option>
-                  <option value="WECHAT_PAY">WeChat Pay</option>
-                  <option value="CASH">Cash (PM=0)</option>
+                  {tenderOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 

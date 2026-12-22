@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  hasRolePermission,
   listAllActiveStockSkusForImport,
   listStockMovements,
   listStockPage,
@@ -55,13 +56,21 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAuthenticatedSession(4);
+  const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const raw = await request.json().catch(() => null);
   const parsed = StockOpSchema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid stock operation", issues: parsed.error.issues }, { status: 400 });
+  }
+
+  const requiredPerm = parsed.data.operationType === "STOCKTAKE" ? "TXN_STOCKTAKE" : "STOCK_ADJUST";
+  const allowed =
+    (await hasRolePermission(auth.session.roleLevel, requiredPerm)) ||
+    (await hasRolePermission(auth.session.roleLevel, "STOCK_ADJUST"));
+  if (!allowed) {
+    return NextResponse.json({ error: "Insufficient permission for stock operation" }, { status: 403 });
   }
 
   const { db } = requireSharedDb();

@@ -28,6 +28,20 @@ export default function DayEndBackOfficePage() {
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [showDayEndReports, setShowDayEndReports] = useState(false);
+  const [dePrintItemBill, setDePrintItemBill] = useState(true);
+  const [dePrintShopBills, setDePrintShopBills] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (d: { posParams?: { dePrintItemBill?: boolean; dePrintShopBills?: boolean } } | null) => {
+          if (typeof d?.posParams?.dePrintItemBill === "boolean") setDePrintItemBill(d.posParams.dePrintItemBill);
+          if (typeof d?.posParams?.dePrintShopBills === "boolean") setDePrintShopBills(d.posParams.dePrintShopBills);
+        },
+      )
+      .catch(() => {});
+  }, []);
 
   async function loadPreview(value: string) {
     const res = await fetch(`/api/day-end?date=${encodeURIComponent(value)}`);
@@ -81,6 +95,7 @@ export default function DayEndBackOfficePage() {
       setConfirmClose(false);
       setManagerPin("");
       setMessage(`批次 #${data.batchNo} 已完成，${date} 單據已封存`);
+      if (dePrintShopBills) setShowDayEndReports(true);
       await loadPreview(date);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "日結失敗");
@@ -98,19 +113,33 @@ export default function DayEndBackOfficePage() {
         <button type="button" className={button} onClick={() => void loadPreview(date)}>重新計算</button>
         <button type="button" className={button} onClick={() => window.print()}>列印預覽</button>
         <button type="button" className={`${button} bg-[#e8f0fe] font-bold text-[#1d3f72]`} onClick={() => setShowDayEndReports(true)}>每日埋數報表 (6份)</button>
+        <span className="text-[11px] text-[#555]">
+          自動列印：{dePrintShopBills ? "全舖日結 ✓" : "全舖日結 ✗"} / {dePrintItemBill ? "項飛 ✓" : "項飛 ✗"}
+        </span>
         <button type="button" disabled={!preview || Boolean(closedBatch) || busy} className={`${button} ml-auto bg-[#fff8dc]`} onClick={() => setConfirmClose(true)}>{closedBatch ? "已日結封存" : "完成日結"}</button>
         <button type="button" className={`${button} bg-[#e1dfff]`} onClick={() => router.push("/")}>離開</button>
       </div>
       {message ? (
         <div className="flex items-center justify-between border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">
-          <span>營運通訊息 - 055：{message}</span>
-          <button
-            type="button"
-            onClick={() => setShowDayEndReports(true)}
-            className="border border-[#7f9db9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1d3f72] hover:bg-[#e8f0fe]"
-          >
-            開啟每日埋數報表 (6份)
-          </button>
+          <span>系統訊息 - 055：{message}</span>
+          <div className="flex items-center gap-2">
+            {dePrintItemBill ? (
+              <button
+                type="button"
+                onClick={() => router.push("/backoffice/reports")}
+                className="border border-[#7f9db9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-[#e8f0fe]"
+              >
+                列印當日項報
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setShowDayEndReports(true)}
+              className="border border-[#7f9db9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1d3f72] hover:bg-[#e8f0fe]"
+            >
+              開啟每日埋數報表 (6份)
+            </button>
+          </div>
         </div>
       ) : null}
       {preview ? (
@@ -145,7 +174,7 @@ export default function DayEndBackOfficePage() {
         <span>完成後，當日已完成單據會變為「已封存」，新交易及取消單會被拒絕（F1 離開）。</span>
         <span className="font-mono">收銀員簽署 : ____________________　　店主管核實 : ____________________</span>
       </div>
-      {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><div className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">營運通訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]">應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="button" disabled={busy} className={button} onClick={() => void closeShift()}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></div></div> : null}
+      {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><div className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">系統訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]">應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="button" disabled={busy} className={button} onClick={() => void closeShift()}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></div></div> : null}
       {showDayEndReports ? (
         <div
           className="fixed inset-0 z-[80] flex flex-col bg-black/25 p-3 print:static print:bg-white print:p-0"

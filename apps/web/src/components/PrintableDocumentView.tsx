@@ -13,6 +13,7 @@ import {
   type ReceiptDetail,
 } from "@/components/ReceiptPreview";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
+import { BillAttachmentsModal } from "@/components/BillAttachmentsModal";
 import { resolveReceiptTemplate } from "@/lib/receipt-template";
 
 const INVOICE_TITLES = [
@@ -31,6 +32,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
   const [currency, setCurrency] = useState<InvoiceCurrency>("HK");
   const [showCustomerAddress, setShowCustomerAddress] = useState(false);
   const [showDeliveryDlg, setShowDeliveryDlg] = useState(false);
+  const [showAttachmentsDlg, setShowAttachmentsDlg] = useState(false);
   const { bill, lines } = detail;
   const tpl = resolveReceiptTemplate(detail.settings);
   const dlyDate = bill.delivery?.scheduledDate || bill.businessDate;
@@ -157,6 +159,13 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           >
             編輯送貨日期/地址
           </button>
+          <button
+            type="button"
+            onClick={() => setShowAttachmentsDlg(true)}
+            className="rounded-lg border border-slate-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 hover:bg-sky-100"
+          >
+            單據附件影像
+          </button>
           <PrintButton documentTitle={bill.invoiceNo} />
         </div>
       </div>
@@ -185,6 +194,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           <div className="my-3 border-t border-dashed border-black" />
 
           <div className="flex-1">
+            {tpl.printerFlags.deliveryPrintItems ? (
             <table className="w-full border-collapse text-[10pt]">
               <thead>
                 <tr className="border-b border-black text-left font-bold">
@@ -215,6 +225,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                   ))}
               </tbody>
             </table>
+            ) : null}
           </div>
 
           <div className="mt-auto pt-6 space-y-1 text-[10pt]">
@@ -238,10 +249,12 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           </div>
 
           <div className="mt-10 border-t border-black pt-3 text-[9.5pt]">
-            <div className="flex justify-between">
-              <span>Customer Signature / 客戶簽收：________________________</span>
-              <span>Date / 日期：____________</span>
-            </div>
+            {tpl.printerFlags.deliveryPrintSignature ? (
+              <div className="flex justify-between">
+                <span>Customer Signature / 客戶簽收：________________________</span>
+                <span>Date / 日期：____________</span>
+              </div>
+            ) : null}
             <div className="mt-3 text-center text-[7.5pt] leading-[1.35] text-black">
               <div>{tpl.website} · {tpl.email}</div>
               <div>Tel: {tpl.tel}&nbsp;&nbsp;&nbsp;Whatsapp: {tpl.whatsapp}</div>
@@ -285,6 +298,12 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             setShowDeliveryDlg(false);
             void reloadDetail();
           }}
+        />
+      ) : null}
+      {showAttachmentsDlg ? (
+        <BillAttachmentsModal
+          invoiceNo={bill.invoiceNo}
+          onClose={() => setShowAttachmentsDlg(false)}
         />
       ) : null}
     </div>

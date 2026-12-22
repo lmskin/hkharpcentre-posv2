@@ -1364,4 +1364,172 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     expect(techJson.tableCount).toBe(42);
     expect(Array.isArray(techJson.backups)).toBe(true);
   });
+
+  test("Settings & configurations end-to-end wiring: runtime-config, permissions matrix, pay_methods active, CRM rules toggle, POS params & coupon redemption", async ({ request }) => {
+    // 1. GET /api/runtime-config returns 200 with full resolved runtime config
+    const rcRes = await request.get("/api/runtime-config");
+    expect(rcRes.status()).toBe(200);
+    const rc = (await rcRes.json()) as {
+      posParams: { roundLevel: number; allowNegStockSelling: boolean; allowZeroDeposit: boolean };
+      lookupPresets: { cancelReasons: string[]; deliveryDistricts: string[]; disposalReasons: string[] };
+      payMethods: Array<{ id: number; code: string; active: boolean; mode: string; nameZh: string; nameEn: string }>;
+      crmRules: Array<{ id: number; legacyRid: number; ruleName: string; descriptionEn: string; actionType: number; enabled: boolean; priority: number }>;
+      effectivePermissions: Record<string, boolean>;
+    };
+    expect(rc.posParams.roundLevel).toBe(0);
+    expect(rc.lookupPresets.cancelReasons.length).toBeGreaterThan(0);
+    expect(rc.payMethods.length).toBeGreaterThanOrEqual(10);
+    expect(rc.crmRules.length).toBeGreaterThanOrEqual(3);
+    expect(rc.effectivePermissions.MANAGE_SETTINGS).toBe(true);
+
+    // 2. Toggle crm_rules RID=1 enabled=false -> 0 earned points on C1=0 -> re-enable restores points
+    const rid1 = rc.crmRules.find((r) => r.legacyRid === 1)!;
+    const calcPayload = {
+      clientIdempotencyKey: `e2e-crm-chk-${Date.now()}`,
+      docType: "RETAIL_SALE",
+      lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 113 }],
+      initialPayments: [],
+    };
+    const beforePts = ((await (await request.post("/api/bills/calculate", { data: calcPayload })).json()) as { crm: { earnedPoints: number } }).crm.earnedPoints;
+    expect(beforePts).toBe(11);
+
+    await request.post("/api/bos-admin", {
+      data: { action: "upsert_crm_rule", ...rid1, enabled: false },
+    });
+    const offPts = ((await (await request.post("/api/bills/calculate", { data: calcPayload })).json()) as { crm: { earnedPoints: number } }).crm.earnedPoints;
+    expect(offPts).toBe(0);
+    await request.post("/api/bos-admin", {
+      data: { action: "upsert_crm_rule", ...rid1, enabled: true },
+    });
+
+    // 3. Deactivate CHEQUE pay_method -> blocks CHEQUE payment with 422 -> re-enable restores
+    const chequePm = rc.payMethods.find((p) => p.code === "CHEQUE")!;
+    await request.post("/api/bos-admin", {
+      data: { action: "upsert_pay_method", id: chequePm.id, code: chequePm.code, mode: chequePm.mode, nameZh: chequePm.nameZh, nameEn: chequePm.nameEn, active: false },
+    });
+    const blockedCheque = await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-chq-off-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 113 }],
+        initialPayments: [{ clientIdempotencyKey: `e2e-chqp-${Date.now()}`, tenderCode: "CHEQUE", amountHkd: 113 }],
+      },
+    });
+    expect(blockedCheque.status()).toBe(422);
+    await request.post("/api/bos-admin", {
+      data: { action: "upsert_pay_method", id: chequePm.id, code: chequePm.code, mode: chequePm.mode, nameZh: chequePm.nameZh, nameEn: chequePm.nameEn, active: true },
+    });
+
+    // 4. erun_pos_params enforcement: roundLevel=2 (billTotalRound='10U'), allowZeroDeposit=false, allowNegStockSelling=false
+    const origCfg = ((await (await request.get("/api/erun-maint?section=config")).json()) as { posParams: Record<string, unknown> }).posParams;
+    await request.post("/api/erun-maint", {
+      data: {
+        action: "save_pos_params",
+        posParams: {
+          ...origCfg,
+          roundLevel: 2,
+          billItemRound: "1U",
+          billTotalRound: "10U",
+          allowZeroDeposit: false,
+          allowNegStockSelling: false,
+        },
+      },
+    });
+
+    // roundLevel=2 rounds 101.70 up to 102
+    const roundRes = await request.post("/api/bills/calculate", {
+      data: {
+        clientIdempotencyKey: `e2e-rnd-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 113, discountRate: 0.1 }],
+        initialPayments: [],
+      },
+    });
+    expect(roundRes.status()).toBe(200);
+    expect(((await roundRes.json()) as { roundedNetAmountHkd: number }).roundedNetAmountHkd).toBe(102);
+
+    // allowZeroDeposit=false rejects $0 deposit invoice
+    const zeroDepRes = await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-zdep-${Date.now()}`,
+        docType: "SALES_INVOICE",
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 100 }],
+        initialPayments: [],
+      },
+    });
+    expect(zeroDepRes.status()).toBe(422);
+
+    // allowNegStockSelling=false rejects overselling a 0-stock product
+    await request.post("/api/products", {
+      data: { barcode: "E2E-NOSTOCK-01", nameZh: "零庫存測試品", legacyC1: 1, sellPriceHkd: 50 },
+    });
+    const negStockRes = await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-neg-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        lines: [{ sku: "E2E-NOSTOCK-01", nameZh: "零庫存測試品", categoryC1: 1, quantity: 1, unitPriceHkd: 50 }],
+        initialPayments: [{ clientIdempotencyKey: `e2e-negp-${Date.now()}`, tenderCode: "CASH", amountHkd: 50 }],
+      },
+    });
+    expect(negStockRes.status()).toBe(422);
+
+    // Restore original erun_pos_params
+    await request.post("/api/erun-maint", {
+      data: { action: "save_pos_params", posParams: origCfg },
+    });
+
+    // 5. Dynamic role_permissions matrix: grant VOID_BILL to L1 -> L1 voids -> revoke -> L1 blocked
+    await loginApi(request, { pin: "000000" });
+    const permData = (await (await request.get("/api/bos-admin?section=permissions")).json()) as {
+      roles: Array<{ id: number; legacyAuthorityLevel: number }>;
+    };
+    const l1Role = permData.roles.find((r) => r.legacyAuthorityLevel === 1)!;
+
+    await loginApi(request, { pin: "111111" });
+    const l1Sale = (await (await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-rp-sale-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 113 }],
+        initialPayments: [{ clientIdempotencyKey: `e2e-rp-p-${Date.now()}`, tenderCode: "CASH", amountHkd: 113 }],
+      },
+    })).json()) as { invoiceNo: string };
+    expect((await request.post(`/api/bills/${encodeURIComponent(l1Sale.invoiceNo)}/void`, { data: { reason: "L1 blocked" } })).status()).toBe(403);
+
+    await loginApi(request, { pin: "000000" });
+    await request.post("/api/bos-admin", {
+      data: { action: "update_role_permissions", roleId: l1Role.id, permissions: { VOID_BILL: true } },
+    });
+    await loginApi(request, { pin: "111111" });
+    expect((await request.post(`/api/bills/${encodeURIComponent(l1Sale.invoiceNo)}/void`, { data: { reason: "L1 granted" } })).status()).toBe(200);
+    await loginApi(request, { pin: "000000" });
+    await request.post("/api/bos-admin", {
+      data: { action: "update_role_permissions", roleId: l1Role.id, permissions: { VOID_BILL: false } },
+    });
+
+    // 6. Coupon validate + redeem + prevent double redemption
+    const genCpn = (await (await request.post("/api/erun-maint", {
+      data: { action: "generate_coupons", prefix: "WIRE", count: 1, title: "Wiring Test $50", faceValueHkd: 50, minSpendHkd: 100, expiryDate: "2027-12-31" },
+    })).json()) as { generated: Array<{ code: string }> };
+    const code = genCpn.generated[0]!.code;
+    const valOk = await request.get(`/api/erun-maint?section=validate_coupon&code=${encodeURIComponent(code)}&subtotal=113`);
+    expect(valOk.status()).toBe(200);
+    const valLow = await request.get(`/api/erun-maint?section=validate_coupon&code=${encodeURIComponent(code)}&subtotal=50`);
+    expect(valLow.status()).toBe(422);
+
+    const redeemBill = await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-cpn-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        couponCode: code,
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 113, lineDiscountAmountHkd: 50 }],
+        initialPayments: [{ clientIdempotencyKey: `e2e-cpnp-${Date.now()}`, tenderCode: "CASH", amountHkd: 63 }],
+      },
+    });
+    expect(redeemBill.status()).toBe(201);
+    expect(((await redeemBill.json()) as { netAmountHkd: number }).netAmountHkd).toBe(63);
+
+    const valDouble = await request.get(`/api/erun-maint?section=validate_coupon&code=${encodeURIComponent(code)}&subtotal=113`);
+    expect(valDouble.status()).toBe(422);
+  });
 });

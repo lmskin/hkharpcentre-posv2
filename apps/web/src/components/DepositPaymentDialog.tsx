@@ -41,6 +41,40 @@ export function DepositPaymentDialog({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [payMethodMap, setPayMethodMap] = useState<Map<string, { active: boolean; nameZh: string }> | null>(null);
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { payMethods?: Array<{ code: string; active: boolean; nameZh: string }> } | null) => {
+        if (Array.isArray(d?.payMethods) && d.payMethods.length > 0) {
+          setPayMethodMap(new Map(d.payMethods.map((p) => [p.code, { active: p.active, nameZh: p.nameZh }])));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const SEED_PM_ZH: Record<string, string> = {
+    CASH: "現金",
+    OCTOPUS: "八達通",
+    VISA: "Visa",
+    MASTERCARD: "MasterCard",
+    UNIONPAY: "銀聯",
+    BANK_XFER: "銀行轉帳",
+    AMEX: "美國運通",
+    CHEQUE: "支票",
+    ALIPAY: "支付寶",
+    WECHAT_PAY: "WeChat Pay",
+  };
+  const visibleTenders = payMethodMap
+    ? DEPOSIT_TENDERS.filter((t) => payMethodMap.get(t.code)?.active !== false).map((t) => {
+        const pm = payMethodMap.get(t.code);
+        if (pm?.nameZh && pm.nameZh.trim() && pm.nameZh.trim() !== SEED_PM_ZH[t.code]) {
+          return { ...t, label: pm.nameZh.trim() };
+        }
+        return t;
+      })
+    : DEPOSIT_TENDERS;
 
   const refreshDetail = useCallback(async () => {
     const res = await fetch(`/api/bills/${encodeURIComponent(invoiceNo)}`);
@@ -481,7 +515,7 @@ export function DepositPaymentDialog({
           {/* Right: 2-col Tender Grid + 提貨 */}
           <div className="col-span-3 flex flex-col gap-1.5">
             <div className="grid grid-cols-2 gap-1">
-              {DEPOSIT_TENDERS.map((t) => (
+              {visibleTenders.map((t) => (
                 <button
                   key={t.code}
                   type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { SessionPayload } from "@hkharp/db";
@@ -29,6 +29,19 @@ export function TopNav({ session, authRequired = false }: { session: SessionPayl
   const router = useRouter();
   const [confirmHref, setConfirmHref] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [brandLabel, setBrandLabel] = useState("HK Harp Centre");
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { settings?: { shop_profile?: { displayName?: string } } } | null) => {
+        const custom = d?.settings?.shop_profile?.displayName?.trim();
+        if (custom && custom !== "Hong Kong Harp Centre") {
+          setBrandLabel(custom);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   async function executeLogout() {
     setPosUnsavedWork(false);
@@ -60,7 +73,7 @@ export function TopNav({ session, authRequired = false }: { session: SessionPayl
                 className="h-16 w-16 max-w-none shrink-0 object-contain"
               />
             </span>
-            <span>HK Harp Centre · POS v2</span>
+            <span>{brandLabel} · POS v2</span>
           </Link>
           <nav className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-700">
             {NAV_LINKS.map((item) => {

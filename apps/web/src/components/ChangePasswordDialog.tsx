@@ -186,7 +186,7 @@ export function ChangePasswordDialog({
                 message.error ? "border-[#c00000] text-[#c00000]" : "border-[#0a7a2f] text-[#0a7a2f]"
               }`}
             >
-              營運通訊息 - {message.code}：{message.text}
+              系統訊息 - {message.code}：{message.text}
             </div>
           ) : null}
 

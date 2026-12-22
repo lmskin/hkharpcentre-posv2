@@ -228,6 +228,28 @@ export function BillQueryDialog({
   const [showReorderMenu, setShowReorderMenu] = useState(false);
   const [voidModalOpen, setVoidModalOpen] = useState(false);
   const [voidReason, setVoidReason] = useState<string>(CANCEL_REASONS[0]);
+  const [cancelReasonOptions, setCancelReasonOptions] = useState<string[]>([...CANCEL_REASONS]);
+  const [cancelReasonMandatory, setCancelReasonMandatory] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            lookupPresets?: { cancelReasons?: string[] };
+            posParams?: { cancelReasonMandatory?: boolean };
+          } | null,
+        ) => {
+          const list = d?.lookupPresets?.cancelReasons?.map((s) => s.trim()).filter(Boolean);
+          if (list && list.length > 0) setCancelReasonOptions(list);
+          if (typeof d?.posParams?.cancelReasonMandatory === "boolean") {
+            setCancelReasonMandatory(d.posParams.cancelReasonMandatory);
+          }
+        },
+      )
+      .catch(() => {});
+  }, []);
   const [managerPin, setManagerPin] = useState("");
   const [voidBusy, setVoidBusy] = useState(false);
 
@@ -407,6 +429,10 @@ export function BillQueryDialog({
 
   async function handleVoidSubmit() {
     if (!detail) return;
+    if (cancelReasonMandatory && !voidReason.trim()) {
+      setErrorMsg("系統設定要求取消單據必須填寫原因");
+      return;
+    }
     setVoidBusy(true);
     setErrorMsg(null);
     try {
@@ -1690,12 +1716,12 @@ export function BillQueryDialog({
         </div>
       </div>
 
-      {/* Void Confirmation Dialog — 營運通訊息 - 051 */}
+      {/* Void Confirmation Dialog — 系統訊息 - 051 */}
       {voidModalOpen && detail && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40">
           <div className="w-[380px] border-2 border-[#0a246a] bg-[#ece9d8] shadow-2xl">
             <div className="flex items-center justify-between bg-[#0a246a] px-2.5 py-1 font-bold text-white">
-              <span>營運通訊息 - 051</span>
+              <span>系統訊息 - 051</span>
               <button
                 type="button"
                 onClick={() => setVoidModalOpen(false)}
@@ -1711,7 +1737,7 @@ export function BillQueryDialog({
               <div>
                 <span className="mb-1 block font-bold">取消原因</span>
                 <div className="mb-1.5 flex flex-wrap gap-1">
-                  {CANCEL_REASONS.map((r) => (
+                  {cancelReasonOptions.map((r) => (
                     <button
                       key={r}
                       type="button"
@@ -1827,7 +1853,7 @@ export function BillQueryDialog({
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40">
           <div className="w-[340px] border-2 border-[#0a246a] bg-[#ece9d8] shadow-2xl">
             <div className="bg-[#0a246a] px-2.5 py-1 font-bold text-white">
-              營運通訊息 — 接收所有
+              系統訊息 — 接收所有
             </div>
             <div className="space-y-3 p-4 text-xs">
               <p className="font-bold text-[#003399]">

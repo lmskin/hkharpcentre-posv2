@@ -6,6 +6,7 @@ import {
   closeDayEndBatchTx,
   formatHktBusinessDate,
   getDayEndPreview,
+  hasRolePermission,
   requireSharedDb,
   resolveActiveStoreContext,
   upsertAppSetting,
@@ -71,13 +72,14 @@ export async function POST(request: Request) {
   }
 
   let authorizedByStaffId: number | undefined;
-  if (auth.session.roleLevel < 4) {
+  const canDayEnd = await hasRolePermission(auth.session.roleLevel, "RUN_DAY_END");
+  if (!canDayEnd) {
     const supervisor = parsed.data.managerPin
       ? await authorizeManagerOverride(parsed.data.managerPin, 4)
       : null;
     if (!supervisor) {
       return NextResponse.json(
-        { error: "Insufficient authority level (requires L4+ or valid Manager PIN)." },
+        { error: "Insufficient authority level (requires RUN_DAY_END permission or valid Manager PIN)." },
         { status: 403 },
       );
     }

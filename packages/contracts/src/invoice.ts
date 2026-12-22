@@ -81,6 +81,8 @@ export const IssueBillOrInvoiceInputSchema = z.object({
   lines: z.array(BillLineInputSchema).min(1),
   initialPayments: z.array(RecordPaymentInputSchema).default([]),
   notes: z.string().max(500).optional(),
+  couponCode: z.string().trim().max(60).optional(),
+  managerPin: z.string().trim().max(32).optional(),
 });
 export type IssueBillOrInvoiceInput = z.infer<typeof IssueBillOrInvoiceInputSchema>;
 

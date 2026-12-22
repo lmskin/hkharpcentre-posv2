@@ -227,12 +227,36 @@ export function ReceiptPreview({
             {isEn ? "Date: " : "日期："}
             {issuedAt}
           </div>
+          {tpl.printerFlags.printCashier && bill.staffName ? (
+            <div className={`text-[#444] ${fluid ? "text-[11px]" : "text-[10px]"}`}>
+              {isEn ? "Cashier: " : "收銀員："}
+              {bill.staffName}
+            </div>
+          ) : null}
+          {tpl.printerFlags.printPointsDetail && bill.customer && bill.customer.pointsBalance !== undefined ? (
+            <div className={`text-[#444] ${fluid ? "text-[11px]" : "text-[10px]"}`}>
+              {isEn ? "Points Balance: " : "積分結餘："}
+              {bill.customer.pointsBalance}
+            </div>
+          ) : null}
+          {tpl.printerFlags.printBarcode && tpl.printerFlags.barcodePosition === "TOP" ? (
+            <div className="mt-1">
+              <div
+                className="pos-print-barcode h-8 w-full"
+                style={{
+                  background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
+                }}
+              />
+              <div className="mt-0.5 text-center font-mono text-[9px] tracking-[0.18em]">{bill.invoiceNo}</div>
+            </div>
+          ) : null}
         </div>
       </div>
 
       <div className="my-2 border-t border-black" />
 
       <div className="pos-print-body flex-1">
+        {(!deliveryNoteMode || tpl.printerFlags.deliveryPrintItems) ? (
         <table className={`pos-print-table pos-print-thermal-table w-full border-collapse ${fluid ? "text-[12px]" : "text-[11px]"}`}>
         <thead>
           <tr className="text-left font-bold">
@@ -278,6 +302,7 @@ export function ReceiptPreview({
           })}
         </tbody>
       </table>
+        ) : null}
 
       {deliveryNoteMode ? (
         <div className="mt-3 border-t border-dashed border-black pt-2 text-[10px]">
@@ -312,6 +337,11 @@ export function ReceiptPreview({
             {isEn ? "Pickup Status: " : "提貨狀態："}
             {formatDeliveryStatusLabel(bill.delivery?.deliveryStatus ?? bill.deliveryStatus, lang)}
           </div>
+          {tpl.printerFlags.deliveryPrintSignature ? (
+            <div className="mt-3 pt-2 border-t border-dotted border-black">
+              {isEn ? "Signature: ____________________" : "客戶簽收：____________________"}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -390,7 +420,11 @@ export function ReceiptPreview({
         <div>Swift Code: {tpl.swiftCode}</div>
         <div>Bank Code: {tpl.bankCode}</div>
         <div>Beneficiary A/C Name: {tpl.beneficiaryName}</div>
-        <div>Beneficiary A/C No.: {tpl.beneficiaryAcct}</div>
+        <div>
+          Beneficiary A/C No.: {tpl.beneficiaryAcct}
+          {tpl.fpsId ? ` · FPS ID: ${tpl.fpsId}` : ""}
+        </div>
+        {tpl.paymentTermsNote ? <div>Payment Note: {tpl.paymentTermsNote}</div> : null}
         {tpl.termsLines.length > 0 ? (
           <div className="mt-1 space-y-0.5 text-[8.5px] leading-tight">
             {tpl.termsLines.map((line, i) => (
@@ -405,13 +439,17 @@ export function ReceiptPreview({
         <div className="mt-0.5 text-center text-[10px]">
           {isEn ? tpl.messageToCustomerEn : `${tpl.messageToCustomerZh} · ${tpl.messageToCustomerEn}`}
         </div>
-        <div
-          className="pos-print-barcode mt-2 h-10 w-full"
-          style={{
-            background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
-          }}
-        />
-        <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+        {tpl.printerFlags.printBarcode && tpl.printerFlags.barcodePosition === "BOTTOM" ? (
+          <>
+            <div
+              className="pos-print-barcode mt-2 h-10 w-full"
+              style={{
+                background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
+              }}
+            />
+            <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+          </>
+        ) : null}
       </div>
       </div>
     </div>

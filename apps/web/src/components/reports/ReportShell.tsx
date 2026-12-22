@@ -84,7 +84,7 @@ export function LegacyPrintBanner({
 export function LegacyPrintFooter({ recordCount }: { recordCount?: number }) {
   return (
     <div className="flex flex-wrap items-center justify-between border-t border-[#aca899] bg-[#f8f9fb] px-3 py-1.5 text-[11px] text-[#333]">
-      <span>營運通報表  版權©2001-2009。 (An eRun Report)</span>
+      <span>Hong Kong Harp Centre POS v2 報表</span>
       <span className="font-mono">
         {recordCount !== undefined ? `共 ${recordCount} 筆紀錄 · ` : ""}完 (End)
       </span>
@@ -189,7 +189,7 @@ export function ReportShell({
       </div>
       {error ? (
         <div className="print-hide border-t border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">
-          營運通訊息 - 053：{error}
+          系統訊息 - 053：{error}
         </div>
       ) : null}
       {mode === "modal" && onClose ? (

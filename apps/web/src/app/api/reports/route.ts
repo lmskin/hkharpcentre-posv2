@@ -15,6 +15,7 @@ import {
   getStockInventoryReport,
   getStockMovementMatrixReport,
   getStoreReportMeta,
+  type AllStatCompareMode,
   type AllStatDateBucket,
   type AllStatGroupBy,
   type AllStatScope,
@@ -96,12 +97,18 @@ export async function GET(request: Request) {
   if (view === "allstat") {
     const allowedGroup: AllStatGroupBy[] = [
       "category",
+      "subcategory",
       "product",
+      "brand",
+      "color",
+      "size",
       "customer",
+      "cust_grade",
       "staff",
       "supplier",
       "tender",
       "doctype",
+      "deposit_status",
       "c2",
       "c3",
       "shop",
@@ -109,6 +116,7 @@ export async function GET(request: Request) {
     ];
     const allowedBucket: AllStatDateBucket[] = ["none", "day", "month", "year"];
     const allowedScope: AllStatScope[] = ["all", "retail", "invoice"];
+    const allowedCompare: AllStatCompareMode[] = ["none", "prev_period", "yoy"];
     const groupBy = allowedGroup.includes(sp.get("groupBy") as AllStatGroupBy)
       ? (sp.get("groupBy") as AllStatGroupBy)
       : "category";
@@ -116,8 +124,11 @@ export async function GET(request: Request) {
       ? (sp.get("dateBucket") as AllStatDateBucket)
       : "none";
     const scope = allowedScope.includes(sp.get("scope") as AllStatScope) ? (sp.get("scope") as AllStatScope) : "all";
+    const comparePrev = allowedCompare.includes(sp.get("comparePrev") as AllStatCompareMode)
+      ? (sp.get("comparePrev") as AllStatCompareMode)
+      : "none";
     return NextResponse.json(
-      await getAllPurposeStatReport({ fromDate, toDate, shopId, groupBy, dateBucket, scope }),
+      await getAllPurposeStatReport({ fromDate, toDate, shopId, groupBy, dateBucket, scope, comparePrev }),
     );
   }
 
@@ -140,10 +151,12 @@ export async function GET(request: Request) {
   if (view === "stock_val") {
     const subRaw = sp.get("subView");
     const subView = subRaw === "last_sale" || subRaw === "reorder" ? subRaw : "valuation";
+    const asOfDate = optYmd(sp.get("asOfDate"), today) ?? today;
     return NextResponse.json(
       await getStockInventoryReport({
         shopId,
         subView,
+        asOfDate,
         categoryC1: optInt(sp.get("categoryC1")),
         q: sp.get("q") ?? undefined,
         positiveOnly: asBool(sp.get("positiveOnly"), false),

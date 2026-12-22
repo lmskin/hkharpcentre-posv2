@@ -59,23 +59,23 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     // Unknown barcode -> 017 modal
     await enterBarcodeOnPos(page, "NO-SUCH-999");
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 017" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 017" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 017" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 017" }).getByRole("button", { name: "離開" }).click();
 
     // Fixed-price SKU 350104-001 -> discount triggers 026 modal
     await enterBarcodeOnPos(page, "350104-001");
     await expect(page.locator("tbody tr", { hasText: "350104-001" })).toBeVisible();
     await page.getByRole("button", { name: /項折/ }).click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 026" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 026" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 026" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 026" }).getByRole("button", { name: "離開" }).click();
     await page.getByRole("button", { name: "取消項目" }).click();
 
     // UBC lookup (HCAS045 -> 930100) + Ctrl+W price enquiry (025) + 數量 + 項折 + 改價 + 重選
     await enterBarcodeOnPos(page, "HCAS045");
     await expect(page.locator("tbody tr", { hasText: "930100" })).toBeVisible();
     await page.keyboard.press("Control+w");
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 025" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 025" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 025" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 025" }).getByRole("button", { name: "離開" }).click();
     await page.getByPlaceholder("條碼", { exact: true }).fill("2");
     await page.getByRole("button", { name: /數量/ }).click();
     await expect(page.locator("tbody tr", { hasText: "930100" })).toContainText("2");
@@ -98,7 +98,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByLabel("卡號尾四位").fill("4321");
     await page.locator('button[title="完成"]').click();
 
-    const okDialog = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDialog = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDialog).toBeVisible();
     const bridgeState = await (await fetch(`${BRIDGE_URL}/test/state`)).json();
     expect(bridgeState.drawerOpens.some((d: { reason: string }) => d.reason === "CASH_SALE")).toBe(true);
@@ -131,7 +131,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     await page.getByRole("button", { name: /送貨/ }).click();
     await page.locator('button[title="完成"]').click();
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     await okDlg.getByRole("button", { name: "離開" }).click();
 
@@ -154,8 +154,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator("tbody tr", { hasText: "Yeung Kam Yan" }).first().click();
     await enterBarcodeOnPos(page, "HCOS001");
     await page.locator('button[title="完成"]').click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 044" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 044" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 044" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 044" }).getByRole("button", { name: "離開" }).click();
 
     // Clear voucher (already selected by addItem) & deselect member
     await page.getByRole("button", { name: "取消項目" }).click();
@@ -170,14 +170,14 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     // Attempting submit while locked triggers msg 100
     await page.locator('button[title="完成"]').click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 100" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 100" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 100" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 100" }).getByRole("button", { name: "離開" }).click();
 
     // Retry same card -> approved -> submit succeeds
     await page.getByRole("button", { name: "拍卡收費" }).click();
     await expect(page.getByText(/已批准：卡/)).toBeVisible();
     await page.locator('button[title="完成"]').click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 000" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 000" })).toBeVisible();
   });
 
   test("UI 4: Issue Invoice (付款一) -> /invoices Partial Bank Transfer & Final Cheque -> Print", async ({
@@ -191,7 +191,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: /付款一/ }).click();
     await page.locator('button[title="完成"]').click();
 
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const dlgText = await okDlg.innerText();
     const match = dlgText.match(/T23\d{8,}/);
@@ -308,8 +308,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText("Catalog Masters")).toBeVisible();
 
     await page.goto("/backoffice/reports");
-    await expect(page.getByText(/營運通報表中心/)).toBeVisible();
-    await expect(page.getByText(/營運通報表\s+版權©2001-2009。/)).toBeVisible();
+    await expect(page.getByText(/報表中心/)).toBeVisible();
+    await expect(page.getByText(/Hong Kong Harp Centre POS v2 報表/)).toBeVisible();
 
     await page.goto("/backoffice/settings");
     await expect(page.getByText("Invoice & Terminal Settings")).toBeVisible();
@@ -336,8 +336,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await enterBarcodeOnPos(page, "350104-001");
     await page.getByPlaceholder("條碼", { exact: true }).fill("200");
     await page.getByRole("button", { name: /改價/ }).click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 026" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 026" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 026" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 026" }).getByRole("button", { name: "離開" }).click();
     await page.getByRole("button", { name: "取消項目" }).click();
 
     // 2. Select salesperson in 職員 panel & apply VIP 9折 (10%) preset in 優惠 panel
@@ -354,8 +354,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     // 3. Offline Outbox queue (abort /api/bills -> 999 -> unroute -> 離線單據重送 (1))
     await page.route("**/api/bills", (route) => route.abort("failed"));
     await page.locator('button[title="完成"]').click();
-    await expect(page.getByRole("dialog", { name: "營運通訊息 - 999" })).toBeVisible();
-    await page.getByRole("dialog", { name: "營運通訊息 - 999" }).getByRole("button", { name: "離開" }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 999" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 999" }).getByRole("button", { name: "離開" }).click();
     await page.unroute("**/api/bills");
 
     await page.locator('button[title="收銀員"]').click();
@@ -456,16 +456,16 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
   }) => {
     await openCashierHome(page);
 
-    // 1. Top toolbar 營業數據 opens in-place VMBData1 menu -> 營運通報表中心 modal in POS without leaving /
+    // 1. Top toolbar 營業數據 opens in-place VMBData1 menu -> 報表中心 modal in POS without leaving /
     await page.locator('button[title="營業數據"]').click();
-    for (const lbl of ["離開", "時飛", "項飛", "歷史數據", "營運通報表中心"]) {
+    for (const lbl of ["離開", "時飛", "項飛", "歷史數據", "報表中心"]) {
       await expect(page.getByRole("button", { name: lbl, exact: true })).toBeVisible();
     }
-    await page.getByRole("button", { name: "營運通報表中心", exact: true }).click();
-    const centerDlg = page.getByRole("dialog", { name: "營運通報表中心" });
+    await page.getByRole("button", { name: "報表中心", exact: true }).click();
+    const centerDlg = page.getByRole("dialog", { name: "報表中心" });
     await expect(centerDlg).toBeVisible();
     await expect(centerDlg.getByText(/編印 Printed:/)).toBeVisible();
-    await expect(centerDlg.getByText(/營運通報表\s+版權©2001-2009。/)).toBeVisible();
+    await expect(centerDlg.getByText(/Hong Kong Harp Centre POS v2 報表/)).toBeVisible();
 
     // Switch through all legacy report tabs inside the ReportG workbench
     for (const tabName of [
@@ -640,7 +640,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await openCashierHome(page);
     await expect(page.getByText("Central(1)")).toBeVisible();
     await expect(page.getByText("Morris", { exact: true })).toBeVisible();
-    await expect(page.getByText("POSGV3.3")).toBeVisible();
+    await expect(page.getByText("POS v2", { exact: true })).toBeVisible();
     await expect(page.getByLabel("介面語言")).toHaveCount(0);
 
     // Keypad "-" button appends hyphen & "C" clears buffer
@@ -701,7 +701,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText("分店：Central(1)")).toBeVisible();
 
     await page.locator('button[title="支援"]').click();
-    await expect(page.getByRole("button", { name: "營運通支援" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "系統支援" })).toBeVisible();
 
     // Modals on / (查單, 營業數據->項飛, 營業數據->歷史數據->本月生意, 經理->更改密碼)
     await page.locator('button[title="查單"]').first().click();
@@ -788,7 +788,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText("開櫃銀頭")).toBeVisible();
 
     await page.goto("/backoffice/reports");
-    await expect(page.getByText(/營運通報表中心/)).toBeVisible();
+    await expect(page.getByText(/報表中心/)).toBeVisible();
     await expect(page.getByText(/編印 Printed:/)).toBeVisible();
 
     await page.goto("/backoffice/settings");
@@ -930,38 +930,38 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
       await expect(page.locator(`button[title="${fnTitle}"]`)).toBeVisible();
     }
 
-    // 2. Screens 020-022, 027, 030, 037: Side menus keep 影像 (HARP CENTRE + 51 888 902) intact
+    // 2. Side menus keep 影像 (official HK Harp Centre logo, no legacy hotline) intact
     await page.locator('button[title="其他交易"]').click();
     await expect(page.getByRole("button", { name: "報銷", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
-    await expect(page.getByText("51 888 902")).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
+    await expect(page.getByText("51 888 902")).toHaveCount(0);
 
     await page.locator('button[title="收銀員"]').click();
     await expect(page.getByRole("button", { name: "銀頭", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
 
     await page.locator('button[title="經理"]').click();
     await expect(page.getByRole("button", { name: "印表機設定", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
 
     await page.locator('button[title="營業數據"]').click();
     await expect(page.getByRole("button", { name: "時飛", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
 
     await page.getByRole("button", { name: "歷史數據", exact: true }).click();
     await expect(page.getByRole("button", { name: "銷售統計", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
 
     await page.locator('button[title="支援"]').click();
     await expect(page.getByRole("button", { name: "關於軟件", exact: true })).toBeVisible();
-    await expect(page.getByText("HARP CENTRE", { exact: true })).toBeVisible();
+    await expect(page.getByAltText("Hong Kong Harp Centre").first()).toBeVisible();
 
-    // Screen 038: 關於 eRun POSG
+    // Screen 038: 關於 HK Harp Centre POS v2
     await page.getByRole("button", { name: "關於軟件", exact: true }).click();
     const aboutDlg = page.getByRole("dialog", { name: "關於軟件" });
-    await expect(aboutDlg.getByText("關於 eRun POSG")).toBeVisible();
-    await expect(aboutDlg.getByText("eRun Systems Limited", { exact: true })).toBeVisible();
-    await expect(aboutDlg.getByText("責任免除及限制責任")).toBeVisible();
+    await expect(aboutDlg.getByText("關於 HK Harp Centre POS v2")).toBeVisible();
+    await expect(aboutDlg.getByText("Hong Kong Harp Centre Ltd.", { exact: true })).toBeVisible();
+    await expect(aboutDlg.getByText("系統說明與責任免除")).toBeVisible();
     await aboutDlg.getByRole("button", { name: "離開", exact: true }).click();
 
     await page.locator('button[title="零售"]').click();
@@ -970,7 +970,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await enterBarcodeOnPos(page, "210810");
     await page.getByRole("button", { name: /送貨/ }).click();
     await page.locator('button[title="完成"]').click();
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const createdMsg = await okDlg.innerText();
     const invMatch = createdMsg.match(/R99\d{8,}|POS-[A-Za-z0-9-]+/);
@@ -1216,7 +1216,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByLabel("訂金", { exact: true }).fill("100");
     await page.locator('button[title="完成"]').click();
 
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const dlgText = await okDlg.innerText();
     const match = dlgText.match(/T23\d{8,}/);
@@ -1298,7 +1298,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText(/尚欠餘額：\s*HK\$30\.00/).first()).toBeVisible();
     await page.locator('button[title="完成"]').click();
 
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const firstDlgText = await okDlg.innerText();
     const invMatch = firstDlgText.match(/T23\d{8,}/);
@@ -1417,7 +1417,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: "落訂 / 部分付款 (付款二)", exact: true }).click();
     await page.locator('button[title="完成"]').click();
 
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const invMatch = (await okDlg.innerText()).match(/T23\d{8,}/);
     expect(invMatch).not.toBeNull();
@@ -1842,7 +1842,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     fs.mkdirSync("test-results", { recursive: true });
     await page.screenshot({ path: "test-results/review-pos-main.png" });
     await page.locator('button[title="完成"]').click();
-    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const okDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const okText = await okDlg.innerText();
     const r99Match = okText.match(/R99011\d{5,}/);
@@ -1984,7 +1984,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
       await page.getByRole("button", { name: /方法/ }).click();
       await page.getByRole("button", { name: tenderLabel, exact: true }).click();
       await page.locator('button[title="完成"]').click();
-      const dlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+      const dlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
       await expect(dlg).toBeVisible();
       const txt = await dlg.innerText();
       expect(txt).toMatch(/R99011\d{5,}/);
@@ -1998,7 +1998,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByLabel("訂金方式").selectOption("OCTOPUS");
     await page.getByLabel("訂金", { exact: true }).fill("50");
     await page.locator('button[title="完成"]').click();
-    const invOkDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    const invOkDlg = page.getByRole("dialog", { name: "系統訊息 - 000" });
     await expect(invOkDlg).toBeVisible();
     const invTxt = await invOkDlg.innerText();
     const t23Match = invTxt.match(/T23011\d{5,}/);
@@ -2207,5 +2207,140 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(grpSelect).toBeVisible();
     await grpSelect.selectOption("c2");
     await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+  });
+
+  test("UI Settings end-to-end wiring: bank instructions -> print/AR, presets -> dialogs, grade discount, maxChgPriceAmt, printer flags & POS coupon", async ({ page }) => {
+    // 1. Save Tab 1 Left Form (custom bank + FPS ID) -> verify on /invoices & /invoices/[no]/print -> restore Right Form
+    await page.goto("/backoffice/settings");
+    await expect(page.locator('form[data-loaded="true"]')).toBeVisible();
+    await page.locator('input[name="bankName"]').fill("BOC Wiring Test Bank");
+    await page.locator('input[name="fpsId"]').fill("99887766");
+    await page.getByRole("button", { name: "Save Invoice Bank Settings" }).click();
+    await expect(page.getByText(/Saved printed invoice bank transfer instructions/)).toBeVisible();
+
+    await page.goto("/invoices");
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await expect(page.getByText("BOC Wiring Test Bank")).toBeVisible();
+    await expect(page.getByText("99887766")).toBeVisible();
+    await page.getByRole("link", { name: "Print" }).first().click();
+    await page.waitForURL("**/invoices/**/print");
+    const samplePrintUrl = page.url();
+    await expect(page.getByText("Bank Name: BOC Wiring Test Bank")).toBeVisible();
+    await expect(page.getByText(/FPS ID: 99887766/)).toBeVisible();
+
+    // Restore Right Form authority (Hang Seng Bank LTD)
+    await page.goto("/backoffice/settings");
+    await expect(page.locator('form[data-loaded="true"]')).toBeVisible();
+    await page.getByRole("button", { name: "儲存收據範本與店舖資料" }).click();
+    await expect(page.getByText(/已儲存收據 \/ 發票列印範本/)).toBeVisible();
+
+    // 2. Customize bos_lookup_presets -> verify chips in 查單 -> 取消 & 其他交易 -> 報銷
+    const origLookups = (await (await page.request.get("/api/bos-admin?section=lookups")).json()) as {
+      presets: {
+        deliveryDistricts: string[];
+        cancelReasons: string[];
+        returnReasons: string[];
+        disposalReasons: string[];
+        adjustmentReasons: string[];
+      };
+      customerGrades: Array<{ id: number; nameZh: string; nameEn: string; defaultDiscountRate: number }>;
+    };
+    await page.request.post("/api/bos-admin", {
+      data: {
+        action: "save_lookup_presets",
+        presets: {
+          ...origLookups.presets,
+          cancelReasons: ["測試取消原因A", "客人取消"],
+          deliveryDistricts: ["測試地區X", "Hong Kong Island"],
+          disposalReasons: ["測試報銷原因Z"],
+        },
+      },
+    });
+
+    await openCashierHome(page);
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByRole("button", { name: /送貨/ }).click();
+    await page.getByRole("button", { name: /送貨設定/ }).click();
+    await expect(page.getByRole("dialog", { name: "送貨設定" }).getByRole("button", { name: "測試地區X" })).toBeVisible();
+    await page.getByRole("dialog", { name: "送貨設定" }).getByRole("button", { name: "離開" }).click();
+
+    await page.locator('button[title="查單"]').first().click();
+    const qDlg = page.getByRole("dialog", { name: "查單" });
+    await qDlg.locator("tbody tr").first().click();
+    await qDlg.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(qDlg.getByRole("button", { name: "測試取消原因A" })).toBeVisible();
+    await qDlg.getByRole("button", { name: "返回", exact: true }).click();
+    await qDlg.getByRole("button", { name: "離開" }).click();
+
+    await page.getByRole("button", { name: /其他交易/ }).click();
+    await page.getByRole("button", { name: "報銷", exact: true }).click();
+    const offDlg = page.getByRole("dialog", { name: "其他交易" });
+    await expect(offDlg.getByRole("button", { name: "測試報銷原因Z" })).toBeVisible();
+    await offDlg.getByRole("button", { name: "離開" }).click();
+
+    // 3. maxChgPriceAmt blocks excessive 改價 & coupon discounts cart in POS 優惠 panel
+    const origErun = ((await (await page.request.get("/api/erun-maint?section=config")).json()) as {
+      posParams: Record<string, unknown>;
+    }).posParams;
+    await page.request.post("/api/erun-maint", {
+      data: { action: "save_pos_params", posParams: { ...origErun, maxChgPriceAmt: 500 } },
+    });
+    const genCpn = (await (await page.request.post("/api/erun-maint", {
+      data: { action: "generate_coupons", prefix: "UICPN", count: 1, title: "UI $20 Coupon", faceValueHkd: 20, minSpendHkd: 50, expiryDate: "2027-12-31" },
+    })).json()) as { generated: Array<{ code: string }> };
+    const uiCouponCode = genCpn.generated[0]!.code;
+
+    await openCashierHome(page);
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByPlaceholder("條碼", { exact: true }).fill("999");
+    await page.getByRole("button", { name: /改價/ }).click();
+    await expect(page.getByRole("dialog", { name: "系統訊息 - 023" })).toBeVisible();
+    await page.getByRole("dialog", { name: "系統訊息 - 023" }).getByRole("button", { name: "離開" }).click();
+
+    await page.getByRole("button", { name: /優惠/ }).click();
+    await page.locator('input[name="posCouponCode"]').fill(uiCouponCode);
+    await page.getByRole("button", { name: "套用優惠券" }).click();
+    await expect(page.getByText(new RegExp(`${uiCouponCode} \\(-HK\\$20\\.00\\)`))).toBeVisible();
+
+    // Restore presets & erun_pos_params
+    await page.request.post("/api/bos-admin", { data: { action: "save_lookup_presets", presets: origLookups.presets } });
+    await page.request.post("/api/erun-maint", { data: { action: "save_pos_params", posParams: origErun } });
+
+    // 4. Grade default discount rate auto-applies when selecting member of that grade
+    const memberGrade = origLookups.customerGrades.find((g) => g.nameEn === "Member" || g.nameZh === "Member") ?? origLookups.customerGrades[0]!;
+    await page.request.post("/api/bos-admin", {
+      data: { action: "upsert_customer_grade", id: memberGrade.id, nameZh: memberGrade.nameZh, nameEn: memberGrade.nameEn, defaultDiscountRate: 0.1 },
+    });
+    await openCashierHome(page);
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByRole("button", { name: /會員/ }).click();
+    await page.getByPlaceholder("搜尋", { exact: false }).fill("Yeung Kam Yan");
+    await page.locator("tbody tr", { hasText: "Yeung Kam Yan" }).first().click();
+    await expect(page.locator("tbody tr", { hasText: "210810" })).toContainText("HK$101.70");
+
+    // Restore grade rate
+    await page.request.post("/api/bos-admin", {
+      data: { action: "upsert_customer_grade", id: memberGrade.id, nameZh: memberGrade.nameZh, nameEn: memberGrade.nameEn, defaultDiscountRate: 0 },
+    });
+
+    // 5. Thermal printer flag (printCashier) toggles cashier line on /invoices/[no]/print
+    const origPrinters = (
+      (await (await page.request.get("/api/settings/printers")).json()) as {
+        config: { advancedSettings: Record<string, unknown> } & Record<string, unknown>;
+      }
+    ).config;
+    await page.request.post("/api/settings/printers", {
+      data: {
+        ...origPrinters,
+        advancedSettings: { ...origPrinters.advancedSettings, printCashier: true },
+      },
+    });
+    try {
+      await page.goto(samplePrintUrl);
+      await page.getByRole("button", { name: "80mm Thermal Receipt" }).click();
+      await expect(page.getByText(/收銀員：/)).toBeVisible();
+    } finally {
+      await page.request.post("/api/settings/printers", { data: origPrinters });
+    }
   });
 });

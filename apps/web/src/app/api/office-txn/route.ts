@@ -5,6 +5,7 @@ import { calculateBillTotals } from "@hkharp/domain/bill-math";
 import {
   batchReceiveHarpsIntoInventory,
   createBillOrInvoiceTx,
+  hasRolePermission,
   products,
   requireSharedDb,
   resolveActiveStoreContext,
@@ -47,6 +48,20 @@ export async function POST(request: Request) {
   const parsed = OfficeTxnSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "其他交易資料格式錯誤", issues: parsed.error.issues }, { status: 400 });
   const input = parsed.data;
+  const permMap: Record<typeof input.docType, string> = {
+    GOODS_RECEIPT: "TXN_GOODS_RECEIPT",
+    PURCHASE_RETURN: "TXN_PURCHASE_RETURN",
+    STOCK_TRANSFER_OUT: "TXN_STOCK_TRANSFER",
+    STOCK_TRANSFER_IN: "TXN_STOCK_TRANSFER",
+    WRITE_OFF: "TXN_WRITE_OFF",
+    STOCK_ADJUSTMENT: "TXN_STOCK_ADJUSTMENT",
+    STOCKTAKE: "TXN_STOCKTAKE",
+    SALES_RETURN: "TXN_SALES_RETURN",
+    PETTY_PAYOUT: "TXN_PETTY_PAYOUT",
+  };
+  if (!(await hasRolePermission(auth.session.roleLevel, permMap[input.docType]))) {
+    return NextResponse.json({ error: `權限不足（需要 ${permMap[input.docType]} 權限）` }, { status: 403 });
+  }
 
   try {
     const { db } = requireSharedDb();

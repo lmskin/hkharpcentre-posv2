@@ -17,6 +17,7 @@ export interface DiscountReasonPreset {
 }
 
 export interface ErunPosParams {
+  roundLevel: 0 | 1 | 2;
   billItemRound: string;
   billTotalRound: string;
   allowNegStockSelling: boolean;
@@ -43,6 +44,7 @@ export interface ErunPosParams {
 }
 
 export const DEFAULT_ERUN_POS_PARAMS: ErunPosParams = {
+  roundLevel: 0,
   billItemRound: "1U",
   billTotalRound: "10U",
   allowNegStockSelling: true,
@@ -175,6 +177,7 @@ export async function getErunMaintConfig() {
   const posParams: ErunPosParams = {
     ...DEFAULT_ERUN_POS_PARAMS,
     ...rawPos,
+    roundLevel: rawPos.roundLevel === 1 || rawPos.roundLevel === 2 ? rawPos.roundLevel : 0,
     authorityThresholds: {
       ...DEFAULT_ERUN_POS_PARAMS.authorityThresholds,
       ...(rawPos.authorityThresholds ?? {}),
@@ -213,8 +216,47 @@ export async function getErunMaintConfig() {
 }
 
 export async function saveErunPosParams(params: ErunPosParams) {
-  await upsertAppSetting("erun_pos_params", params as unknown as Record<string, unknown>, 0);
-  return { ok: true, posParams: params };
+  const normalized: ErunPosParams = {
+    ...params,
+    roundLevel: params.roundLevel === 1 || params.roundLevel === 2 ? params.roundLevel : 0,
+  };
+  await upsertAppSetting("erun_pos_params", normalized as unknown as Record<string, unknown>, 0);
+  // Sync discountReasons -> discount_presets for unified POS/Settings presets
+  const syncedPresets = normalized.discountReasons
+    .filter((r) => r.ratePct > 0 && r.ratePct <= 100 && r.labelZh.trim().length > 0)
+    .map((r) => ({
+      id: `erun_${r.code}`,
+      label: r.labelZh.trim().slice(0, 60),
+      rate: Number((r.ratePct / 100).toFixed(4)),
+    }));
+  if (syncedPresets.length > 0) {
+    await upsertAppSetting("discount_presets", { presets: syncedPresets }, 0);
+  }
+  return { ok: true, posParams: normalized };
+}
+
+export async function validateCouponForCart(
+  code: string,
+  subtotalHkd: number,
+  asOfDate?: string,
+): Promise<{ coupon: StoredCouponRecord }> {
+  const cleanCode = code.trim().toUpperCase();
+  if (!cleanCode) throw new Error("請輸入優惠券編號");
+  const coupons = await listCoupons();
+  const coupon = coupons.find((c) => c.code.toUpperCase() === cleanCode);
+  if (!coupon) throw new Error(`找不到優惠券：${cleanCode}`);
+  if (coupon.status === "redeemed") throw new Error(`優惠券 ${coupon.code} 已經使用`);
+  if (coupon.status === "voided") throw new Error(`優惠券 ${coupon.code} 已作廢`);
+  const today = asOfDate ?? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
+  if (coupon.expiryDate && coupon.expiryDate < today) {
+    throw new Error(`優惠券 ${coupon.code} 已於 ${coupon.expiryDate} 過期`);
+  }
+  if (subtotalHkd + 1e-6 < coupon.minSpendHkd) {
+    throw new Error(
+      `未達優惠券 ${coupon.code} 最低消費 HK$${coupon.minSpendHkd.toFixed(2)}（現時小計 HK$${subtotalHkd.toFixed(2)}）`,
+    );
+  }
+  return { coupon };
 }
 
 export async function savePromotionRules(rules: Array<Record<string, unknown>>) {

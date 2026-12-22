@@ -42,7 +42,7 @@ import { LegacyStatsWorkspace } from "@/components/LegacyStatsWorkspace";
 import { QuickMemberModal } from "@/components/QuickMemberModal";
 import type { ReceiptDetail } from "@/components/ReceiptPreview";
 import { DepositPaymentDialog } from "@/components/DepositPaymentDialog";
-import { DeliverySetupDialog, getTodayHkt, type DeliveryDraftInfo } from "@/components/DeliverySetupDialog";
+import { DeliverySetupDialog, getOffsetDateHkt, getTodayHkt, type DeliveryDraftInfo } from "@/components/DeliverySetupDialog";
 import { allowNextUnload, setPosUnsavedWork } from "@/components/WindowCloseGuard";
 import { StockPanel } from "@/components/StockPanel";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
@@ -65,8 +65,79 @@ interface CartLine {
   discountRate: number;
   overrideUnitPriceHkd?: number;
   isCustomerSpecialPrice?: boolean;
+  isGradeDiscount?: boolean;
   notes?: string;
   serialNo?: string;
+}
+
+const SEED_PAY_METHOD_ZH: Record<string, string> = {
+  CASH: "現金",
+  OCTOPUS: "八達通",
+  VISA: "Visa",
+  MASTERCARD: "MasterCard",
+  UNIONPAY: "銀聯",
+  BANK_XFER: "銀行轉帳",
+  AMEX: "美國運通",
+  CHEQUE: "支票",
+  ALIPAY: "支付寶",
+  WECHAT_PAY: "WeChat Pay",
+};
+
+interface RuntimePosParams {
+  roundLevel: 0 | 1 | 2;
+  billItemRound: string;
+  billTotalRound: string;
+  allowNegStockSelling: boolean;
+  maxChgPriceAmt: number;
+  allowZeroDeposit: boolean;
+  cancelReasonMandatory: boolean;
+  discReasonMandatory: boolean;
+  messageToCustomerZh: string;
+  messageToCustomerEn: string;
+  defaultDeliveryDays: number;
+  defaultDeliveryMode: "deliver" | "pickup";
+  dePrintItemBill: boolean;
+  dePrintShopBills: boolean;
+  authorityThresholds: {
+    showCost: number;
+    cancelLine: number;
+    issueInvoice: number;
+    holdBill: number;
+    vdaShowAmt: number;
+    vdaShowCost: number;
+  };
+}
+
+const DEFAULT_RUNTIME_POS_PARAMS: RuntimePosParams = {
+  roundLevel: 0,
+  billItemRound: "1U",
+  billTotalRound: "10U",
+  allowNegStockSelling: true,
+  maxChgPriceAmt: 1000000,
+  allowZeroDeposit: true,
+  cancelReasonMandatory: true,
+  discReasonMandatory: false,
+  messageToCustomerZh: "歡迎再次光臨",
+  messageToCustomerEn: "Thank you for your purchase",
+  defaultDeliveryDays: 0,
+  defaultDeliveryMode: "pickup",
+  dePrintItemBill: true,
+  dePrintShopBills: true,
+  authorityThresholds: {
+    showCost: 4,
+    cancelLine: 1,
+    issueInvoice: 2,
+    holdBill: 2,
+    vdaShowAmt: 3,
+    vdaShowCost: 4,
+  },
+};
+
+interface AppliedCouponState {
+  code: string;
+  title: string;
+  faceValueHkd: number;
+  minSpendHkd: number;
 }
 
 const FALLBACK_DISCOUNT_PRESETS: DiscountPresetItem[] = [
@@ -382,6 +453,22 @@ export function PosClassicClient({
   const [appliedSplits, setAppliedSplits] = useState<SplitPaymentEntry[]>([]);
   const [promoRules, setPromoRules] = useState<PromotionRule[]>([]);
   const [printerOnOff, setPrinterOnOff] = useState(false);
+  const [printerConfig, setPrinterConfig] = useState<{
+    onOff?: boolean;
+    printers?: Array<{ key: string; name: string; qty: number; enabled?: boolean }>;
+  } | null>(null);
+  const [runtimePosParams, setRuntimePosParams] = useState<RuntimePosParams>(DEFAULT_RUNTIME_POS_PARAMS);
+  const [payMethodsCfg, setPayMethodsCfg] = useState<Array<{ code: string; nameZh: string; nameEn: string; active: boolean }>>([]);
+  const [crmEnabledRids, setCrmEnabledRids] = useState<number[]>([1, 2, 3]);
+  const [effectivePerms, setEffectivePerms] = useState<Record<string, boolean>>({});
+  const [shopDisplayName, setShopDisplayName] = useState("Hong Kong Harp Centre");
+  const [terminalFlags, setTerminalFlags] = useState({
+    octopusEnabled: storeContext?.octopusEnabled ?? true,
+    integratedPaxEdcEnabled: storeContext?.integratedPaxEdcEnabled ?? false,
+  });
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponState | null>(null);
+  const [couponInput, setCouponInput] = useState("");
+  const [couponBusy, setCouponBusy] = useState(false);
   const [outboxCount, setOutboxCount] = useState(0);
   const [showFloatModal, setShowFloatModal] = useState(false);
   const [floatInput, setFloatInput] = useState("2000");
@@ -413,20 +500,62 @@ export function PosClassicClient({
     } catch {
       setOutboxCount(0);
     }
-    fetch("/api/settings")
-      .then((r) => r.json())
-      .then((data: { settings?: Record<string, { rules?: PromotionRule[] }> }) => {
-        const rules = data.settings?.promotion_rules?.rules;
-        if (Array.isArray(rules)) setPromoRules(rules);
-      })
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            posParams?: Partial<RuntimePosParams>;
+            promotionRules?: PromotionRule[];
+            payMethods?: Array<{ code: string; nameZh: string; nameEn: string; active: boolean }>;
+            crmRules?: Array<{ legacyRid: number; enabled: boolean }>;
+            effectivePermissions?: Record<string, boolean>;
+            printerConfig?: { onOff?: boolean; printers?: Array<{ key: string; name: string; qty: number; enabled?: boolean }> } | null;
+            discountPresets?: DiscountPresetItem[];
+            storeContext?: { octopusEnabled?: boolean; integratedPaxEdcEnabled?: boolean };
+            settings?: { shop_profile?: { displayName?: string } };
+          } | null,
+        ) => {
+          if (!data) return;
+          if (data.posParams) {
+            setRuntimePosParams((prev) => ({
+              ...prev,
+              ...data.posParams,
+              roundLevel:
+                data.posParams?.roundLevel === 1 || data.posParams?.roundLevel === 2
+                  ? data.posParams.roundLevel
+                  : 0,
+              authorityThresholds: {
+                ...prev.authorityThresholds,
+                ...(data.posParams?.authorityThresholds ?? {}),
+              },
+            }));
+          }
+          if (Array.isArray(data.promotionRules)) setPromoRules(data.promotionRules);
+          if (Array.isArray(data.payMethods)) setPayMethodsCfg(data.payMethods);
+          if (Array.isArray(data.crmRules) && data.crmRules.length > 0) {
+            setCrmEnabledRids(data.crmRules.filter((r) => r.enabled).map((r) => r.legacyRid));
+          }
+          if (data.effectivePermissions) setEffectivePerms(data.effectivePermissions);
+          if (data.printerConfig) {
+            setPrinterConfig(data.printerConfig);
+            if (data.printerConfig.onOff !== undefined) setPrinterOnOff(Boolean(data.printerConfig.onOff));
+          }
+          if (Array.isArray(data.discountPresets) && data.discountPresets.length > 0) {
+            setDiscountPresets(data.discountPresets);
+          }
+          if (data.storeContext) {
+            setTerminalFlags({
+              octopusEnabled: data.storeContext.octopusEnabled !== false,
+              integratedPaxEdcEnabled: Boolean(data.storeContext.integratedPaxEdcEnabled),
+            });
+          }
+          const customName = data.settings?.shop_profile?.displayName?.trim();
+          if (customName) setShopDisplayName(customName);
+        },
+      )
       .catch(() => {});
     if (session) {
-      fetch("/api/settings/printers")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { config?: { onOff?: boolean } } | null) => {
-          if (data?.config?.onOff !== undefined) setPrinterOnOff(Boolean(data.config.onOff));
-        })
-        .catch(() => {});
       if (session.roleLevel >= 4) {
         fetch("/api/reports?view=meta")
           .then((r) => (r.ok ? r.json() : null))
@@ -453,7 +582,10 @@ export function PosClassicClient({
     }
   }
 
-  function applyCustomerSpecialRulesToCart(rules: CustomerSpecialPriceRecord[]) {
+  function applyCustomerSpecialRulesToCart(
+    rules: CustomerSpecialPriceRecord[],
+    gradeRate = 0,
+  ) {
     const map = new Map(rules.map((r) => [r.sku.toLowerCase(), r]));
     setCart((prev) =>
       prev.map((c) => {
@@ -466,6 +598,7 @@ export function PosClassicClient({
               overrideUnitPriceHkd: rule.specialPriceHkd,
               discountRate: 0,
               isCustomerSpecialPrice: true,
+              isGradeDiscount: false,
             };
           }
           if (rule.pricingMode === "DISCOUNT" && rule.discountRate !== null && c.item.allowItemDiscount !== false) {
@@ -474,16 +607,41 @@ export function PosClassicClient({
               overrideUnitPriceHkd: undefined,
               discountRate: rule.discountRate,
               isCustomerSpecialPrice: true,
+              isGradeDiscount: false,
             };
           }
           return c;
         }
         if (c.isCustomerSpecialPrice) {
+          if (gradeRate > 0 && !c.item.isFixedPrice && c.item.allowItemDiscount !== false) {
+            return {
+              ...c,
+              overrideUnitPriceHkd: undefined,
+              discountRate: gradeRate,
+              isCustomerSpecialPrice: false,
+              isGradeDiscount: true,
+            };
+          }
           return {
             ...c,
             overrideUnitPriceHkd: undefined,
             discountRate: 0,
             isCustomerSpecialPrice: false,
+            isGradeDiscount: false,
+          };
+        }
+        if (gradeRate > 0 && !c.item.isFixedPrice && c.item.allowItemDiscount !== false && (c.discountRate === 0 || c.isGradeDiscount)) {
+          return {
+            ...c,
+            discountRate: gradeRate,
+            isGradeDiscount: true,
+          };
+        }
+        if (gradeRate <= 0 && c.isGradeDiscount) {
+          return {
+            ...c,
+            discountRate: 0,
+            isGradeDiscount: false,
           };
         }
         return c;
@@ -513,9 +671,10 @@ export function PosClassicClient({
   }, [session?.staffId]);
 
   useEffect(() => {
+    const gradeRate = selectedCustomer?.gradeDefaultDiscountRate ?? 0;
     if (!session || !selectedCustomer?.id) {
       setCustomerSpecialPrices([]);
-      applyCustomerSpecialRulesToCart([]);
+      applyCustomerSpecialRulesToCart([], 0);
       return;
     }
     let cancelled = false;
@@ -525,13 +684,15 @@ export function PosClassicClient({
         if (cancelled) return;
         const rules = Array.isArray(body?.items) ? body.items : [];
         setCustomerSpecialPrices(rules);
-        applyCustomerSpecialRulesToCart(rules);
+        applyCustomerSpecialRulesToCart(rules, gradeRate);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) applyCustomerSpecialRulesToCart([], gradeRate);
+      });
     return () => {
       cancelled = true;
     };
-  }, [session?.staffId, selectedCustomer?.id]);
+  }, [session?.staffId, selectedCustomer?.id, selectedCustomer?.gradeDefaultDiscountRate]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -573,9 +734,18 @@ export function PosClassicClient({
       discountRate: promoRules.length > 0 ? (promoResult.lines[idx]?.discountRate ?? c.discountRate) : c.discountRate,
       dk: idx + 1,
     })),
+    {
+      roundLevel: runtimePosParams.roundLevel,
+      billItemRound: runtimePosParams.billItemRound,
+      billTotalRound: runtimePosParams.billTotalRound,
+    },
   );
 
-  const netPayableHkd = Math.max(0, Number((totals.netAmountHkd - promoResult.billDiscountHkd).toFixed(2)));
+  const preCouponPayableHkd = Math.max(0, Number((totals.netAmountHkd - promoResult.billDiscountHkd).toFixed(2)));
+  const appliedCouponDiscountHkd = appliedCoupon
+    ? Number(Math.min(appliedCoupon.faceValueHkd, preCouponPayableHkd).toFixed(2))
+    : 0;
+  const netPayableHkd = Math.max(0, Number((preCouponPayableHkd - appliedCouponDiscountHkd).toFixed(2)));
   const splitPaidTotal = Number(appliedSplits.reduce((s, p) => s + p.amountHkd, 0).toFixed(2));
   const effectiveDueBaseHkd = depositTargetInvoice
     ? depositTargetInvoice.balanceDueHkd
@@ -599,7 +769,32 @@ export function PosClassicClient({
       excludeFromCrmBonus: c.item.excludeFromCrmBonus,
     })),
     selectedCustomer?.pointsBalance ?? 0,
+    { enabledRids: crmEnabledRids },
   );
+
+  const visibleTenders = useMemo(() => {
+    const pmMap = new Map(payMethodsCfg.map((p) => [p.code, p]));
+    return TENDERS.filter((t) => {
+      if (t.key === "UNPAID_INVOICE") {
+        return (
+          effectivePerms.ISSUE_INVOICE !== false &&
+          effectivePerms.TXN_SALES_INVOICE !== false &&
+          (session?.roleLevel ?? 5) >= runtimePosParams.authorityThresholds.issueInvoice
+        );
+      }
+      if (t.key === "OCTOPUS" && !terminalFlags.octopusEnabled) return false;
+      const pm = pmMap.get(t.key);
+      if (pm && !pm.active) return false;
+      return true;
+    }).map((t) => {
+      if (t.key === "UNPAID_INVOICE") return t;
+      const pm = pmMap.get(t.key);
+      if (pm?.nameZh && pm.nameZh.trim() && pm.nameZh.trim() !== SEED_PAY_METHOD_ZH[t.key]) {
+        return { ...t, zh: pm.nameZh.trim() };
+      }
+      return t;
+    });
+  }, [payMethodsCfg, effectivePerms, session?.roleLevel, runtimePosParams.authorityThresholds.issueInvoice, terminalFlags.octopusEnabled]);
 
   const octopusTargetAmount = remainingDue > 0 ? remainingDue : netPayableHkd;
   const octopusValidation = validateOctopusAmountHkd(octopusTargetAmount);
@@ -608,7 +803,7 @@ export function PosClassicClient({
     [cart, primaryLineId],
   );
   const grossAmount = totals.grossAmountHkd;
-  const lineDiscountTotal = Number((totals.discountAmountHkd + promoResult.billDiscountHkd).toFixed(2));
+  const lineDiscountTotal = Number((totals.discountAmountHkd + promoResult.billDiscountHkd + appliedCouponDiscountHkd).toFixed(2));
 
   const cashTendered = Number(entryBuffer);
   const changeDue =
@@ -945,22 +1140,29 @@ export function PosClassicClient({
     overrideUnitPriceHkd?: number;
     discountRate: number;
     isCustomerSpecialPrice?: boolean;
+    isGradeDiscount?: boolean;
   } {
     const rule = customerSpecialPrices.find((r) => r.sku.toLowerCase() === item.sku.toLowerCase());
-    if (!rule || item.isFixedPrice) {
-      return { discountRate: 0 };
+    if (rule && !item.isFixedPrice) {
+      if (rule.pricingMode === "PRICE" && rule.specialPriceHkd !== null) {
+        return {
+          overrideUnitPriceHkd: rule.specialPriceHkd,
+          discountRate: 0,
+          isCustomerSpecialPrice: true,
+        };
+      }
+      if (rule.pricingMode === "DISCOUNT" && rule.discountRate !== null && item.allowItemDiscount !== false) {
+        return {
+          discountRate: rule.discountRate,
+          isCustomerSpecialPrice: true,
+        };
+      }
     }
-    if (rule.pricingMode === "PRICE" && rule.specialPriceHkd !== null) {
+    const gradeRate = selectedCustomer?.gradeDefaultDiscountRate ?? 0;
+    if (gradeRate > 0 && !item.isFixedPrice && item.allowItemDiscount !== false) {
       return {
-        overrideUnitPriceHkd: rule.specialPriceHkd,
-        discountRate: 0,
-        isCustomerSpecialPrice: true,
-      };
-    }
-    if (rule.pricingMode === "DISCOUNT" && rule.discountRate !== null && item.allowItemDiscount !== false) {
-      return {
-        discountRate: rule.discountRate,
-        isCustomerSpecialPrice: true,
+        discountRate: gradeRate,
+        isGradeDiscount: true,
       };
     }
     return { discountRate: 0 };
@@ -1076,6 +1278,10 @@ export function PosClassicClient({
   }
 
   function removeSelectedLines(idsOverride?: string[]) {
+    if ((session?.roleLevel ?? 5) < runtimePosParams.authorityThresholds.cancelLine) {
+      showMsg("026", `權限不足：取消項目需要 L${runtimePosParams.authorityThresholds.cancelLine}+`);
+      return;
+    }
     const ids = idsOverride ?? selectedLineIds;
     if (ids.length === 0) return;
     const idSet = new Set(ids);
@@ -1098,6 +1304,32 @@ export function PosClassicClient({
       setStatusMessage(`數量設定為 ${n}（下一貨品）`);
     }
     setEntryBuffer("");
+  }
+
+  async function tryApplyCouponCode(rawCode: string, silentIfMissing = false): Promise<boolean> {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) return false;
+    setCouponBusy(true);
+    try {
+      const res = await fetch(
+        `/api/erun-maint?section=validate_coupon&code=${encodeURIComponent(code)}&subtotal=${encodeURIComponent(String(preCouponPayableHkd))}`,
+      );
+      const body = (await res.json()) as { ok?: boolean; coupon?: AppliedCouponState; error?: string };
+      if (!res.ok || !body.coupon) {
+        if (!silentIfMissing) {
+          setStatusMessage(body.error ?? `優惠券 ${code} 無效`);
+        }
+        return false;
+      }
+      setAppliedCoupon(body.coupon);
+      setCouponInput("");
+      setStatusMessage(`已套用優惠券 ${body.coupon.code}（減 ${formatHkd(body.coupon.faceValueHkd)}）`);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setCouponBusy(false);
+    }
   }
 
   async function resolveProductByCode(code: string): Promise<PosProduct | null> {
@@ -1255,6 +1487,10 @@ export function PosClassicClient({
 
     const hit = await resolveProductByCode(code);
     if (!hit) {
+      if (cart.length > 0 && code.includes("-") && (await tryApplyCouponCode(code, true))) {
+        setEntryBuffer("");
+        return;
+      }
       showLegacyMsg("017", { barcode: code });
       return;
     }
@@ -1284,6 +1520,10 @@ export function PosClassicClient({
       const pct = Number(raw);
       if (pct > 100) {
         showLegacyMsg("020");
+        return;
+      }
+      if (runtimePosParams.discReasonMandatory && pct > 0 && !selectedLine.notes?.trim() && !/\[優惠:/.test(notes)) {
+        setStatusMessage("系統設定要求折扣必須選擇折扣原因（請於「優惠」面板點選折扣原因）");
         return;
       }
       const next = Number((pct / 100).toFixed(4));
@@ -1335,6 +1575,10 @@ export function PosClassicClient({
       const pct = Number(raw);
       if (pct > 100) {
         showLegacyMsg("020");
+        return;
+      }
+      if (runtimePosParams.discReasonMandatory && pct > 0 && !/\[優惠:/.test(notes)) {
+        setStatusMessage("系統設定要求折扣必須選擇折扣原因（請於「優惠」面板點選折扣原因）");
         return;
       }
       const rate = Number((pct / 100).toFixed(4));
@@ -1452,6 +1696,10 @@ export function PosClassicClient({
     }
     const qty = Math.max(1, parseInt(editingLineState.qty || "1", 10) || 1);
     const parsedPrice = Number(editingLineState.price);
+    if (!targetLine.item.isFixedPrice && Number.isFinite(parsedPrice) && parsedPrice > runtimePosParams.maxChgPriceAmt) {
+      showMsg("023", `改價金額不可超過上限 ${formatHkd(runtimePosParams.maxChgPriceAmt)}`);
+      return;
+    }
     const pct = Number(editingLineState.discPct || "0");
     if (!targetLine.item.isFixedPrice && targetLine.item.allowItemDiscount !== false && pct > 100) {
       showLegacyMsg("020");
@@ -1491,7 +1739,7 @@ export function PosClassicClient({
       setDeliveryDraft((d) => ({
         ...d,
         enabled: next,
-        scheduledDate: d.scheduledDate || getTodayHkt(),
+        scheduledDate: d.scheduledDate || getOffsetDateHkt(runtimePosParams.defaultDeliveryDays),
         recipientPhone: d.recipientPhone || selectedCustomer?.phone || "",
         deliveryAddress: d.deliveryAddress || selectedCustomer?.address || "",
       }));
@@ -1531,6 +1779,10 @@ export function PosClassicClient({
     const target = Number(raw);
     if (!Number.isFinite(target) || target < 0) {
       showLegacyMsg("023");
+      return;
+    }
+    if (target > runtimePosParams.maxChgPriceAmt) {
+      showMsg("023", `改價金額不可超過上限 ${formatHkd(runtimePosParams.maxChgPriceAmt)}`);
       return;
     }
     const rounded = Number(target.toFixed(2));
@@ -1793,6 +2045,10 @@ export function PosClassicClient({
   /** 重選 (Command4(6)): open fmholdbill dialog when cart is active, else reset selection. */
   function reselect() {
     if (cart.length > 0 && !submitting) {
+      if ((session?.roleLevel ?? 5) < runtimePosParams.authorityThresholds.holdBill) {
+        showMsg("026", `權限不足：擱置/留單需要 L${runtimePosParams.authorityThresholds.holdBill}+`);
+        return;
+      }
       setShowHoldDialog(true);
       return;
     }
@@ -2148,6 +2404,10 @@ export function PosClassicClient({
       if (remainingDue > 0.005 && (appliedSplits.length === 0 || hasExplicitDepositEntry)) {
         if (selectedTender === "UNPAID_INVOICE") {
           const depAmt = Number(depositAmount);
+          if (!runtimePosParams.allowZeroDeposit && (depositMode === "NONE" || !Number.isFinite(depAmt) || depAmt <= 0)) {
+            showMsg("102", "系統設定不允許零訂金開立發票，請先輸入訂金");
+            return;
+          }
           if (depositMode !== "NONE" && Number.isFinite(depAmt) && depAmt > 0) {
             const rawDepAmt = Number(depAmt.toFixed(2));
             if (depositMode !== "CASH" && rawDepAmt > remainingDue + 0.005) {
@@ -2339,6 +2599,10 @@ export function PosClassicClient({
       if (remainingDue > 0.005) {
         if (selectedTender === "UNPAID_INVOICE") {
           const depAmt = Number(depositAmount);
+          if (!runtimePosParams.allowZeroDeposit && (depositMode === "NONE" || !Number.isFinite(depAmt) || depAmt <= 0)) {
+            showMsg("102", "系統設定不允許零訂金開立發票，請先輸入訂金");
+            return;
+          }
           if (depositMode !== "NONE" && Number.isFinite(depAmt) && depAmt > 0) {
             const rawDepAmt = Number(depAmt.toFixed(2));
             if (depositMode !== "CASH" && rawDepAmt > remainingDue + 0.005) {
@@ -2421,22 +2685,40 @@ export function PosClassicClient({
           : undefined,
       customerId: selectedCustomer?.id,
       customerCurrentPoints: selectedCustomer?.pointsBalance ?? 0,
-      lines: cart.map((c, idx) => ({
-        sku: c.item.sku,
-        nameZh: c.item.nameZh,
-        nameEn: c.item.nameEn,
-        categoryC1: c.item.categoryC1,
-        quantity: c.quantity,
-        unitPriceHkd: getLineUnitPrice(c),
-        discountRate: promoRules.length > 0 ? (promoResult.lines[idx]?.discountRate ?? c.discountRate) : c.discountRate,
-        lineDiscountAmountHkd: 0,
-        isFixedPrice: Boolean(c.item.isFixedPrice),
-        excludeFromCrmBonus: Boolean(c.item.excludeFromCrmBonus),
-        notes: c.notes?.trim() || undefined,
-        serialNo: c.serialNo?.trim() || undefined,
-      })),
+      couponCode: mode === "completed" && appliedCoupon ? appliedCoupon.code : undefined,
+      lines: (() => {
+        let couponLeft = mode === "completed" ? appliedCouponDiscountHkd : 0;
+        return cart.map((c, idx) => {
+          const lineNet = totals.lines[idx]?.netHkd ?? 0;
+          const lineCouponShare =
+            couponLeft > 0.001 && lineNet > 0
+              ? Number(Math.min(couponLeft, lineNet).toFixed(2))
+              : 0;
+          couponLeft = Number((couponLeft - lineCouponShare).toFixed(2));
+          return {
+            sku: c.item.sku,
+            nameZh: c.item.nameZh,
+            nameEn: c.item.nameEn,
+            categoryC1: c.item.categoryC1,
+            quantity: c.quantity,
+            unitPriceHkd: getLineUnitPrice(c),
+            discountRate: promoRules.length > 0 ? (promoResult.lines[idx]?.discountRate ?? c.discountRate) : c.discountRate,
+            lineDiscountAmountHkd: lineCouponShare,
+            isFixedPrice: Boolean(c.item.isFixedPrice),
+            excludeFromCrmBonus: Boolean(c.item.excludeFromCrmBonus),
+            notes: c.notes?.trim() || undefined,
+            serialNo: c.serialNo?.trim() || undefined,
+          };
+        });
+      })(),
       initialPayments,
-      notes: notes.trim() || undefined,
+      notes: [
+        notes.trim(),
+        mode === "completed" && appliedCoupon ? `[優惠券:${appliedCoupon.code}]` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .trim() || undefined,
     };
 
     setSubmitting(true);
@@ -2461,11 +2743,13 @@ export function PosClassicClient({
         }).catch(() => {});
       }
       if (mode === "completed" && printerOnOff && bridgeToken) {
+        const activePrinter = printerConfig?.printers?.find((p) => p.enabled !== false);
         const receiptLines = [
-          "HONG KONG HARP CENTRE",
+          (shopDisplayName || "HONG KONG HARP CENTRE").toUpperCase(),
           `${data.docType} ${data.invoiceNo}`,
           ...payload.lines.map((l) => `${l.nameZh || l.nameEn} x${l.quantity} ${formatHkd(l.unitPriceHkd)}`),
           `TOTAL ${formatHkd(data.netAmountHkd)}`,
+          runtimePosParams.messageToCustomerZh || "歡迎再次光臨",
         ];
         fetch(`${bridgeUrl}/print/receipt`, {
           method: "POST",
@@ -2474,6 +2758,8 @@ export function PosClassicClient({
             requestId: payload.clientIdempotencyKey,
             invoiceNo: data.invoiceNo,
             lines: receiptLines,
+            printerName: activePrinter?.name,
+            copies: activePrinter?.qty ?? 1,
             openCashDrawer: hasCash,
           }),
         }).catch(() => {});
@@ -2491,6 +2777,8 @@ export function PosClassicClient({
       setCardLast4("");
       setDepositAmount("");
       setNotes("");
+      setAppliedCoupon(null);
+      setCouponInput("");
       setEditingInvoiceNo(null);
       setAmendMode("in_place");
       setEditingExistingPaidHkd(0);
@@ -2918,7 +3206,7 @@ export function PosClassicClient({
               setActiveReport("center");
             }}
           >
-            營運通報表中心
+            報表中心
           </button>
           <button
             type="button"
@@ -2982,7 +3270,7 @@ export function PosClassicClient({
             離開
           </button>
           <button type="button" className={panelBtn} onClick={() => setSupportKind("support")}>
-            營運通支援
+            系統支援
           </button>
           <button type="button" className={panelBtn} onClick={() => setSupportKind("internet")}>
             互聯網
@@ -3825,7 +4113,7 @@ export function PosClassicClient({
                       ) : null}
                     </div>
                     <div className="flex flex-wrap items-stretch gap-1">
-                      {TENDERS.map((t) => (
+                      {visibleTenders.map((t) => (
                         <button
                           key={t.key}
                           type="button"
@@ -4650,6 +4938,53 @@ export function PosClassicClient({
                       )}
                     </div>
 
+                    {/* Coupon Redemption (eRunMaint frmCoupon) */}
+                    <div className="mt-2 border-t border-[#d4d0c8] pt-2">
+                      <div className="mb-1 font-bold text-[#0a246a]">優惠券兌換 (Coupon)：</div>
+                      {appliedCoupon ? (
+                        <div className="flex items-center justify-between gap-2 border border-emerald-400 bg-emerald-50 px-2 py-1 text-[11px]">
+                          <span className="font-mono font-bold text-emerald-900">
+                            {appliedCoupon.code} (-{formatHkd(appliedCouponDiscountHkd)})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppliedCoupon(null);
+                              setStatusMessage("已移除優惠券");
+                            }}
+                            className="border border-rose-400 bg-white px-1.5 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50"
+                          >
+                            移除
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            name="posCouponCode"
+                            value={couponInput}
+                            onChange={(e) => setCouponInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void tryApplyCouponCode(couponInput);
+                              }
+                            }}
+                            placeholder="輸入或掃描券碼 (e.g. HARP-00001-XXXX)"
+                            className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            disabled={couponBusy || cart.length === 0}
+                            onClick={() => void tryApplyCouponCode(couponInput)}
+                            className="border border-[#0a246a] bg-[#dbeafe] px-2 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-white disabled:opacity-40"
+                          >
+                            套用優惠券
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
                     {promoResult.applied.length > 0 ? (
                       <div className="mt-2 border-t border-[#d4d0c8] pt-1">
                         <div className="font-bold">已套用推廣優惠：</div>
@@ -4674,7 +5009,7 @@ export function PosClassicClient({
                     影像
                   </div>
                   <div className="flex flex-1 items-center justify-center p-4">
-                    <HarpCentreLogo showHotline />
+                    <HarpCentreLogo />
                   </div>
                 </div>
               ) : null}
@@ -4690,8 +5025,14 @@ export function PosClassicClient({
                     </div>
                     <div>終端機：{storeContext?.legacyMn ?? 1}</div>
                     <div>收銀員：{session?.displayName ?? "未登入"}</div>
-                    <div>版本：POS v2（重製 POSGV3.3 build 678）</div>
+                    <div>版本：HK Harp Centre POS v2</div>
                     <div>資料庫：MySQL 8.4（連線正常）</div>
+                    <div>
+                      硬體：八達通 {terminalFlags.octopusEnabled ? "啟用" : "停用"} · PAX EDC {terminalFlags.integratedPaxEdcEnabled ? "連線" : "獨立終端"}
+                    </div>
+                    <div>
+                      湊整：L{runtimePosParams.roundLevel} ({runtimePosParams.billItemRound}/{runtimePosParams.billTotalRound}) · 改價上限 {formatHkd(runtimePosParams.maxChgPriceAmt)}
+                    </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1 border-t border-[#d4d0c8] pt-2">
                     <button
@@ -4783,7 +5124,9 @@ export function PosClassicClient({
 
           {tenderMode && (["VISA", "MASTERCARD", "UNIONPAY", "AMEX", "ALIPAY", "WECHAT_PAY"] as TenderChoice[]).includes(selectedTender) ? (
             <div className="border-t border-[#aca899] bg-[#eef4ff] p-2 text-[12px] text-black">
-              <div className="font-bold">信用卡 / 電子錢包（獨立終端機）</div>
+              <div className="flex items-center justify-between font-bold">
+                <span>信用卡 / 電子錢包（{terminalFlags.integratedPaxEdcEnabled ? "PAX 連線模式" : "獨立終端機"}）</span>
+              </div>
               <div className="mt-1 flex items-center gap-2">
                 <label>
                   批核碼
@@ -5012,14 +5355,14 @@ export function PosClassicClient({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={`營運通訊息 - ${msg.code}`}
+            aria-label={`系統訊息 - ${msg.code}`}
             className="w-[480px] border border-[#808080] bg-[#f0f0f0] shadow-[4px_4px_8px_rgba(0,0,0,0.4)]"
           >
-            <div className="border-b border-[#d4d0c8] px-2 py-0.5 text-[12px] font-bold text-black">營運通訊息</div>
+            <div className="border-b border-[#d4d0c8] px-2 py-0.5 text-[12px] font-bold text-black">系統訊息</div>
             <div className="flex items-start gap-3 p-3">
               <span className="text-[28px]">💬</span>
               <div className="min-h-16 flex-1 border border-[#aca899] bg-white p-2">
-                <div className="text-[13px] font-bold text-[#2e7ec2]">營運通訊息 - {msg.code}</div>
+                <div className="text-[13px] font-bold text-[#2e7ec2]">系統訊息 - {msg.code}</div>
                 <div className="mt-1 whitespace-pre-line text-[13px] font-bold text-[#c00000]">{msg.text}</div>
               </div>
             </div>
@@ -5148,7 +5491,15 @@ export function PosClassicClient({
       {activeReport === "history" ? <HistoryReport onClose={() => setActiveReport(null)} /> : null}
       {activeReport === "stats" ? <ManagerStatsReport onClose={() => setActiveReport(null)} /> : null}
       {activeReport === "center" ? (
-        <LegacyReportCenter mode="modal" initialTab={centerTab} onClose={() => setActiveReport(null)} />
+        <LegacyReportCenter
+          mode="modal"
+          initialTab={centerTab}
+          hideCostTab={
+            (session?.roleLevel ?? 5) < runtimePosParams.authorityThresholds.vdaShowCost ||
+            effectivePerms.VIEW_COST === false
+          }
+          onClose={() => setActiveReport(null)}
+        />
       ) : null}
       {supportKind ? <SupportDialog kind={supportKind} shopId={storeContext?.legacySn ?? 1} terminalId={storeContext?.legacyMn ?? 1} onClose={() => setSupportKind(null)} /> : null}
       {quickMemberModal ? (
@@ -5575,7 +5926,7 @@ export function PosClassicClient({
         >
           <div className="w-[460px] border border-[#808080] bg-[#f0f0f0] text-black shadow-[4px_4px_8px_rgba(0,0,0,0.4)]">
             <div className="flex items-center justify-between border-b border-[#d4d0c8] bg-white px-2.5 py-1 text-[12px] font-bold text-black">
-              <span>關於 eRun POSG</span>
+              <span>關於 HK Harp Centre POS v2</span>
               <button
                 type="button"
                 aria-label="關閉關於"
@@ -5589,19 +5940,19 @@ export function PosClassicClient({
               <div className="flex items-start gap-4">
                 <ERunAboutBadge />
                 <div className="space-y-1">
-                  <div className="text-[14px] font-bold">eRun Systems Limited</div>
-                  <div className="font-bold">eRun POSGV3.3 678</div>
-                  <div>Copyright(C) 2001-2026</div>
-                  <div className="pt-1 font-bold text-[#003399]">本產品授權給: eRun</div>
+                  <div className="text-[14px] font-bold">Hong Kong Harp Centre Ltd.</div>
+                  <div className="font-bold">HK Harp Centre POS v2</div>
+                  <div>Copyright(C) Hong Kong Harp Centre Ltd.</div>
+                  <div className="pt-1 font-bold text-[#003399]">授權單位：Hong Kong Harp Centre Ltd.</div>
                 </div>
               </div>
               <div>
-                <div className="mb-1 font-bold text-[#333]">責任免除及限制責任</div>
+                <div className="mb-1 font-bold text-[#333]">系統說明與責任免除</div>
                 <textarea
                   readOnly
                   rows={4}
                   value={
-                    "本軟件按「現狀」提供，不附帶任何明示或暗示之保證。在適用法律允許的最大範圍內，eRun Systems Limited 及其供應商不對因使用或無法使用本系統而引致之任何直接、間接、附帶或衍生性損害承擔責任。\n(POS v2 Web 重製系統 — 100% 保留原有數據庫及業務邏輯)"
+                    "本系統為香港豎琴中心內部零售收銀、發票應收帳及後台庫存管理系統，按「現狀」提供予授權職員內部使用。"
                   }
                   className="w-full resize-none border border-[#7f9db9] bg-white p-2 text-[11px] leading-relaxed text-[#333]"
                 />

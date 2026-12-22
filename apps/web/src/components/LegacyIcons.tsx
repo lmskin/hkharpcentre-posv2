@@ -1,14 +1,13 @@
 "use client";
 
 /**
- * LegacyIcons — faithful SVG icons & brand graphics recreating eRun POSGV3.3 (POS330G.exe).
+ * LegacyIcons — POS UI icons & official Hong Kong Harp Centre brand graphics.
  */
 
 export const OFFICIAL_LOGO_SRC = "/images/logo_square.png";
 
 export function HarpCentreLogo({
   compact = false,
-  showHotline = false,
   variant,
   testId,
 }: {
@@ -58,12 +57,6 @@ export function HarpCentreLogo({
           className="h-[290px] w-[290px] max-w-none shrink-0 object-contain"
         />
       </div>
-      {showHotline ? (
-        <div className="mt-4 text-center text-[#111]">
-          <div className="text-[16px] tracking-[0.08em]">eRUN SUPPORT HOTLINE :</div>
-          <div className="mt-1 text-[20px] font-medium tracking-[0.16em]">51 888 902</div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -71,30 +64,21 @@ export function HarpCentreLogo({
 export function ERunWordmark() {
   return (
     <div className="flex flex-col items-end leading-none select-none">
-      <div className="text-[17px] font-bold italic tracking-tight text-[#1289c7]">eRun</div>
-      <div className="mt-0.5 text-[8px] font-semibold tracking-wider text-[#2e7ec2]">POSGV3.3</div>
+      <div className="text-[13px] font-bold tracking-tight text-[#1d3f72]">HK Harp Centre</div>
+      <div className="mt-0.5 text-[9px] font-semibold tracking-wider text-[#2e7ec2]">POS v2</div>
     </div>
   );
 }
 
 export function ERunAboutBadge() {
   return (
-    <svg className="h-14 w-14 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
-      <defs>
-        <linearGradient id="erunBadgeGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3c7cf0" />
-          <stop offset="100%" stopColor="#1646a6" />
-        </linearGradient>
-      </defs>
-      <rect x="4" y="8" width="56" height="52" rx="10" fill="url(#erunBadgeGrad)" stroke="#0f2c6d" strokeWidth="2" />
-      <rect x="2" y="2" width="38" height="16" rx="4" fill="#132c68" stroke="#6ea2f8" strokeWidth="1.5" />
-      <text x="21" y="13" textAnchor="middle" fill="#fff" fontSize="11" fontWeight="bold" fontFamily="Tahoma, sans-serif">
-        erun
-      </text>
-      <path d="M18 26h6l4 16h18l4-11H26" fill="none" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="31" cy="48" r="3" fill="#fff" />
-      <circle cx="44" cy="48" r="3" fill="#fff" />
-    </svg>
+    <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded border border-[#d4d0c8] bg-white">
+      <img
+        src={OFFICIAL_LOGO_SRC}
+        alt="Hong Kong Harp Centre"
+        className="h-24 w-24 max-w-none shrink-0 object-contain"
+      />
+    </div>
   );
 }
 

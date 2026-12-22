@@ -90,7 +90,40 @@ export function StockPanel({
   const [stockFilter, setStockFilter] = useState<"all" | "positive" | "negative" | "zero">("all");
   const [sortBy, setSortBy] = useState<"barcode" | "name" | "qty_desc" | "qty_asc">("barcode");
   const [showCost, setShowCost] = useState(false);
+  const [canViewCost, setCanViewCost] = useState(true);
+  const [canStocktake, setCanStocktake] = useState(true);
+  const [labelBrand, setLabelBrand] = useState("HK HARP CENTRE");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            roleLevel?: number;
+            effectivePermissions?: Record<string, boolean>;
+            posParams?: { authorityThresholds?: { showCost?: number } };
+            settings?: { shop_profile?: { displayName?: string } };
+          } | null,
+        ) => {
+          const level = d?.roleLevel ?? 5;
+          const threshold = d?.posParams?.authorityThresholds?.showCost ?? 4;
+          const viewCostAllowed = level >= threshold && d?.effectivePermissions?.VIEW_COST !== false;
+          setCanViewCost(viewCostAllowed);
+          if (!viewCostAllowed) setShowCost(false);
+          const stockAllowed =
+            d?.effectivePermissions?.STOCK_ADJUST !== false ||
+            d?.effectivePermissions?.TXN_STOCKTAKE !== false;
+          setCanStocktake(stockAllowed);
+          const custom = d?.settings?.shop_profile?.displayName?.trim();
+          if (custom && custom !== "Hong Kong Harp Centre") {
+            setLabelBrand(custom.toUpperCase());
+          }
+        },
+      )
+      .catch(() => {});
+  }, []);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<StockResponse>({ items: [], total: 0, page: 1, pageSize: 80, pageCount: 1, elapsedSec: 0 });
   const [loading, setLoading] = useState(true);
@@ -425,6 +458,7 @@ export function StockPanel({
                     {lbl}
                   </button>
                 ))}
+                {canViewCost ? (
                 <button
                   type="button"
                   title="顯示/隱藏成本欄位"
@@ -435,6 +469,7 @@ export function StockPanel({
                 >
                   成本
                 </button>
+                ) : null}
               </div>
             </fieldset>
 
@@ -656,11 +691,13 @@ export function StockPanel({
           </button>
           <button
             type="button"
+            disabled={!canStocktake}
             onClick={() => {
+              if (!canStocktake) return;
               setStocktakeMode((v) => !v);
               setStatusMsg("");
             }}
-            className={`flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5] ${
+            className={`flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5] disabled:cursor-not-allowed disabled:opacity-40 ${
               stocktakeMode ? "bg-[#fff8dc] font-bold" : ""
             }`}
           >
@@ -687,7 +724,7 @@ export function StockPanel({
             type="button"
             onClick={() => {
               setReloadTick((t) => t + 1);
-              setStatusMsg("營運通訊息 - 000：已完成重計即時存貨");
+              setStatusMsg("系統訊息 - 000：已完成重計即時存貨");
             }}
             className="flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5]"
           >
@@ -716,7 +753,7 @@ export function StockPanel({
         </div>
       </div>
 
-      {error ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 052：{error}</div> : null}
+      {error ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 052：{error}</div> : null}
       {statusMsg ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#0a7a2f]">{statusMsg}</div> : null}
       {stocktakeMode ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-[#aca899] bg-[#fff8dc] px-3 py-1.5 text-[12px]">
@@ -829,7 +866,7 @@ export function StockPanel({
           <div className="w-[360px] border border-[#808080] bg-[#f0f0f0] text-[12px] text-black shadow-xl">
             <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold">列印條碼 (Barcode Label)</div>
             <div className="m-3 border border-black bg-white p-4 text-center">
-              <div className="text-[11px] font-bold tracking-wider">HK HARP CENTRE</div>
+              <div className="text-[11px] font-bold tracking-wider">{labelBrand}</div>
               <div className="mt-1 truncate text-[12px] font-bold">{barcodeItem.nameZh || barcodeItem.nameEn}</div>
               <div className="mt-1 font-mono text-[14px] font-bold">{formatHkd(barcodeItem.sellPriceHkd)}</div>
               <div

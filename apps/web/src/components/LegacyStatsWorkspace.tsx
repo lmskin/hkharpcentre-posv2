@@ -414,7 +414,7 @@ export function LegacyStatsWorkspace({
 
       {error ? (
         <div className="border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">
-          營運通訊息 - 053：{error}
+          系統訊息 - 053：{error}
         </div>
       ) : null}
 

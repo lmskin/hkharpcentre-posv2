@@ -167,14 +167,14 @@ export function PriceCheckWorkspace({
       {/* White watermarked workspace + vertical side toolbar */}
       <div className="flex min-h-0 flex-1 bg-white">
         <div className="relative min-h-0 flex-1 overflow-auto bg-white">
-          {/* Repeating diagonal eRun watermark matching Screenshot 051 */}
+          {/* Subtle repeating diagonal watermark */}
           <div
             data-testid="price-check-watermark"
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-[0.09]"
+            className="pointer-events-none absolute inset-0 opacity-[0.08]"
             style={{
               backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(
-                `<svg xmlns='http://www.w3.org/2000/svg' width='220' height='160'><g transform='rotate(-26 110 80)'><text x='40' y='85' font-family='Tahoma,sans-serif' font-size='38' font-weight='bold' fill='none' stroke='%23888' stroke-width='1.5'>eRun</text></g></svg>`,
+                `<svg xmlns='http://www.w3.org/2000/svg' width='260' height='160'><g transform='rotate(-24 130 80)'><text x='20' y='85' font-family='Georgia,serif' font-size='24' font-weight='bold' fill='none' stroke='%23888' stroke-width='1.2'>HK Harp Centre</text></g></svg>`,
               )}")`,
               backgroundRepeat: "repeat",
             }}
@@ -183,7 +183,7 @@ export function PriceCheckWorkspace({
           <div className="relative z-10 p-6">
             {notFoundCode ? (
               <div className="mx-auto max-w-md border border-[#c00000] bg-[#ffffe1] p-4 text-[13px] text-[#c00000]">
-                營運通訊息 - 017：找不到條碼或貨碼「{notFoundCode}」
+                系統訊息 - 017：找不到條碼或貨碼「{notFoundCode}」
               </div>
             ) : checkedItem ? (
               <div className="mx-auto max-w-xl border border-[#7f9db9] bg-white/95 p-5 shadow-sm text-[13px] text-black">

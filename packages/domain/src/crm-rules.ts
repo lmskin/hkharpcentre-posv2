@@ -30,7 +30,15 @@ export const CRM_POINTS_PER_VOUCHER = 100;
 export function calculateCrmPoints(
   lines: readonly CrmBillLineInput[],
   customerCurrentPoints: number,
+  options?: { enabledRids?: ReadonlySet<number> | readonly number[] },
 ): CrmPointCalculation {
+  const enabledSet =
+    options?.enabledRids !== undefined
+      ? options.enabledRids instanceof Set
+        ? options.enabledRids
+        : new Set(options.enabledRids)
+      : new Set([1, 2, 3]);
+
   let tier10SpendHkd = 0;
   let tier100SpendHkd = 0;
   let voucherRedeemQty = 0;
@@ -51,9 +59,21 @@ export function calculateCrmPoints(
     }
   }
 
-  const rid1Earned = Math.floor((tier10SpendHkd + 1e-9) / 10);
-  const rid2Earned = Math.floor((tier100SpendHkd + 1e-9) / 100);
+  const rid1Earned = enabledSet.has(1) ? Math.floor((tier10SpendHkd + 1e-9) / 10) : 0;
+  const rid2Earned = enabledSet.has(2) ? Math.floor((tier100SpendHkd + 1e-9) / 100) : 0;
   const earnedPoints = rid1Earned + rid2Earned;
+
+  if (voucherRedeemQty > 0 && !enabledSet.has(3)) {
+    return {
+      earnedPoints,
+      redeemedPoints: 0,
+      netPointDelta: earnedPoints,
+      tier10SpendHkd: Number(tier10SpendHkd.toFixed(2)),
+      tier100SpendHkd: Number(tier100SpendHkd.toFixed(2)),
+      redemptionAllowed: false,
+      redemptionError: "CRM 積分換領規則 (RID=3) 已停用",
+    };
+  }
 
   const redeemedPoints = Math.round(voucherRedeemQty * CRM_POINTS_PER_VOUCHER);
   const redemptionAllowed = customerCurrentPoints + earnedPoints >= redeemedPoints;

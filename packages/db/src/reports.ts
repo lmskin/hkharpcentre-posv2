@@ -822,18 +822,25 @@ export async function getHistoricalSalesReport(
 
 export type AllStatGroupBy =
   | "category"
+  | "subcategory"
   | "product"
+  | "brand"
+  | "color"
+  | "size"
   | "customer"
+  | "cust_grade"
   | "staff"
   | "supplier"
   | "tender"
   | "doctype"
+  | "deposit_status"
   | "c2"
   | "c3"
   | "shop"
   | "district";
 export type AllStatDateBucket = "none" | "day" | "month" | "year";
 export type AllStatScope = "all" | "retail" | "invoice";
+export type AllStatCompareMode = "none" | "prev_period" | "yoy";
 
 function dateBucketExpr(bucket: AllStatDateBucket, col: string): string {
   switch (bucket) {
@@ -857,13 +864,39 @@ export interface AllStatRow {
   grossHkd: number;
   discountHkd: number;
   netSalesHkd: number;
+  avgPerBillHkd: number;
   costAvHkd: number;
   marginAvHkd: number;
   marginAvPct: number;
   sharePct: number;
+  prevNetSalesHkd?: number;
+  deltaPct?: number | null;
 }
 
-/** Legacy fmAllStat / BOS 10406 multi-dimensional sales analysis with Sub-Total & Total. */
+function computeCompareWindow(
+  fromDate: string,
+  toDate: string,
+  mode: AllStatCompareMode,
+): { prevFrom: string; prevTo: string } | null {
+  if (mode === "none") return null;
+  if (mode === "yoy") {
+    const fYear = Number(fromDate.slice(0, 4)) - 1;
+    const tYear = Number(toDate.slice(0, 4)) - 1;
+    return {
+      prevFrom: `${fYear}${fromDate.slice(4)}`,
+      prevTo: `${tYear}${toDate.slice(4)}`,
+    };
+  }
+  const fMs = new Date(`${fromDate}T00:00:00+08:00`).getTime();
+  const tMs = new Date(`${toDate}T00:00:00+08:00`).getTime();
+  const spanDays = Math.max(1, Math.round((tMs - fMs) / 86_400_000) + 1);
+  return {
+    prevFrom: shiftDateDays(fromDate, -spanDays),
+    prevTo: shiftDateDays(fromDate, -1),
+  };
+}
+
+/** Legacy fmAllStat / BOS 10406 multi-dimensional sales analysis with Sub-Total, Avg/Bill & Period Comparison. */
 export async function getAllPurposeStatReport(params: {
   fromDate: string;
   toDate: string;
@@ -871,6 +904,7 @@ export async function getAllPurposeStatReport(params: {
   groupBy: AllStatGroupBy;
   dateBucket: AllStatDateBucket;
   scope: AllStatScope;
+  comparePrev?: AllStatCompareMode;
 }) {
   const { pool } = requireSharedDb();
   const docFilterSql =
@@ -1219,6 +1253,219 @@ export async function getAllPurposeStatReport(params: {
         costAvHkd: round2(num(l?.cost_av)),
       };
     });
+  } else if (params.groupBy === "cust_grade") {
+    const [hdrRows, lineRows] = await Promise.all([
+      pool.query<SqlRow[]>(
+        `SELECT
+          COALESCE(CAST(cg.legacy_code AS CHAR), 'NONE') AS grp_code,
+          MAX(COALESCE(NULLIF(cg.name_zh, ''), NULLIF(cg.name_en, ''), '一般 / 非會員')) AS grp_name,
+          ${pExpr} AS period_label,
+          COUNT(*) AS bill_count,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END), 0) AS gross_sales,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END), 0) AS net_sales
+        FROM bills b
+        LEFT JOIN customers c ON c.id = b.customer_id
+        LEFT JOIN customer_grades cg ON cg.id = c.grade_id
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+        GROUP BY COALESCE(CAST(cg.legacy_code AS CHAR), 'NONE'), ${pExpr}
+        ORDER BY net_sales DESC`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+      pool.query<SqlRow[]>(
+        `SELECT
+          COALESCE(CAST(cg.legacy_code AS CHAR), 'NONE') AS grp_code,
+          ${pExpr} AS period_label,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+          COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+        FROM bill_lines bl
+        INNER JOIN bills b ON b.id = bl.bill_id
+        LEFT JOIN customers c ON c.id = b.customer_id
+        LEFT JOIN customer_grades cg ON cg.id = c.grade_id
+        LEFT JOIN products p ON p.id = bl.product_id
+        LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+          AND bl.cancelled = 0
+          AND bl.legacy_dk > 0
+        GROUP BY COALESCE(CAST(cg.legacy_code AS CHAR), 'NONE'), ${pExpr}`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+    ]);
+    const lineMap = new Map(lineRows[0].map((r) => [`${str(r.grp_code)}|${str(r.period_label)}`, r]));
+    rawRows = hdrRows[0].map((r) => {
+      const code = str(r.grp_code);
+      const pKey = str(r.period_label);
+      const l = lineMap.get(`${code}|${pKey}`);
+      return {
+        groupCode: code,
+        groupName: str(r.grp_name),
+        periodLabel: params.dateBucket === "none" ? "合計期間" : pKey,
+        billCount: num(r.bill_count),
+        quantity: round2(num(l?.qty)),
+        grossHkd: round2(num(r.gross_sales)),
+        netSalesHkd: round2(num(r.net_sales)),
+        costAvHkd: round2(num(l?.cost_av)),
+      };
+    });
+  } else if (params.groupBy === "deposit_status") {
+    const bucketSql = `CASE
+      WHEN b.doc_type = 'SALES_RETURN' THEN 'RETURN'
+      WHEN b.is_deposit_order = 1 AND b.payment_status = 'paid' THEN 'DEPOSIT_COMPLETE'
+      WHEN b.is_deposit_order = 1 THEN 'DEPOSIT_INCOMPLETE'
+      WHEN b.payment_status = 'paid' THEN 'FULL_PAID_SALE'
+      WHEN b.payment_status = 'partial' THEN 'PARTIAL_PAID_AR'
+      ELSE 'UNPAID_INVOICE_AR'
+    END`;
+    const bucketNames: Record<string, string> = {
+      FULL_PAID_SALE: "全額付清銷售 (Full Paid)",
+      DEPOSIT_COMPLETE: "訂金單已完成 (Deposit Complete)",
+      DEPOSIT_INCOMPLETE: "訂金單未付清 (Deposit Incomplete)",
+      PARTIAL_PAID_AR: "部分付款應收 (Partial AR)",
+      UNPAID_INVOICE_AR: "未收應收發票 (Unpaid AR)",
+      RETURN: "銷售退貨 (Sales Return)",
+    };
+    const [hdrRows, lineRows] = await Promise.all([
+      pool.query<SqlRow[]>(
+        `SELECT
+          ${bucketSql} AS grp_code,
+          ${pExpr} AS period_label,
+          COUNT(*) AS bill_count,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END), 0) AS gross_sales,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END), 0) AS net_sales
+        FROM bills b
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+        GROUP BY ${bucketSql}, ${pExpr}
+        ORDER BY net_sales DESC`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+      pool.query<SqlRow[]>(
+        `SELECT
+          ${bucketSql} AS grp_code,
+          ${pExpr} AS period_label,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+          COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+        FROM bill_lines bl
+        INNER JOIN bills b ON b.id = bl.bill_id
+        LEFT JOIN products p ON p.id = bl.product_id
+        LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+          AND bl.cancelled = 0
+          AND bl.legacy_dk > 0
+        GROUP BY ${bucketSql}, ${pExpr}`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+    ]);
+    const lineMap = new Map(lineRows[0].map((r) => [`${str(r.grp_code)}|${str(r.period_label)}`, r]));
+    rawRows = hdrRows[0].map((r) => {
+      const code = str(r.grp_code);
+      const pKey = str(r.period_label);
+      const l = lineMap.get(`${code}|${pKey}`);
+      return {
+        groupCode: code,
+        groupName: bucketNames[code] ?? code,
+        periodLabel: params.dateBucket === "none" ? "合計期間" : pKey,
+        billCount: num(r.bill_count),
+        quantity: round2(num(l?.qty)),
+        grossHkd: round2(num(r.gross_sales)),
+        netSalesHkd: round2(num(r.net_sales)),
+        costAvHkd: round2(num(l?.cost_av)),
+      };
+    });
+  } else if (params.groupBy === "subcategory") {
+    const [rows] = await pool.query<SqlRow[]>(
+      `SELECT
+        CONCAT(bl.category_c1, '-', COALESCE(p.legacy_c1s1, 0)) AS grp_code,
+        MAX(CONCAT(COALESCE(c.name_zh, CONCAT('C1=', bl.category_c1)), ' / ', COALESCE(NULLIF(sc.name_zh, ''), NULLIF(sc.name_en, ''), CONCAT('S1=', COALESCE(p.legacy_c1s1, 0))))) AS grp_name,
+        ${pExpr} AS period_label,
+        COUNT(DISTINCT b.id) AS bill_count,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -(bl.quantity * bl.unit_price) ELSE (bl.quantity * bl.unit_price) END), 0) AS gross_sales,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS net_sales,
+        COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+      FROM bill_lines bl
+      INNER JOIN bills b ON b.id = bl.bill_id
+      LEFT JOIN products p ON p.id = bl.product_id
+      LEFT JOIN categories c ON c.legacy_c1 = bl.category_c1
+      LEFT JOIN subcategories sc ON sc.legacy_c1 = bl.category_c1 AND sc.legacy_c1s1 = COALESCE(p.legacy_c1s1, 0)
+      LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+      WHERE b.shop_id = ?
+        AND b.business_date >= ?
+        AND b.business_date <= ?
+        AND b.status NOT IN ('cancelled', 'held')
+        AND b.doc_type IN (${docFilterSql})
+        AND bl.cancelled = 0
+        AND bl.legacy_dk > 0
+      GROUP BY CONCAT(bl.category_c1, '-', COALESCE(p.legacy_c1s1, 0)), ${pExpr}
+      ORDER BY net_sales DESC`,
+      [params.shopId, params.fromDate, params.toDate],
+    );
+    rawRows = rows.map((r) => ({
+      groupCode: str(r.grp_code),
+      groupName: str(r.grp_name),
+      periodLabel: params.dateBucket === "none" ? "合計期間" : str(r.period_label),
+      billCount: num(r.bill_count),
+      quantity: round2(num(r.qty)),
+      grossHkd: round2(num(r.gross_sales)),
+      netSalesHkd: round2(num(r.net_sales)),
+      costAvHkd: round2(num(r.cost_av)),
+    }));
+  } else if (params.groupBy === "brand" || params.groupBy === "color" || params.groupBy === "size") {
+    const attrCol =
+      params.groupBy === "brand"
+        ? "COALESCE(NULLIF(TRIM(p.brand), ''), '未指定品牌')"
+        : params.groupBy === "color"
+          ? "COALESCE(NULLIF(TRIM(p.color_name), ''), '未指定顏色')"
+          : "COALESCE(NULLIF(NULLIF(TRIM(p.size_name), ''), '-'), '未指定尺碼')";
+    const [rows] = await pool.query<SqlRow[]>(
+      `SELECT
+        ${attrCol} AS grp_code,
+        ${attrCol} AS grp_name,
+        ${pExpr} AS period_label,
+        COUNT(DISTINCT b.id) AS bill_count,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -(bl.quantity * bl.unit_price) ELSE (bl.quantity * bl.unit_price) END), 0) AS gross_sales,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS net_sales,
+        COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+      FROM bill_lines bl
+      INNER JOIN bills b ON b.id = bl.bill_id
+      LEFT JOIN products p ON p.id = bl.product_id
+      LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+      WHERE b.shop_id = ?
+        AND b.business_date >= ?
+        AND b.business_date <= ?
+        AND b.status NOT IN ('cancelled', 'held')
+        AND b.doc_type IN (${docFilterSql})
+        AND bl.cancelled = 0
+        AND bl.legacy_dk > 0
+      GROUP BY ${attrCol}, ${pExpr}
+      ORDER BY net_sales DESC`,
+      [params.shopId, params.fromDate, params.toDate],
+    );
+    rawRows = rows.map((r) => ({
+      groupCode: str(r.grp_code),
+      groupName: str(r.grp_name),
+      periodLabel: params.dateBucket === "none" ? "合計期間" : str(r.period_label),
+      billCount: num(r.bill_count),
+      quantity: round2(num(r.qty)),
+      grossHkd: round2(num(r.gross_sales)),
+      netSalesHkd: round2(num(r.net_sales)),
+      costAvHkd: round2(num(r.cost_av)),
+    }));
   } else if (params.groupBy === "c2" || params.groupBy === "c3") {
     const kind = params.groupBy === "c2" ? "C2" : "C3";
     const col = params.groupBy === "c2" ? "COALESCE(p.legacy_c2, 0)" : "COALESCE(p.legacy_c3, 0)";
@@ -1306,11 +1553,41 @@ export async function getAllPurposeStatReport(params: {
   }
 
   const grandNet = round2(rawRows.reduce((s, r) => s + r.netSalesHkd, 0));
+  const compareMode: AllStatCompareMode = params.comparePrev ?? "none";
+  const compareWindow =
+    params.dateBucket === "none" ? computeCompareWindow(params.fromDate, params.toDate, compareMode) : null;
+  let prevMap = new Map<string, number>();
+  let prevTotalNet = 0;
+
+  if (compareWindow) {
+    const prevReport = await getAllPurposeStatReport({
+      fromDate: compareWindow.prevFrom,
+      toDate: compareWindow.prevTo,
+      shopId: params.shopId,
+      groupBy: params.groupBy,
+      dateBucket: "none",
+      scope: params.scope,
+      comparePrev: "none",
+    });
+    prevMap = new Map(prevReport.rows.map((pr) => [pr.groupCode, pr.netSalesHkd]));
+    prevTotalNet = prevReport.totals.netSalesHkd;
+  }
+
   const rows: AllStatRow[] = rawRows.map((r) => {
     const discountHkd = round2(r.grossHkd - r.netSalesHkd);
     const marginAvHkd = round2(r.netSalesHkd - r.costAvHkd);
     const marginAvPct = r.netSalesHkd !== 0 ? round2((marginAvHkd / r.netSalesHkd) * 100) : 0;
     const sharePct = grandNet !== 0 ? round2((r.netSalesHkd / grandNet) * 100) : 0;
+    const avgPerBillHkd = r.billCount > 0 ? round2(r.netSalesHkd / r.billCount) : 0;
+    const prevNet = compareWindow ? round2(prevMap.get(r.groupCode) ?? 0) : undefined;
+    const deltaPct =
+      compareWindow && prevNet !== undefined
+        ? prevNet !== 0
+          ? round2(((r.netSalesHkd - prevNet) / Math.abs(prevNet)) * 100)
+          : r.netSalesHkd !== 0
+            ? 100
+            : 0
+        : undefined;
     return {
       groupCode: r.groupCode,
       groupName: r.groupName,
@@ -1320,10 +1597,12 @@ export async function getAllPurposeStatReport(params: {
       grossHkd: r.grossHkd,
       discountHkd,
       netSalesHkd: r.netSalesHkd,
+      avgPerBillHkd,
       costAvHkd: r.costAvHkd,
       marginAvHkd,
       marginAvPct,
       sharePct,
+      ...(compareWindow ? { prevNetSalesHkd: prevNet, deltaPct } : {}),
     };
   });
 
@@ -1344,6 +1623,7 @@ export async function getAllPurposeStatReport(params: {
         grossHkd: 0,
         discountHkd: 0,
         netSalesHkd: 0,
+        avgPerBillHkd: 0,
         costAvHkd: 0,
         marginAvHkd: 0,
         marginAvPct: 0,
@@ -1354,6 +1634,7 @@ export async function getAllPurposeStatReport(params: {
       cur.grossHkd = round2(cur.grossHkd + r.grossHkd);
       cur.discountHkd = round2(cur.discountHkd + r.discountHkd);
       cur.netSalesHkd = round2(cur.netSalesHkd + r.netSalesHkd);
+      cur.avgPerBillHkd = cur.billCount > 0 ? round2(cur.netSalesHkd / cur.billCount) : 0;
       cur.costAvHkd = round2(cur.costAvHkd + r.costAvHkd);
       cur.marginAvHkd = round2(cur.netSalesHkd - cur.costAvHkd);
       cur.marginAvPct = cur.netSalesHkd !== 0 ? round2((cur.marginAvHkd / cur.netSalesHkd) * 100) : 0;
@@ -1362,27 +1643,38 @@ export async function getAllPurposeStatReport(params: {
     }
   }
 
+  const totalBillCount = rows.reduce((s, r) => s + r.billCount, 0);
   const totalGrossHkd = round2(rows.reduce((s, r) => s + r.grossHkd, 0));
   const totalCostAvHkd = round2(rows.reduce((s, r) => s + r.costAvHkd, 0));
   const totalMarginAvHkd = round2(grandNet - totalCostAvHkd);
+  const totalDeltaPct = compareWindow
+    ? prevTotalNet !== 0
+      ? round2(((grandNet - prevTotalNet) / Math.abs(prevTotalNet)) * 100)
+      : grandNet !== 0
+        ? 100
+        : 0
+    : undefined;
 
   return {
     range: { fromDate: params.fromDate, toDate: params.toDate },
+    compareRange: compareWindow ? { fromDate: compareWindow.prevFrom, toDate: compareWindow.prevTo, mode: compareMode } : null,
     groupBy: params.groupBy,
     dateBucket: params.dateBucket,
     scope: params.scope,
     rows,
     subTotals: Array.from(subTotalsMap.values()),
     totals: {
-      billCount: rows.reduce((s, r) => s + r.billCount, 0),
+      billCount: totalBillCount,
       quantity: round2(rows.reduce((s, r) => s + r.quantity, 0)),
       grossHkd: totalGrossHkd,
       discountHkd: round2(totalGrossHkd - grandNet),
       netSalesHkd: grandNet,
+      avgPerBillHkd: totalBillCount > 0 ? round2(grandNet / totalBillCount) : 0,
       costAvHkd: totalCostAvHkd,
       marginAvHkd: totalMarginAvHkd,
       marginAvPct: grandNet !== 0 ? round2((totalMarginAvHkd / grandNet) * 100) : 0,
       sharePct: rows.length > 0 ? 100 : 0,
+      ...(compareWindow ? { prevNetSalesHkd: prevTotalNet, deltaPct: totalDeltaPct } : {}),
     },
   };
 }
@@ -1495,10 +1787,11 @@ export async function getBosCostReport(params: {
   };
 }
 
-/** Legacy BOS 10405 Stock Value, productlastsale (Slow-Moving), & productqty (Reorder) reports. */
+/** Legacy BOS 10405 Stock Value (including Office3.1 "Stock Value as at [Date]"), productlastsale, & productqty. */
 export async function getStockInventoryReport(params: {
   shopId: number;
   subView: "valuation" | "last_sale" | "reorder";
+  asOfDate?: string;
   categoryC1?: number;
   q?: string;
   positiveOnly?: boolean;
@@ -1508,12 +1801,24 @@ export async function getStockInventoryReport(params: {
 }) {
   const { pool } = requireSharedDb();
   const todayHkt = formatHktBusinessDate();
-  const date90d = shiftDateDays(todayHkt, -90);
+  const asOfDate =
+    params.asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(params.asOfDate) && params.asOfDate < todayHkt
+      ? params.asOfDate
+      : todayHkt;
+  const isHistorical = asOfDate < todayHkt;
+  const date90d = shiftDateDays(asOfDate, -90);
   const reorderMin = Math.max(0, params.reorderThreshold ?? 2);
   const maxRows = Math.min(5000, Math.max(10, params.limit ?? 2500));
+  const effDateSql = "COALESCE(b.business_date, DATE_FORMAT(sm.created_at, '%Y-%m-%d'))";
+  const onHandExpr = isHistorical
+    ? "(COALESCE(sb.on_hand_qty, 0) - COALESCE(mv.after_delta, 0))"
+    : "COALESCE(sb.on_hand_qty, 0)";
 
   const whereParts = ["p.active = 1"];
-  const args: Array<string | number> = [todayHkt, date90d, params.shopId, params.shopId];
+  const args: Array<string | number> = [asOfDate, date90d, params.shopId, asOfDate, params.shopId];
+  if (isHistorical) {
+    args.push(asOfDate, params.shopId);
+  }
 
   if (params.categoryC1 !== undefined && Number.isFinite(params.categoryC1)) {
     whereParts.push("p.legacy_c1 = ?");
@@ -1526,16 +1831,16 @@ export async function getStockInventoryReport(params: {
     args.push(pat, pat, pat, pat);
   }
   if (params.positiveOnly) {
-    whereParts.push("COALESCE(sb.on_hand_qty, 0) > 0");
+    whereParts.push(`${onHandExpr} > 0`);
   }
   if (params.subView === "last_sale" && params.minDaysNotSold && params.minDaysNotSold > 0) {
     whereParts.push(
       "(ss.last_sale_date IS NULL OR DATEDIFF(STR_TO_DATE(?, '%Y-%m-%d'), STR_TO_DATE(ss.last_sale_date, '%Y-%m-%d')) >= ?)",
     );
-    args.push(todayHkt, params.minDaysNotSold);
+    args.push(asOfDate, params.minDaysNotSold);
   }
   if (params.subView === "reorder") {
-    whereParts.push("COALESCE(sb.on_hand_qty, 0) <= GREATEST(?, COALESCE(ss.sold_90d_qty, 0))");
+    whereParts.push(`${onHandExpr} <= GREATEST(?, COALESCE(ss.sold_90d_qty, 0))`);
     args.push(reorderMin);
   }
 
@@ -1543,10 +1848,22 @@ export async function getStockInventoryReport(params: {
 
   const orderBy =
     params.subView === "last_sale"
-      ? "COALESCE(sb.on_hand_qty, 0) DESC, COALESCE(days_not_sold, 99999) DESC, p.barcode ASC"
+      ? `${onHandExpr} DESC, COALESCE(days_not_sold, 99999) DESC, p.barcode ASC`
       : params.subView === "reorder"
-        ? "GREATEST(0, CEIL(GREATEST(" + reorderMin + ", COALESCE(ss.sold_90d_qty, 0)) - COALESCE(sb.on_hand_qty, 0))) DESC, p.barcode ASC"
+        ? `GREATEST(0, CEIL(GREATEST(${reorderMin}, COALESCE(ss.sold_90d_qty, 0)) - ${onHandExpr})) DESC, p.barcode ASC`
         : "p.legacy_c1 ASC, p.barcode ASC";
+
+  const mvJoinSql = isHistorical
+    ? `LEFT JOIN (
+        SELECT
+          sm.product_id,
+          SUM(CASE WHEN ${effDateSql} > ? THEN sm.on_hand_delta ELSE 0 END) AS after_delta
+        FROM stock_movements sm
+        LEFT JOIN bills b ON b.id = sm.bill_id
+        WHERE sm.shop_id = ?
+        GROUP BY sm.product_id
+      ) mv ON mv.product_id = p.id`
+    : "";
 
   const [rows] = await pool.query<SqlRow[]>(
     `SELECT
@@ -1558,7 +1875,7 @@ export async function getStockInventoryReport(params: {
       p.legacy_c1,
       COALESCE(c.name_zh, CONCAT('C1=', p.legacy_c1)) AS category_name,
       COALESCE(u.name_zh, '件') AS unit_name,
-      COALESCE(sb.on_hand_qty, 0) AS on_hand_qty,
+      ${onHandExpr} AS on_hand_qty,
       COALESCE(sb.moving_avg_cost, p.avg_cost, 0) AS avg_cost,
       COALESCE(p.last_purchase_cost, 0) AS last_cost,
       p.sell_price,
@@ -1579,6 +1896,7 @@ export async function getStockInventoryReport(params: {
       FROM bill_lines bl
       INNER JOIN bills b ON b.id = bl.bill_id
       WHERE b.shop_id = ?
+        AND b.business_date <= ?
         AND b.status NOT IN ('cancelled', 'held')
         AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
         AND bl.cancelled = 0
@@ -1587,6 +1905,7 @@ export async function getStockInventoryReport(params: {
       GROUP BY bl.product_id
     ) ss ON ss.product_id = p.id
     LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.shop_id = ?
+    ${mvJoinSql}
     WHERE ${whereParts.join(" AND ")}
     ORDER BY ${orderBy}
     LIMIT ?`,
@@ -1652,7 +1971,8 @@ export async function getStockInventoryReport(params: {
 
   return {
     subView: params.subView,
-    asOfDate: todayHkt,
+    asOfDate,
+    isHistorical,
     rows: items,
     totals,
   };

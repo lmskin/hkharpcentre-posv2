@@ -805,5 +805,21 @@ export async function saveDiscountPresets(presets: DiscountPresetItem[]): Promis
     .filter((p) => p.label.length > 0);
   if (clean.length === 0) throw new Error("最少須保留一項快速折扣預設");
   await upsertAppSetting("discount_presets", { presets: clean }, 0);
+  // Bidirectional sync -> erun_pos_params.discountReasons if present
+  try {
+    const settings = await getAppSettings();
+    const rawParams = settings.erun_pos_params;
+    if (rawParams && typeof rawParams === "object") {
+      const syncedReasons = clean.map((p, idx) => ({
+        code: idx + 1,
+        labelZh: p.label,
+        labelEn: p.label,
+        ratePct: Number((p.rate * 100).toFixed(2)),
+      }));
+      await upsertAppSetting("erun_pos_params", { ...rawParams, discountReasons: syncedReasons }, 0);
+    }
+  } catch {
+    // non-fatal sync
+  }
   return clean;
 }

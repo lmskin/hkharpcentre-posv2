@@ -6,6 +6,7 @@ import { AutoSuggestInput, AutoSuggestTextarea } from "@/components/AutoSuggestI
 type SettingsTab = "receipt" | "shops" | "permissions" | "lookups" | "pos_params" | "technical";
 
 interface ErunPosParamsState {
+  roundLevel?: 0 | 1 | 2;
   billItemRound: string;
   billTotalRound: string;
   allowNegStockSelling: boolean;
@@ -329,7 +330,7 @@ export default function SettingsBackOfficePage() {
       body: JSON.stringify({
         key: "invoice_payment_instructions",
         shopId: 0,
-        value: { payeeName, bankName, accountNumber, fpsId, paymentTermsNote },
+        value: { payeeName, bankName, accountNumber, fpsId, paymentTermsNote, updatedFromUi: true },
       }),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -343,7 +344,7 @@ export default function SettingsBackOfficePage() {
   async function saveReceiptTemplateAndProfile(e: React.FormEvent) {
     e.preventDefault();
     setTplMsg("");
-    const [r1, r2] = await Promise.all([
+    const [r1, r2, r3] = await Promise.all([
       fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -379,8 +380,17 @@ export default function SettingsBackOfficePage() {
           },
         }),
       }),
+      fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "invoice_payment_instructions",
+          shopId: 0,
+          value: { payeeName, bankName, accountNumber, fpsId, paymentTermsNote, updatedFromUi: false },
+        }),
+      }),
     ]);
-    if (!r1.ok || !r2.ok) {
+    if (!r1.ok || !r2.ok || !r3.ok) {
       setTplMsg("儲存收據範本 / 店舖資料失敗 (需要 L5 Admin)");
       return;
     }
@@ -1068,7 +1078,7 @@ export default function SettingsBackOfficePage() {
             }).then(async (res) => {
               const data = (await res.json()) as { error?: string };
               if (!res.ok) return flashAdmin(data.error ?? "儲存參數失敗 (需 L5 Admin)", true);
-              flashAdmin("已儲存收銀機參數與折扣原因預設 (eRunMaint fmSetup)");
+              flashAdmin("已儲存收銀機參數與折扣原因預設");
               await loadPosParams();
             });
           }}
@@ -1077,6 +1087,22 @@ export default function SettingsBackOfficePage() {
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-6">
             <h2 className="text-sm font-bold text-slate-900">收銀機運作參數 (CustomerData / LocalData)</h2>
             <div className="grid grid-cols-2 gap-3">
+              <label className="block col-span-2">
+                <span className="font-medium text-slate-600">湊整層級 (RoundLevel)</span>
+                <select
+                  value={String(posParams.roundLevel ?? 0)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const rl: 0 | 1 | 2 = v === 1 || v === 2 ? v : 0;
+                    setPosParams((p) => (p ? { ...p, roundLevel: rl } : p));
+                  }}
+                  className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5"
+                >
+                  <option value="0">0 - 不湊整 (精確仙位)</option>
+                  <option value="1">1 - 單項湊整 (BillItemRound)</option>
+                  <option value="2">2 - 單項 + 總額湊整 (BillTotalRound)</option>
+                </select>
+              </label>
               <label className="block">
                 <span className="font-medium text-slate-600">單項湊整 (BillItemRound)</span>
                 <input value={posParams.billItemRound} onChange={(e) => setPosParams((p) => (p ? { ...p, billItemRound: e.target.value } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
@@ -1179,7 +1205,7 @@ export default function SettingsBackOfficePage() {
         <div className="space-y-4 text-xs">
           <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">技術與資料庫維護 (eRunMaint Technical / fmmaintenance)</h2>
+              <h2 className="text-sm font-bold text-slate-900">技術與資料庫維護 (Technical / Database Maintenance)</h2>
               {techInfo ? (
                 <p className="mt-0.5 text-slate-500">
                   共 {techInfo.tableCount} 個資料表 · 總容量 {techInfo.totalSizeMb} MB · 歷史單據範圍：{techInfo.archiveRange.minDate || "-"} 至 {techInfo.archiveRange.maxDate || "-"} ({techInfo.archiveRange.totalBills.toLocaleString()} 筆單據)
@@ -1285,7 +1311,7 @@ export default function SettingsBackOfficePage() {
                 </div>
               </section>
               <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4">
-                <h3 className="mb-2 text-sm font-bold text-slate-900">最近備份檔案 (`C:\eRun\Support\mysql`)</h3>
+                <h3 className="mb-2 text-sm font-bold text-slate-900">最近資料庫備份檔案</h3>
                 <div className="max-h-40 overflow-auto">
                   <table className="w-full text-left">
                     <tbody className="divide-y divide-slate-100 font-mono text-[11px]">

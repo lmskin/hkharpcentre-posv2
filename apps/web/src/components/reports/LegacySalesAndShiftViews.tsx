@@ -148,7 +148,7 @@ export function ShiftDayEndView({ shopLabel = "Central(1)" }: { shopLabel?: stri
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="每日交更及埋數報表 (Daily Shift & Day-End Report)"
@@ -357,14 +357,18 @@ interface AllStatRow {
   grossHkd: number;
   discountHkd: number;
   netSalesHkd: number;
+  avgPerBillHkd: number;
   costAvHkd: number;
   marginAvHkd: number;
   marginAvPct: number;
   sharePct: number;
+  prevNetSalesHkd?: number;
+  deltaPct?: number | null;
 }
 
 interface AllStatData {
   range: { fromDate: string; toDate: string };
+  compareRange?: { fromDate: string; toDate: string; mode: string } | null;
   groupBy: string;
   dateBucket: string;
   scope: string;
@@ -376,10 +380,13 @@ interface AllStatData {
     grossHkd: number;
     discountHkd: number;
     netSalesHkd: number;
+    avgPerBillHkd: number;
     costAvHkd: number;
     marginAvHkd: number;
     marginAvPct: number;
     sharePct: number;
+    prevNetSalesHkd?: number;
+    deltaPct?: number | null;
   };
 }
 
@@ -390,6 +397,7 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
   const [groupBy, setGroupBy] = useState("category");
   const [dateBucket, setDateBucket] = useState("none");
   const [scope, setScope] = useState("all");
+  const [comparePrev, setComparePrev] = useState<"none" | "prev_period" | "yoy">("none");
   const [data, setData] = useState<AllStatData | null>(null);
   const [favorites, setFavorites] = useState<Array<{ id: string; name: string; groupBy: string; dateBucket: string; scope: string }>>([]);
   const [favMsg, setFavMsg] = useState("");
@@ -415,6 +423,7 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
       groupBy,
       dateBucket,
       scope,
+      comparePrev: dateBucket === "none" ? comparePrev : "none",
     });
     fetch(`/api/reports?${sp.toString()}`)
       .then(async (res) => {
@@ -424,14 +433,30 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
         setError("");
       })
       .catch((err) => setError(err instanceof Error ? err.message : "未能讀取萬用銷售統計"));
-  }, [fromDate, toDate, groupBy, dateBucket, scope, tick]);
+  }, [fromDate, toDate, groupBy, dateBucket, scope, comparePrev, tick]);
 
   const subByGroup = new Map((data?.subTotals ?? []).map((s) => [s.groupCode, s]));
+  const showCompareCols = Boolean(data?.compareRange);
 
   function exportExcel() {
     if (!data) return;
     downloadExcelFile(`allstat-${groupBy}-${fromDate}-${toDate}.xlsx`, [
-      ["組別編號", "組別名稱", "期間", "單數", "數量", "單折前額", "折扣額", "銷售值$", "成本(均)$", "毛利(均)$", "毛利(均)%", "佔比%"],
+      [
+        "組別編號",
+        "組別名稱",
+        "期間",
+        "單數",
+        "數量",
+        "單折前額",
+        "折扣額",
+        "銷售值$",
+        "單均消費$",
+        ...(showCompareCols ? ["上期銷售$", "同期升跌%"] : []),
+        "成本(均)$",
+        "毛利(均)$",
+        "毛利(均)%",
+        "佔比%",
+      ],
       ...data.rows.map((r) => [
         r.groupCode,
         r.groupName,
@@ -441,6 +466,8 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
         r.grossHkd.toFixed(2),
         r.discountHkd.toFixed(2),
         r.netSalesHkd.toFixed(2),
+        (r.avgPerBillHkd ?? 0).toFixed(2),
+        ...(showCompareCols ? [(r.prevNetSalesHkd ?? 0).toFixed(2), (r.deltaPct ?? 0).toFixed(2)] : []),
         r.costAvHkd.toFixed(2),
         r.marginAvHkd.toFixed(2),
         r.marginAvPct.toFixed(2),
@@ -464,16 +491,22 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           統計維度
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={`${reportInput} ml-1`}>
             <option value="category">主分類 (Cat1)</option>
+            <option value="subcategory">主 / 副分類 (C1S1)</option>
             <option value="c2">作曲家 (Cat2)</option>
             <option value="c3">出版社 (Cat3)</option>
             <option value="product">貨品 (Product)</option>
+            <option value="brand">品牌 (Brand)</option>
+            <option value="color">顏色 (Color)</option>
+            <option value="size">尺碼 (Size)</option>
             <option value="customer">客戶 / 會員 (Customer)</option>
+            <option value="cust_grade">客戶級別 (Cust Grade)</option>
             <option value="district">客戶地區 (District)</option>
             <option value="shop">分店 (Shop)</option>
             <option value="staff">職員 (Staff)</option>
             <option value="supplier">供應商入退貨 (Supplier)</option>
             <option value="tender">付款方法 (PayMethod)</option>
             <option value="doctype">交易類型 (DocType/XC)</option>
+            <option value="deposit_status">銷售 / 訂金狀態 (Deposit)</option>
           </select>
         </label>
         <label>
@@ -493,6 +526,20 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
             <option value="invoice">僅正式發票 (Invoice)</option>
           </select>
         </label>
+        {dateBucket === "none" ? (
+          <label>
+            同期比較
+            <select
+              value={comparePrev}
+              onChange={(e) => setComparePrev(e.target.value as "none" | "prev_period" | "yoy")}
+              className={`${reportInput} ml-1`}
+            >
+              <option value="none">不比較</option>
+              <option value="prev_period">對比上一期間</option>
+              <option value="yoy">對比去年同期 (YoY)</option>
+            </select>
+          </label>
+        ) : null}
         <div className="ml-auto flex gap-1.5">
           <button
             type="button"
@@ -570,12 +617,12 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           {favMsg ? <span className="ml-auto text-[#0a7a2f]">{favMsg}</span> : null}
         </div>
       ) : null}
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="萬用統計報表 / 銷售分析 (All Purpose Statistics)"
           legacyCode="fmAllStat / BOS 10406"
-          subtitle={`期間: ${fromDate} 至 ${toDate}`}
+          subtitle={`期間: ${fromDate} 至 ${toDate}${data?.compareRange ? ` · 對比期: ${data.compareRange.fromDate} 至 ${data.compareRange.toDate}` : ""}`}
           shopLabel={shopLabel}
           recordCount={data?.rows.length}
         >
@@ -591,6 +638,9 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
                   <th className="px-2 py-1 text-right font-bold">單折前額</th>
                   <th className="px-2 py-1 text-right font-bold">折扣額</th>
                   <th className="px-2 py-1 text-right font-bold">銷售值$</th>
+                  <th className="px-2 py-1 text-right font-bold">單均消費$</th>
+                  {showCompareCols ? <th className="px-2 py-1 text-right font-bold">上期銷售$</th> : null}
+                  {showCompareCols ? <th className="px-2 py-1 text-right font-bold">升跌%</th> : null}
                   <th className="px-2 py-1 text-right font-bold">成本(均)$</th>
                   <th className="px-2 py-1 text-right font-bold">毛利(均)$</th>
                   <th className="px-2 py-1 text-right font-bold">毛利(均)%</th>
@@ -613,6 +663,24 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
                       <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.grossHkd)}</td>
                       <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.discountHkd)}</td>
                       <td className={`${reportCell} text-right font-mono font-semibold`}>{fmtAmt(r.netSalesHkd)}</td>
+                      <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.avgPerBillHkd ?? 0)}</td>
+                      {showCompareCols ? (
+                        <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.prevNetSalesHkd ?? 0)}</td>
+                      ) : null}
+                      {showCompareCols ? (
+                        <td
+                          className={`${reportCell} text-right font-mono font-semibold ${
+                            (r.deltaPct ?? 0) > 0
+                              ? "text-[#0a7a2f]"
+                              : (r.deltaPct ?? 0) < 0
+                                ? "text-[#c00000]"
+                                : ""
+                          }`}
+                        >
+                          {(r.deltaPct ?? 0) > 0 ? "+" : ""}
+                          {fmtPct(r.deltaPct ?? 0)}
+                        </td>
+                      ) : null}
                       <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.costAvHkd)}</td>
                       <td className={`${reportCell} text-right font-mono`}>{fmtAmt(r.marginAvHkd)}</td>
                       <td className={`${reportCell} text-right font-mono`}>{fmtPct(r.marginAvPct)}</td>
@@ -628,6 +696,8 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
                         <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.grossHkd)}</td>
                         <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.discountHkd)}</td>
                         <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.netSalesHkd)}</td>
+                        <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.avgPerBillHkd ?? 0)}</td>
+                        {showCompareCols ? <td className={reportCell} colSpan={2} /> : null}
                         <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.costAvHkd)}</td>
                         <td className={`${reportCell} text-right font-mono`}>{fmtAmt(sub.marginAvHkd)}</td>
                         <td className={`${reportCell} text-right font-mono`}>{fmtPct(sub.marginAvPct)}</td>
@@ -638,7 +708,7 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
                 })}
                 {data.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="p-8 text-center text-[#666]">
+                    <td colSpan={showCompareCols ? 15 : 13} className="p-8 text-center text-[#666]">
                       此期間及篩選條件下暫無統計數據
                     </td>
                   </tr>
@@ -654,6 +724,16 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
                   <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.grossHkd)}</td>
                   <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.discountHkd)}</td>
                   <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.netSalesHkd)}</td>
+                  <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.avgPerBillHkd ?? 0)}</td>
+                  {showCompareCols ? (
+                    <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.prevNetSalesHkd ?? 0)}</td>
+                  ) : null}
+                  {showCompareCols ? (
+                    <td className={`${reportCell} text-right font-mono`}>
+                      {(data.totals.deltaPct ?? 0) > 0 ? "+" : ""}
+                      {fmtPct(data.totals.deltaPct ?? 0)}
+                    </td>
+                  ) : null}
                   <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.costAvHkd)}</td>
                   <td className={`${reportCell} text-right font-mono`}>{fmtAmt(data.totals.marginAvHkd)}</td>
                   <td className={`${reportCell} text-right font-mono`}>{fmtPct(data.totals.marginAvPct)}</td>
@@ -822,7 +902,7 @@ export function BosCostView({ shopLabel = "Central(1)" }: { shopLabel?: string }
           </button>
         </div>
       </div>
-      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
+      {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper
           reportTitle="10403 成本及毛利報表 (BOS Cost & Profit Report)"

@@ -242,7 +242,7 @@ export default function PromotionsBackOfficePage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 shadow-xs">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">折扣公式 &amp; 優惠券管理 (eRunMaint frmMixMatch / frmCoupon)</h1>
+          <h1 className="text-lg font-bold text-slate-900">折扣公式 &amp; 優惠券管理 (Mix &amp; Match / Coupons)</h1>
           <p className="text-xs text-slate-500">
             公式會直接同步至 POS 收銀系統自動套用（`promotion_rules`）。
           </p>

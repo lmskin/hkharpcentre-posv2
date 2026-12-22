@@ -14,6 +14,7 @@ import {
 } from "./LegacyStockAndLedgerViews";
 import { LegacyExcelReportsView } from "./LegacyExcelReportsView";
 import { LegacyDayEndPackView } from "./LegacyDayEndPackView";
+import { Office31ToolsView } from "./Office31ToolsView";
 import { VB_FONT } from "./ReportShell";
 
 export type ReportCenterTab =
@@ -29,7 +30,8 @@ export type ReportCenterTab =
   | "movement"
   | "check_ledger"
   | "office_tx"
-  | "stats";
+  | "stats"
+  | "office31";
 
 interface StoreMeta {
   shopId: number;
@@ -54,15 +56,18 @@ const CENTER_TABS: Array<{ id: ReportCenterTab; label: string; code: string }> =
   { id: "check_ledger", label: "查單/收款/AR帳齡", code: "wfpayment" },
   { id: "office_tx", label: "其他交易及盤點", code: "OfficeXHeader" },
   { id: "stats", label: "會員/職員/供應商/日誌", code: "activit" },
+  { id: "office31", label: "Office 3.1 核數與分析", code: "Office3.1" },
 ];
 
 export function LegacyReportCenter({
   mode = "modal",
   initialTab = "allstat",
+  hideCostTab = false,
   onClose,
 }: {
   mode?: "modal" | "page";
   initialTab?: ReportCenterTab;
+  hideCostTab?: boolean;
   onClose?: () => void;
 }) {
   const [tab, setTab] = useState<ReportCenterTab>(initialTab);
@@ -83,7 +88,8 @@ export function LegacyReportCenter({
 
   const shopLabel = meta ? `${meta.shopNameEn}(${meta.legacySn})` : "Central(1)";
   const categories = meta?.categories ?? [];
-  const activeMeta = CENTER_TABS.find((t) => t.id === tab)!;
+  const visibleTabs = hideCostTab ? CENTER_TABS.filter((t) => t.id !== "cost") : CENTER_TABS;
+  const activeMeta = visibleTabs.find((t) => t.id === tab) ?? visibleTabs[0]!;
 
   const content = (
     <div
@@ -93,14 +99,14 @@ export function LegacyReportCenter({
       style={{ fontFamily: VB_FONT }}
     >
       <div className="print-hide flex items-center border-b border-[#d4d0c8] bg-[#e8eef5] px-2 py-1 text-[12px] font-bold text-black">
-        <span>營運通報表中心 (ReportG / BOSMaint) · {activeMeta.label}</span>
+        <span>報表中心 · {activeMeta.label}</span>
         <span className="ml-auto font-mono text-[11px] font-normal text-[#333]">
           {shopLabel} · {activeMeta.code}
         </span>
       </div>
 
       <div className="print-hide flex flex-wrap gap-1 border-b border-[#aca899] bg-[#f0f0f0] px-2 py-1.5 text-[11px]">
-        {CENTER_TABS.map((item) => (
+        {visibleTabs.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -130,11 +136,12 @@ export function LegacyReportCenter({
         {tab === "check_ledger" ? <CheckLedgerView shopLabel={shopLabel} /> : null}
         {tab === "office_tx" ? <OtherTxnReportView shopLabel={shopLabel} /> : null}
         {tab === "stats" ? <ManagerStatsPanel embedded shopLabel={shopLabel} /> : null}
+        {tab === "office31" ? <Office31ToolsView shopLabel={shopLabel} categories={categories} /> : null}
       </div>
 
       {mode === "modal" && onClose ? (
         <div className="print-hide flex items-center justify-between border-t border-[#aca899] px-2 py-1.5 text-[11px] text-[#555]">
-          <span>eRun ReportG / BOSMaint Classic Report Workbench</span>
+          <span>Hong Kong Harp Centre POS v2 Report Workbench</span>
           <button
             type="button"
             onClick={onClose}
@@ -156,7 +163,7 @@ export function LegacyReportCenter({
       className="absolute inset-0 z-20 bg-black/10 p-2"
       role="dialog"
       aria-modal="true"
-      aria-label="營運通報表中心"
+      aria-label="報表中心"
     >
       {content}
     </div>

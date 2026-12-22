@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface DeliveryDraftInfo {
   enabled: boolean;
@@ -12,6 +12,11 @@ export interface DeliveryDraftInfo {
 
 export function getTodayHkt(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
+}
+
+export function getOffsetDateHkt(days: number): string {
+  const base = new Date(Date.now() + 8 * 3600_000 + Math.max(0, Math.round(days)) * 86_400_000);
+  return base.toISOString().slice(0, 10);
 }
 
 export function DeliverySetupDialog({
@@ -40,6 +45,29 @@ export function DeliverySetupDialog({
   const [remarks, setRemarks] = useState(initialInfo.remarks || "");
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [districts, setDistricts] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            lookupPresets?: { deliveryDistricts?: string[] };
+            posParams?: { defaultDeliveryDays?: number };
+          } | null,
+        ) => {
+          const rawDist = d?.lookupPresets?.deliveryDistricts;
+          if (Array.isArray(rawDist)) {
+            setDistricts(rawDist.map((s) => s.trim()).filter((s) => s && s !== "---"));
+          }
+          if (!invoiceNo && !initialInfo.scheduledDate && typeof d?.posParams?.defaultDeliveryDays === "number") {
+            setScheduledDate(getOffsetDateHkt(d.posParams.defaultDeliveryDays));
+          }
+        },
+      )
+      .catch(() => {});
+  }, [invoiceNo, initialInfo.scheduledDate]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -156,6 +184,24 @@ export function DeliverySetupDialog({
                 onChange={(e) => setDeliveryAddress(e.target.value)}
                 className="w-full border border-[#7f9db9] bg-white px-2 py-1"
               />
+              {districts.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {districts.map((dist) => (
+                    <button
+                      key={dist}
+                      type="button"
+                      onClick={() =>
+                        setDeliveryAddress((prev) =>
+                          prev.includes(dist) ? prev : prev.trim() ? `${dist}\n${prev}` : dist,
+                        )
+                      }
+                      className="border border-[#7f9db9] bg-[#eef4ff] px-1.5 py-0.5 text-[10px] text-[#0a246a] hover:bg-white"
+                    >
+                      {dist}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {(customerPhone || customerAddress) ? (
                 <button
                   type="button"

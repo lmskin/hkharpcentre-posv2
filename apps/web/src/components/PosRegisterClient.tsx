@@ -67,6 +67,7 @@ export interface PosCustomer {
   legacyId: string;
   gradeId?: number | null;
   gradeName?: string;
+  gradeDefaultDiscountRate?: number;
   cardNo?: string;
   nameZh: string;
   nameEn: string;

@@ -6,6 +6,7 @@ import {
   deletePosMenuButton,
   deletePosMenuCategory,
   deleteSubcategoryRecord,
+  hasRolePermission,
   listCategoriesAndUnits,
   listCategoriesWithSubcategories,
   listPosMenusWithButtons,
@@ -86,16 +87,17 @@ const CategoryActionSchema = z.discriminatedUnion("action", [
 ]);
 
 async function requireL4OrManagerPin(managerPin?: string) {
-  const auth = await requireAuthenticatedSession(4);
-  if (auth.ok) return auth;
-  if (auth.status === 403 && managerPin && managerPin.trim() !== "") {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return auth;
+  if (await hasRolePermission(auth.session.roleLevel, "MANAGE_CATALOG")) return auth;
+  if (managerPin && managerPin.trim() !== "") {
     const override = await authorizeManagerOverride(managerPin, 4);
     if (override) {
       return { ok: true as const, session: { ...override, exp: 0 } };
     }
-    return { ok: false as const, status: 403 as const, error: "經理 PIN 無效或權限不足 (需要 L4+)" };
+    return { ok: false as const, status: 403 as const, error: "經理 PIN 無效或權限不足 (需要 MANAGE_CATALOG)" };
   }
-  return auth;
+  return { ok: false as const, status: 403 as const, error: "權限不足 (需要 MANAGE_CATALOG 權限)" };
 }
 
 export async function GET() {

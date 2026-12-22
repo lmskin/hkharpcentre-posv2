@@ -41,3 +41,6 @@ npm-debug.log*
 
 # Local legacy reference captures (contains live customer PII screenshots)
 /legacy/
+
+# Runtime uploaded bill attachment images/PDFs
+/storage/bill-attachments/

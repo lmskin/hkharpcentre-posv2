@@ -848,7 +848,7 @@ export function PrinterSetupDialog({ onClose }: { onClose: () => void }) {
             </>
           )}
 
-          {message ? <div className="mt-2 border border-[#aca899] bg-[#ffffe1] p-1.5 text-[12px]">營運通訊息 - 000：{message}</div> : null}
+          {message ? <div className="mt-2 border border-[#aca899] bg-[#ffffe1] p-1.5 text-[12px]">系統訊息 - 000：{message}</div> : null}
         </div>
 
         {/* Bottom action buttons matching Screens 023-025 */}

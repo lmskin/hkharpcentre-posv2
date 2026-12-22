@@ -1,3 +1,12 @@
+export interface ResolvedPrinterFlags {
+  printCashier: boolean;
+  printPointsDetail: boolean;
+  printBarcode: boolean;
+  barcodePosition: "TOP" | "BOTTOM";
+  deliveryPrintSignature: boolean;
+  deliveryPrintItems: boolean;
+}
+
 export interface ResolvedReceiptTemplate {
   bankName: string;
   bankAddress: string;
@@ -5,6 +14,9 @@ export interface ResolvedReceiptTemplate {
   bankCode: string;
   beneficiaryName: string;
   beneficiaryAcct: string;
+  fpsId: string;
+  paymentTermsNote: string;
+  shopDisplayName: string;
   tel: string;
   whatsapp: string;
   addressLines: string[];
@@ -13,6 +25,7 @@ export interface ResolvedReceiptTemplate {
   email: string;
   messageToCustomerZh: string;
   messageToCustomerEn: string;
+  printerFlags: ResolvedPrinterFlags;
 }
 
 export const DEFAULT_RECEIPT_TEMPLATE_RAW = {
@@ -31,6 +44,15 @@ export const DEFAULT_RECEIPT_TEMPLATE_RAW = {
   email: "HongKongHarpCentre@gmail.com",
 } as const;
 
+const PLACEHOLDER_RE = /configure in|configure live account/i;
+
+function nonPlaceholder(val: unknown): string {
+  if (typeof val !== "string") return "";
+  const trimmed = val.trim();
+  if (!trimmed || PLACEHOLDER_RE.test(trimmed)) return "";
+  return trimmed;
+}
+
 function splitLines(raw: string | undefined, fallback: string): string[] {
   const src = raw?.trim() ? raw : fallback;
   return src
@@ -45,21 +67,48 @@ export function resolveReceiptTemplate(
   const rt = (settings?.receipt_template ?? {}) as Record<string, string | undefined>;
   const ep = (settings?.erun_pos_params ?? {}) as Record<string, string | undefined>;
   const sp = (settings?.shop_profile ?? {}) as Record<string, string | undefined>;
+  const inst = (settings?.invoice_payment_instructions ?? {}) as Record<string, unknown>;
+  const useInst = inst.updatedFromUi === true;
+
+  const printersRaw = (settings?.printers ?? {}) as Record<string, unknown>;
+  const adv = (printersRaw.advancedSettings ?? {}) as Record<string, unknown>;
+  const dtl = (printersRaw.detailSettings ?? {}) as Record<string, unknown>;
+  const det = (printersRaw.details ?? {}) as Record<string, unknown>;
+
+  const instBank = useInst ? nonPlaceholder(inst.bankName) : "";
+  const instPayee = useInst ? nonPlaceholder(inst.payeeName) : "";
+  const instAcct = useInst ? nonPlaceholder(inst.accountNumber) : "";
+  const instFps = useInst ? nonPlaceholder(inst.fpsId) : "";
+  const instNote = useInst ? nonPlaceholder(inst.paymentTermsNote) : "";
 
   return {
-    bankName: rt.bankName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankName,
+    bankName: instBank || rt.bankName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankName,
     bankAddress: rt.bankAddress?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankAddress,
     swiftCode: rt.swiftCode?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.swiftCode,
     bankCode: rt.bankCode?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankCode,
-    beneficiaryName: rt.beneficiaryName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryName,
-    beneficiaryAcct: rt.beneficiaryAcct?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryAcct,
+    beneficiaryName: instPayee || rt.beneficiaryName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryName,
+    beneficiaryAcct: instAcct || rt.beneficiaryAcct?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryAcct,
+    fpsId: instFps,
+    paymentTermsNote: instNote,
+    shopDisplayName: sp.displayName?.trim() || sp.nameEn?.trim() || "Hong Kong Harp Centre",
     tel: rt.tel?.trim() || sp.phone?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.tel,
     whatsapp: rt.whatsapp?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.whatsapp,
-    addressLines: splitLines(rt.addressLines, DEFAULT_RECEIPT_TEMPLATE_RAW.addressLines),
+    addressLines: splitLines(rt.addressLines || sp.address, DEFAULT_RECEIPT_TEMPLATE_RAW.addressLines),
     termsLines: splitLines(rt.termsLines, DEFAULT_RECEIPT_TEMPLATE_RAW.termsLines),
     website: rt.website?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.website,
     email: rt.email?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.email,
     messageToCustomerZh: ep.messageToCustomerZh?.trim() || "歡迎再次光臨",
     messageToCustomerEn: ep.messageToCustomerEn?.trim() || "Thank you for your purchase",
+    printerFlags: {
+      printCashier: adv.printCashier === true,
+      printPointsDetail: adv.printPointsDetail === true || det.printBonusDetail === true,
+      printBarcode: adv.printBarcode !== false,
+      barcodePosition: adv.barcodePosition === "TOP" ? "TOP" : "BOTTOM",
+      deliveryPrintSignature:
+        dtl.deliveryPrintSignature !== undefined
+          ? dtl.deliveryPrintSignature !== false
+          : det.prtDlySignature !== false,
+      deliveryPrintItems: dtl.deliveryPrintItems !== false,
+    },
   };
 }

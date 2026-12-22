@@ -29,6 +29,9 @@ export interface ActiveStoreContext {
   terminalId: number;
   legacyMn: number;
   terminalName: string;
+  octopusEnabled: boolean;
+  integratedPaxEdcEnabled: boolean;
+  shops: Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }>;
 }
 
 let sharedConn: { db: HarpDb; pool: mysql.Pool; url: string } | null = null;
@@ -137,6 +140,11 @@ export async function resolveActiveStoreContext(
       terminalId: 1,
       legacyMn: 1,
       terminalName: "Counter 1-1",
+      octopusEnabled: true,
+      integratedPaxEdcEnabled: false,
+      shops: shopRows
+        .filter((s) => s.active)
+        .map((s) => ({ id: s.id, legacySn: s.legacySn, code: s.code, nameZh: s.nameZh, nameEn: s.nameEn })),
     };
   }
 
@@ -159,6 +167,11 @@ export async function resolveActiveStoreContext(
     terminalId: activeTerminal?.id ?? 1,
     legacyMn: activeTerminal?.legacyMn ?? 1,
     terminalName: activeTerminal?.name ?? `Counter ${activeShop.legacySn}-${targetMn}`,
+    octopusEnabled: activeTerminal ? Boolean(activeTerminal.octopusEnabled) : true,
+    integratedPaxEdcEnabled: activeTerminal ? Boolean(activeTerminal.integratedPaxEdcEnabled) : false,
+    shops: shopRows
+      .filter((s) => s.active)
+      .map((s) => ({ id: s.id, legacySn: s.legacySn, code: s.code, nameZh: s.nameZh, nameEn: s.nameEn })),
   };
 }
 
@@ -1006,6 +1019,7 @@ export async function searchCustomers(params: {
       gradeId: customers.gradeId,
       gradeNameEn: customerGrades.nameEn,
       gradeNameZh: customerGrades.nameZh,
+      gradeDiscountRate: customerGrades.defaultDiscountRate,
       nameZh: customers.nameZh,
       nameEn: customers.nameEn,
       phone: customers.phone,
@@ -1036,6 +1050,7 @@ export async function searchCustomers(params: {
     remarks: r.remarks ?? "",
     demographics: (r.demographics ?? null) as Record<string, unknown> | null,
     gradeName: r.gradeNameZh || r.gradeNameEn || "",
+    gradeDefaultDiscountRate: Number(r.gradeDiscountRate ?? 0),
     cardNo: r.cardNo ?? "",
   }));
 }
@@ -2426,9 +2441,19 @@ export async function getOperationalReports(params: { fromDate: string; toDate: 
   };
 }
 
-export async function getAppSettings(): Promise<Record<string, Record<string, unknown>>> {
+export async function getAppSettings(shopId?: number): Promise<Record<string, Record<string, unknown>>> {
   const conn = requireSharedDb();
-  const rows = await conn.db.select().from(appSettings);
+  const rows =
+    shopId !== undefined
+      ? await conn.db
+          .select()
+          .from(appSettings)
+          .where(inArray(appSettings.shopId, [0, shopId]))
+          .orderBy(asc(appSettings.shopId), asc(appSettings.id))
+      : await conn.db
+          .select()
+          .from(appSettings)
+          .orderBy(asc(appSettings.shopId), asc(appSettings.id));
   const out: Record<string, Record<string, unknown>> = {};
   for (const r of rows) {
     out[r.settingKey] = (r.settingValue ?? {}) as Record<string, unknown>;

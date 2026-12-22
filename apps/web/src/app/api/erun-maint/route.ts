@@ -24,6 +24,7 @@ import {
   savePromotionRules,
   updateCouponStatus,
   upsertCustomerMemberCard,
+  validateCouponForCart,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
@@ -175,6 +176,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save_pos_params"),
     posParams: z.object({
+      roundLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional().default(0),
       billItemRound: z.string().trim().max(16),
       billTotalRound: z.string().trim().max(16),
       allowNegStockSelling: z.boolean(),
@@ -243,6 +245,22 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "無效的 customerId" }, { status: 400 });
     }
     return NextResponse.json(await getCustomerCrmDetail(cid));
+  }
+
+  if (section === "validate_coupon") {
+    const auth = await requireAuthenticatedSession(1);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const code = url.searchParams.get("code") ?? "";
+    const subtotal = Number(url.searchParams.get("subtotal") ?? "0");
+    try {
+      const res = await validateCouponForCart(code, Number.isFinite(subtotal) ? subtotal : 0);
+      return NextResponse.json({ ok: true, coupon: res.coupon });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "優惠券無效" },
+        { status: 422 },
+      );
+    }
   }
 
   const auth = await requireAuthenticatedSession(4);

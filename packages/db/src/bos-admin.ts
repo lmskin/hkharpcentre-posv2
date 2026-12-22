@@ -17,30 +17,31 @@ export interface PermissionDef {
   group: "feature" | "transaction";
   labelZh: string;
   labelEn: string;
+  defaultMinLevel: number;
 }
 
 export const BOS_PERMISSION_CATALOG: PermissionDef[] = [
-  { key: "POS_SELL", group: "feature", labelZh: "收銀銷售", labelEn: "POS Sell" },
-  { key: "ISSUE_INVOICE", group: "feature", labelZh: "開立發票", labelEn: "Issue Invoice" },
-  { key: "SETTLE_AR", group: "feature", labelZh: "應收結算", labelEn: "Settle AR" },
-  { key: "PRICE_OVERRIDE", group: "feature", labelZh: "改價 / 折扣", labelEn: "Price Override" },
-  { key: "VOID_BILL", group: "feature", labelZh: "取消 / 作廢單據", labelEn: "Void Bill" },
-  { key: "STOCK_ADJUST", group: "feature", labelZh: "存貨調整 / 盤點", labelEn: "Stock Adjust" },
-  { key: "VIEW_COST", group: "feature", labelZh: "查看成本與毛利", labelEn: "View Cost" },
-  { key: "RUN_DAY_END", group: "feature", labelZh: "日結 / 交更", labelEn: "Run Day-End" },
-  { key: "MANAGE_CATALOG", group: "feature", labelZh: "貨品 / 分類維護", labelEn: "Manage Catalog" },
-  { key: "MANAGE_STAFF", group: "feature", labelZh: "職員管理", labelEn: "Manage Staff" },
-  { key: "MANAGE_SETTINGS", group: "feature", labelZh: "系統設定", labelEn: "Manage Settings" },
-  { key: "TXN_RETAIL_SALE", group: "transaction", labelZh: "零售銷售 (XC=99)", labelEn: "Retail Sale" },
-  { key: "TXN_SALES_INVOICE", group: "transaction", labelZh: "銷售發票 (XC=22)", labelEn: "Sales Invoice" },
-  { key: "TXN_SALES_RETURN", group: "transaction", labelZh: "退貨 (XC=9)", labelEn: "Sales Return" },
-  { key: "TXN_GOODS_RECEIPT", group: "transaction", labelZh: "到貨 (XC=1)", labelEn: "Goods Receipt" },
-  { key: "TXN_PURCHASE_RETURN", group: "transaction", labelZh: "採購退貨 (XC=4)", labelEn: "Purchase Return" },
-  { key: "TXN_STOCK_TRANSFER", group: "transaction", labelZh: "調貨 / 轉出 (XC=13/14)", labelEn: "Stock Transfer" },
-  { key: "TXN_WRITE_OFF", group: "transaction", labelZh: "報銷 (XC=10)", labelEn: "Write Off" },
-  { key: "TXN_STOCK_ADJUSTMENT", group: "transaction", labelZh: "調整 (XC=15)", labelEn: "Stock Adjustment" },
-  { key: "TXN_STOCKTAKE", group: "transaction", labelZh: "盤點 (XC=93)", labelEn: "Stocktake" },
-  { key: "TXN_PETTY_PAYOUT", group: "transaction", labelZh: "門市支出 (XC=12)", labelEn: "Petty Payout" },
+  { key: "POS_SELL", group: "feature", labelZh: "收銀銷售", labelEn: "POS Sell", defaultMinLevel: 1 },
+  { key: "ISSUE_INVOICE", group: "feature", labelZh: "開立發票", labelEn: "Issue Invoice", defaultMinLevel: 1 },
+  { key: "SETTLE_AR", group: "feature", labelZh: "應收結算", labelEn: "Settle AR", defaultMinLevel: 1 },
+  { key: "PRICE_OVERRIDE", group: "feature", labelZh: "改價 / 折扣", labelEn: "Price Override", defaultMinLevel: 1 },
+  { key: "VOID_BILL", group: "feature", labelZh: "取消 / 作廢單據", labelEn: "Void Bill", defaultMinLevel: 4 },
+  { key: "STOCK_ADJUST", group: "feature", labelZh: "存貨調整 / 盤點", labelEn: "Stock Adjust", defaultMinLevel: 4 },
+  { key: "VIEW_COST", group: "feature", labelZh: "查看成本與毛利", labelEn: "View Cost", defaultMinLevel: 4 },
+  { key: "RUN_DAY_END", group: "feature", labelZh: "日結 / 交更", labelEn: "Run Day-End", defaultMinLevel: 4 },
+  { key: "MANAGE_CATALOG", group: "feature", labelZh: "貨品 / 分類維護", labelEn: "Manage Catalog", defaultMinLevel: 4 },
+  { key: "MANAGE_STAFF", group: "feature", labelZh: "職員管理", labelEn: "Manage Staff", defaultMinLevel: 5 },
+  { key: "MANAGE_SETTINGS", group: "feature", labelZh: "系統設定", labelEn: "Manage Settings", defaultMinLevel: 5 },
+  { key: "TXN_RETAIL_SALE", group: "transaction", labelZh: "零售銷售 (XC=99)", labelEn: "Retail Sale", defaultMinLevel: 1 },
+  { key: "TXN_SALES_INVOICE", group: "transaction", labelZh: "銷售發票 (XC=22)", labelEn: "Sales Invoice", defaultMinLevel: 1 },
+  { key: "TXN_SALES_RETURN", group: "transaction", labelZh: "退貨 (XC=9)", labelEn: "Sales Return", defaultMinLevel: 1 },
+  { key: "TXN_GOODS_RECEIPT", group: "transaction", labelZh: "到貨 (XC=1)", labelEn: "Goods Receipt", defaultMinLevel: 1 },
+  { key: "TXN_PURCHASE_RETURN", group: "transaction", labelZh: "採購退貨 (XC=4)", labelEn: "Purchase Return", defaultMinLevel: 1 },
+  { key: "TXN_STOCK_TRANSFER", group: "transaction", labelZh: "調貨 / 轉出 (XC=13/14)", labelEn: "Stock Transfer", defaultMinLevel: 1 },
+  { key: "TXN_WRITE_OFF", group: "transaction", labelZh: "報銷 (XC=10)", labelEn: "Write Off", defaultMinLevel: 1 },
+  { key: "TXN_STOCK_ADJUSTMENT", group: "transaction", labelZh: "調整 (XC=15)", labelEn: "Stock Adjustment", defaultMinLevel: 1 },
+  { key: "TXN_STOCKTAKE", group: "transaction", labelZh: "盤點 (XC=93)", labelEn: "Stocktake", defaultMinLevel: 4 },
+  { key: "TXN_PETTY_PAYOUT", group: "transaction", labelZh: "門市支出 (XC=12)", labelEn: "Petty Payout", defaultMinLevel: 1 },
 ];
 
 export interface BosLookupPresets {
@@ -402,7 +403,7 @@ export async function listRolePermissionsMatrix() {
   for (const r of rolesList) {
     matrix[r.id] = {};
     for (const def of BOS_PERMISSION_CATALOG) {
-      matrix[r.id]![def.key] = false;
+      matrix[r.id]![def.key] = r.legacyAuthorityLevel >= def.defaultMinLevel;
     }
   }
   for (const p of permRows) {
@@ -417,6 +418,37 @@ export async function listRolePermissionsMatrix() {
   };
 }
 
+export async function getEffectivePermissionsForLevel(roleLevel: number): Promise<Record<string, boolean>> {
+  const conn = requireSharedDb();
+  const effective: Record<string, boolean> = {};
+  for (const def of BOS_PERMISSION_CATALOG) {
+    effective[def.key] = roleLevel >= def.defaultMinLevel;
+  }
+  const [role] = await conn.db
+    .select()
+    .from(staffRoles)
+    .where(eq(staffRoles.legacyAuthorityLevel, roleLevel))
+    .limit(1);
+  if (role) {
+    const rows = await conn.db.select().from(rolePermissions).where(eq(rolePermissions.roleId, role.id));
+    for (const row of rows) {
+      effective[row.permissionKey] = Boolean(row.allowed);
+    }
+  }
+  if (roleLevel >= 5) {
+    effective.MANAGE_SETTINGS = true;
+  }
+  return effective;
+}
+
+export async function hasRolePermission(roleLevel: number, permissionKey: string): Promise<boolean> {
+  if (roleLevel >= 5 && permissionKey === "MANAGE_SETTINGS") return true;
+  const perms = await getEffectivePermissionsForLevel(roleLevel);
+  if (permissionKey in perms) return Boolean(perms[permissionKey]);
+  const def = BOS_PERMISSION_CATALOG.find((d) => d.key === permissionKey);
+  return def ? roleLevel >= def.defaultMinLevel : roleLevel >= 4;
+}
+
 export async function updateRolePermissions(input: { roleId: number; permissions: Record<string, boolean> }) {
   const conn = requireSharedDb();
   const [role] = await conn.db.select().from(staffRoles).where(eq(staffRoles.id, input.roleId)).limit(1);
@@ -425,9 +457,11 @@ export async function updateRolePermissions(input: { roleId: number; permissions
   for (const [key, allowed] of Object.entries(input.permissions)) {
     const cleanKey = key.trim().slice(0, 64);
     if (!cleanKey) continue;
+    const effectiveAllowed =
+      role.legacyAuthorityLevel >= 5 && cleanKey === "MANAGE_SETTINGS" ? true : Boolean(allowed);
     await conn.pool.query(
       "INSERT INTO role_permissions (role_id, permission_key, allowed) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE allowed = VALUES(allowed)",
-      [role.id, cleanKey, allowed ? 1 : 0],
+      [role.id, cleanKey, effectiveAllowed ? 1 : 0],
     );
   }
   return { ok: true, roleId: role.id };

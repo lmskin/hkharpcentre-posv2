@@ -14,11 +14,12 @@ import type { HarpDb } from "./client";
 import { allocateNextDocumentNumber } from "./sequence";
 import { auditLogs } from "./schema/org-auth";
 import { products } from "./schema/catalog";
-import { crmPointLedger, customers } from "./schema/crm";
+import { crmPointLedger, crmRules, customers } from "./schema/crm";
 import { harpInventory } from "./schema/harps";
 import { billLines, bills, deliveryOrders, pettyCashVouchers } from "./schema/sales-ar";
 import { billPayments, octopusTransactions, payMethods } from "./schema/payments";
 import {
+  appSettings,
   dailyHourlySales,
   dayEndBatches,
   dayEndTenderCounts,
@@ -27,6 +28,40 @@ import {
   stockTakeLines,
   stockTakes,
 } from "./schema/stock-ops";
+
+interface RuntimeTxConfig {
+  enabledRids: Set<number>;
+  roundLevel: number;
+  billItemRound: string;
+  billTotalRound: string;
+  allowNegStockSelling: boolean;
+  allowZeroDeposit: boolean;
+}
+
+async function loadRuntimeTxConfig(tx: DbTransaction): Promise<RuntimeTxConfig> {
+  const [ruleRows, paramRows] = await Promise.all([
+    tx.select({ legacyRid: crmRules.legacyRid, enabled: crmRules.enabled }).from(crmRules),
+    tx
+      .select({ settingValue: appSettings.settingValue })
+      .from(appSettings)
+      .where(and(eq(appSettings.shopId, 0), eq(appSettings.settingKey, "erun_pos_params")))
+      .limit(1),
+  ]);
+  const enabledRids =
+    ruleRows.length > 0
+      ? new Set(ruleRows.filter((r) => Boolean(r.enabled)).map((r) => r.legacyRid))
+      : new Set([1, 2, 3]);
+  const raw = (paramRows[0]?.settingValue ?? {}) as Record<string, unknown>;
+  const rl = Number(raw.roundLevel ?? 0);
+  return {
+    enabledRids,
+    roundLevel: rl === 1 || rl === 2 ? rl : 0,
+    billItemRound: typeof raw.billItemRound === "string" ? raw.billItemRound : "1U",
+    billTotalRound: typeof raw.billTotalRound === "string" ? raw.billTotalRound : "10U",
+    allowNegStockSelling: raw.allowNegStockSelling !== false,
+    allowZeroDeposit: raw.allowZeroDeposit !== false,
+  };
+}
 
 const OFFICE_ONLY_DOC_TYPES: BillDocType[] = [
   "GOODS_RECEIPT",
@@ -41,7 +76,12 @@ const NO_STOCK_DOC_TYPES: BillDocType[] = ["PETTY_PAYOUT", "CRM_POINT_TXN"];
 
 async function resolveOrEnsurePayMethodId(tx: DbTransaction, tenderCode: TenderCode): Promise<number> {
   const [pmRow] = await tx.select().from(payMethods).where(eq(payMethods.code, tenderCode)).limit(1);
-  if (pmRow) return pmRow.id;
+  if (pmRow) {
+    if (!pmRow.active) {
+      throw new Error(`付款方式 ${tenderCode} 已停用`);
+    }
+    return pmRow.id;
+  }
   if (tenderCode === "ALIPAY" || tenderCode === "WECHAT_PAY") {
     const nameZh = tenderCode === "ALIPAY" ? "支付寶" : "WeChat Pay";
     const nameEn = tenderCode === "ALIPAY" ? "Alipay" : "WeChat Pay";
@@ -96,6 +136,7 @@ async function applyStockAndCrmForBillLinesInTx(
         .where(eq(customers.id, params.customerId))
         .for("update");
       const customerPoints = custRows[0]?.pointsBalance ?? 0;
+      const runtimeCfg = await loadRuntimeTxConfig(tx);
       const crm = calculateCrmPoints(
         params.lines.map((l) => ({
           sku: l.sku,
@@ -105,6 +146,7 @@ async function applyStockAndCrmForBillLinesInTx(
           excludeFromCrmBonus: Boolean(l.excludeFromCrmBonus),
         })),
         customerPoints,
+        { enabledRids: runtimeCfg.enabledRids },
       );
       if (!crm.redemptionAllowed) {
         throw new Error(crm.redemptionError ?? "Insufficient CRM points");
@@ -416,6 +458,7 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       );
     }
 
+    const runtimeCfg = await loadRuntimeTxConfig(tx);
     const totals = calculateBillTotals(
       input.lines.map((l, idx) => ({
         sku: l.sku,
@@ -425,9 +468,20 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         lineDiscountAmountHkd: l.lineDiscountAmountHkd ?? 0,
         dk: idx + 1,
       })),
+      {
+        roundLevel: runtimeCfg.roundLevel,
+        billItemRound: runtimeCfg.billItemRound,
+        billTotalRound: runtimeCfg.billTotalRound,
+      },
     );
 
     const isHeld = input.status === "held";
+    if (!isHeld && input.docType === "SALES_INVOICE" && !runtimeCfg.allowZeroDeposit) {
+      const initSum = input.initialPayments.reduce((s, p) => s + Number(p.amountHkd || 0), 0);
+      if (initSum <= 0) {
+        throw new Error("系統設定不允許零訂金開立發票，請先輸入訂金");
+      }
+    }
     let customerPoints = 0;
     if (input.customerId) {
       const custRows = await tx
@@ -450,6 +504,7 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         excludeFromCrmBonus: l.excludeFromCrmBonus,
       })),
       customerPoints,
+      { enabledRids: runtimeCfg.enabledRids },
     );
 
     if (!isHeld && input.customerId && !crm.redemptionAllowed) {
@@ -725,6 +780,15 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         const currentQty = Number(balRows[0]?.onHandQty ?? 0);
         const currentCost = Number(balRows[0]?.movingAvgCost ?? prod.avgCost ?? 0);
         const nextQty = currentQty + delta;
+        if (
+          !isHeld &&
+          (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE") &&
+          !runtimeCfg.allowNegStockSelling &&
+          delta < 0 &&
+          nextQty < -0.0001
+        ) {
+          throw new Error(`庫存不足（已禁止負庫存銷售）：${l.sku} 現存 ${currentQty}`);
+        }
         let nextCost = currentCost;
         if (input.docType === "GOODS_RECEIPT" && nextQty > 0) {
           nextCost = roundToCents((Math.max(0, currentQty) * currentCost + stockQuantity * l.unitPriceHkd) / nextQty);
@@ -1058,6 +1122,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       }
     }
 
+    const runtimeCfg = await loadRuntimeTxConfig(tx);
     const totals = calculateBillTotals(
       input.lines.map((l, idx) => ({
         sku: l.sku,
@@ -1067,6 +1132,11 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         lineDiscountAmountHkd: l.lineDiscountAmountHkd ?? 0,
         dk: idx + 1,
       })),
+      {
+        roundLevel: runtimeCfg.roundLevel,
+        billItemRound: runtimeCfg.billItemRound,
+        billTotalRound: runtimeCfg.billTotalRound,
+      },
     );
 
     let customerPoints = 0;
@@ -1091,6 +1161,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         excludeFromCrmBonus: l.excludeFromCrmBonus,
       })),
       customerPoints,
+      { enabledRids: runtimeCfg.enabledRids },
     );
 
     if (!isHeld && input.customerId && !crm.redemptionAllowed) {

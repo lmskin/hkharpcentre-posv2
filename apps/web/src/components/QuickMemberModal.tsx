@@ -36,9 +36,30 @@ export function QuickMemberModal({
   const [phone, setPhone] = useState(mode === "edit" ? customer?.phone ?? "" : "");
   const [email, setEmail] = useState(mode === "edit" ? customer?.email ?? "" : "");
   const [address, setAddress] = useState(mode === "edit" ? customer?.address ?? "" : "");
+  const [gradeId, setGradeId] = useState("");
+  const [districtCode, setDistrictCode] = useState("0");
+  const [grades, setGrades] = useState<Array<{ id: number; nameZh: string; nameEn: string }>>([]);
+  const [districts, setDistricts] = useState<Array<{ code: number; nameZh: string; nameEn: string }>>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            customerGrades?: Array<{ id: number; nameZh: string; nameEn: string }>;
+            crmSchema?: { districts?: Array<{ code: number; nameZh: string; nameEn: string }> };
+          } | null,
+        ) => {
+          if (Array.isArray(d?.customerGrades)) setGrades(d.customerGrades);
+          if (Array.isArray(d?.crmSchema?.districts)) setDistricts(d.crmSchema.districts);
+        },
+      )
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (mode !== "add") return;
@@ -83,6 +104,8 @@ export function QuickMemberModal({
           phone: phone.trim() || undefined,
           email: email.trim() || undefined,
           address: address.trim(),
+          gradeId: gradeId ? Number(gradeId) : undefined,
+          districtCode: Number(districtCode || 0) || undefined,
         }),
       });
       const body = (await res.json()) as { id?: number; legacyId?: string; error?: string };
@@ -228,6 +251,42 @@ export function QuickMemberModal({
                   className="border border-[#7f9db9] bg-white px-2 py-1"
                 />
               </label>
+              {grades.length > 0 ? (
+                <label className="grid grid-cols-[100px_1fr] items-center">
+                  會員等級
+                  <select
+                    name="memberGradeId"
+                    value={gradeId}
+                    onChange={(e) => setGradeId(e.target.value)}
+                    className="border border-[#7f9db9] bg-white px-2 py-1"
+                  >
+                    <option value="">（不變更 / 預設）</option>
+                    {grades.map((g) => (
+                      <option key={g.id} value={String(g.id)}>
+                        {g.nameZh || g.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {districts.length > 0 ? (
+                <label className="grid grid-cols-[100px_1fr] items-center">
+                  地區
+                  <select
+                    name="memberDistrictCode"
+                    value={districtCode}
+                    onChange={(e) => setDistrictCode(e.target.value)}
+                    className="border border-[#7f9db9] bg-white px-2 py-1"
+                  >
+                    <option value="0">未指定</option>
+                    {districts.map((d) => (
+                      <option key={d.code} value={String(d.code)}>
+                        {d.nameZh} ({d.nameEn})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="grid grid-cols-[100px_1fr] items-start">
                 <span className="pt-1">地址</span>
                 <textarea

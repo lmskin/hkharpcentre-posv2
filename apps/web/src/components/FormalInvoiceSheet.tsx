@@ -423,7 +423,11 @@ export function FormalInvoiceSheet({
           <div>Swift Code: {tpl.swiftCode}</div>
           <div>Bank Code: {tpl.bankCode}</div>
           <div>Beneficiary A/C Name: {tpl.beneficiaryName}</div>
-          <div>Beneficiary A/C No.: {tpl.beneficiaryAcct}</div>
+          <div>
+            Beneficiary A/C No.: {tpl.beneficiaryAcct}
+            {tpl.fpsId ? ` · FPS ID: ${tpl.fpsId}` : ""}
+          </div>
+          {tpl.paymentTermsNote ? <div>Payment Note: {tpl.paymentTermsNote}</div> : null}
         </div>
 
         {/* Terms & Staff */}

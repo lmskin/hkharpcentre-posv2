@@ -1,5 +1,12 @@
 import type { BillDocType, BillStatus, PaymentStatus, TenderCode } from "@hkharp/contracts";
 import { toScaled4, fromScaled4, roundToCents } from "./money";
+import { parsePosRoundSpec, posRound } from "./rounding";
+
+export interface BillRoundOptions {
+  roundLevel?: number;
+  billItemRound?: string;
+  billTotalRound?: string;
+}
 
 export interface DomainBillLine {
   sku?: string;
@@ -35,7 +42,16 @@ export interface BillTotals {
  * Empirically verified across 28,299 XC=99 V47 bills (99.93% exact cent parity):
  * Active bill totals sum non-cancelled, non-modifier, dk > 0 lines (excluding dk <= -1000 CRM bonus rows).
  */
-export function calculateBillTotals(lines: readonly DomainBillLine[]): BillTotals {
+export function calculateBillTotals(
+  lines: readonly DomainBillLine[],
+  roundOptions?: BillRoundOptions,
+): BillTotals {
+  const roundLevel = roundOptions?.roundLevel ?? 0;
+  const itemRule =
+    roundLevel >= 1 && roundOptions?.billItemRound ? parsePosRoundSpec(roundOptions.billItemRound) : null;
+  const totalRule =
+    roundLevel >= 2 && roundOptions?.billTotalRound ? parsePosRoundSpec(roundOptions.billTotalRound) : null;
+
   let grossScaled = 0;
   let netScaled = 0;
   let activeLineCount = 0;
@@ -51,7 +67,9 @@ export function calculateBillTotals(lines: readonly DomainBillLine[]): BillTotal
     const lineGrossHkd = line.quantity * line.unitPriceHkd;
     const rate = line.discountRate ?? 0;
     const fixedDisc = line.lineDiscountAmountHkd ?? 0;
-    const lineNetHkd = lineGrossHkd * (1 - rate) - fixedDisc;
+    const rawLineNetHkd = lineGrossHkd * (1 - rate) - fixedDisc;
+    const lineNetHkd =
+      itemRule && itemRule.mode !== "NONE" ? posRound(rawLineNetHkd, itemRule.unit, itemRule.mode) : rawLineNetHkd;
 
     const lineGrossScaled = toScaled4(lineGrossHkd);
     const lineNetScaled = toScaled4(lineNetHkd);
@@ -67,8 +85,12 @@ export function calculateBillTotals(lines: readonly DomainBillLine[]): BillTotal
   });
 
   const grossAmountHkd = roundToCents(fromScaled4(grossScaled));
-  const netAmountHkd = roundToCents(fromScaled4(netScaled));
-  const discountAmountHkd = roundToCents(grossAmountHkd - netAmountHkd);
+  const rawNetAmountHkd = roundToCents(fromScaled4(netScaled));
+  const netAmountHkd =
+    totalRule && totalRule.mode !== "NONE"
+      ? roundToCents(posRound(rawNetAmountHkd, totalRule.unit, totalRule.mode))
+      : rawNetAmountHkd;
+  const discountAmountHkd = roundToCents(Math.max(0, grossAmountHkd - netAmountHkd));
 
   return {
     lines: computedLines,

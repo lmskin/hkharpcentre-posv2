@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CardLast4Schema, RecordPaymentInputSchema, TenderCodeSchema } from "@hkharp/contracts";
 import {
   cancelInvoicePaymentTx,
+  hasRolePermission,
   requireSharedDb,
   settleInvoiceArTx,
   updateInvoicePaymentTx,
@@ -53,6 +54,9 @@ export async function POST(
 ) {
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!(await hasRolePermission(auth.session.roleLevel, "SETTLE_AR"))) {
+    return NextResponse.json({ error: "權限不足（需要 SETTLE_AR 權限）" }, { status: 403 });
+  }
 
   const { invoiceNo } = await context.params;
   const raw = await request.json().catch(() => null);
