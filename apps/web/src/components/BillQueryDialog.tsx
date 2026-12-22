@@ -5,7 +5,13 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { formatHkd } from "@hkharp/domain/money";
 import { LegacyIcon } from "@/components/LegacyIcons";
-import { ReceiptPreview, type ReceiptDetail } from "@/components/ReceiptPreview";
+import {
+  INVOICE_CURRENCIES,
+  ReceiptPreview,
+  type InvoiceCurrency,
+  type ReceiptDetail,
+} from "@/components/ReceiptPreview";
+import { FormalInvoiceSheet } from "@/components/FormalInvoiceSheet";
 import { DepositPaymentDialog } from "@/components/DepositPaymentDialog";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
 
@@ -180,8 +186,11 @@ export function BillQueryDialog({
 
   const [previewLang, setPreviewLang] = useState<"TC" | "EN">("TC");
   const [previewDocTitle, setPreviewDocTitle] = useState<
-    "Invoice" | "Harp Invoice" | "Rental Invoice" | "OnlineShop Order"
+    "Invoice" | "Receipt" | "Harp Invoice" | "Rental Invoice" | "OnlineShop Order"
   >("Invoice");
+  const [previewCurrency, setPreviewCurrency] = useState<InvoiceCurrency>("HK");
+  const [printPaperSize, setPrintPaperSize] = useState<"auto" | "a4" | "a5" | "thermal80">("auto");
+  const [previewExpanded, setPreviewExpanded] = useState(false);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const fetchSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
@@ -849,7 +858,12 @@ export function BillQueryDialog({
         {/* Main 3-Column Body */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Left Preview + Vertical Strip */}
-          <div className="flex w-[320px] shrink-0 border-r border-[#808080] bg-[#ece9d8]">
+          <div
+            data-testid="bill-query-preview-pane"
+            className={`flex shrink-0 border-r border-[#808080] bg-[#ece9d8] transition-all duration-150 ${
+              previewExpanded ? "w-[58%] max-w-[780px]" : "w-[376px]"
+            }`}
+          >
             {/* Far-left Vertical Preview Icon Strip */}
             <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-[#aca899] bg-[#d4d0c8] py-1.5">
               <button
@@ -903,6 +917,19 @@ export function BillQueryDialog({
               </button>
               <button
                 type="button"
+                title={previewExpanded ? "收合預覽" : "放大檢視"}
+                onClick={() => setPreviewExpanded((v) => !v)}
+                className={`flex w-10 flex-col items-center border border-[#808080] py-1 text-[10px] font-bold leading-tight ${
+                  previewExpanded
+                    ? "bg-[#316ac5] text-white hover:bg-[#2555a0]"
+                    : "bg-[#ece9d8] text-[#003399] hover:bg-white"
+                }`}
+              >
+                <span aria-hidden="true">{previewExpanded ? "⤡" : "⤢"}</span>
+                <span>{previewExpanded ? "收合" : "放大"}</span>
+              </button>
+              <button
+                type="button"
                 title="語文切換"
                 onClick={() => setPreviewLang((l) => (l === "TC" ? "EN" : "TC"))}
                 className="flex w-10 flex-col items-center border border-[#808080] bg-[#ece9d8] py-1 text-[10px] font-bold leading-tight text-[#003399] hover:bg-white"
@@ -946,6 +973,7 @@ export function BillQueryDialog({
                   {(
                     [
                       ["Invoice", "Invoice"],
+                      ["Receipt", "Receipt"],
                       ["Harp Invoice", "Harp"],
                       ["Rental Invoice", "Rental"],
                       ["OnlineShop Order", "Online"],
@@ -966,15 +994,73 @@ export function BillQueryDialog({
                   ))}
                 </div>
               ) : null}
+              <div className="mb-1.5 flex flex-wrap items-center gap-1 border-b border-[#d4d0c8] pb-1.5 text-[10px]">
+                <span className="font-bold text-[#333]">紙張:</span>
+                {(
+                  [
+                    ["auto", "跟紙張"],
+                    ["a4", "A4"],
+                    ["a5", "A5"],
+                    ["thermal80", "80mm"],
+                  ] as const
+                ).map(([sz, label]) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setPrintPaperSize(sz)}
+                    className={`border px-1.5 py-0.5 ${
+                      printPaperSize === sz
+                        ? "border-[#0a246a] bg-[#0a246a] font-bold text-white"
+                        : "border-[#aca899] bg-[#ece9d8] text-black hover:bg-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="ml-1 font-bold text-[#333]">幣別:</span>
+                {INVOICE_CURRENCIES.map((cur) => (
+                  <button
+                    key={cur}
+                    type="button"
+                    onClick={() => setPreviewCurrency(cur)}
+                    className={`border px-1.5 py-0.5 ${
+                      previewCurrency === cur
+                        ? "border-[#14532d] bg-[#15803d] font-bold text-white"
+                        : "border-[#aca899] bg-[#ece9d8] text-black hover:bg-white"
+                    }`}
+                  >
+                    {cur}
+                  </button>
+                ))}
+              </div>
               {detailLoading ? (
                 <div className="py-12 text-center text-[#666]">載入單據明細中...</div>
               ) : detail ? (
-                <ReceiptPreview
-                  detail={detail}
-                  deliveryNoteMode={tab === "unprocessed"}
-                  lang={previewLang}
-                  docTitle={previewDocTitle}
-                />
+                <div
+                  data-testid="bill-query-preview-area"
+                  role="button"
+                  tabIndex={0}
+                  title={previewExpanded ? "點擊收合發票預覽" : "點擊放大檢視發票"}
+                  onClick={() => setPreviewExpanded((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setPreviewExpanded((v) => !v);
+                    }
+                  }}
+                  className={`min-h-[calc(100%-64px)] ${
+                    previewExpanded ? "cursor-zoom-out" : "cursor-zoom-in"
+                  }`}
+                >
+                  <ReceiptPreview
+                    detail={detail}
+                    deliveryNoteMode={tab === "unprocessed"}
+                    lang={previewLang}
+                    docTitle={previewDocTitle}
+                    currency={previewCurrency}
+                    fluid={previewExpanded}
+                  />
+                </div>
               ) : (
                 <div className="py-12 text-center text-[#666]">請選擇單據以檢視明細</div>
               )}
@@ -1805,12 +1891,39 @@ export function BillQueryDialog({
       {typeof document !== "undefined" && detail
         ? createPortal(
             <div id="bill-query-print-sheet" className="hidden print:block">
-              <ReceiptPreview
-                detail={detail}
-                deliveryNoteMode={tab === "unprocessed"}
-                lang={previewLang}
-                docTitle={previewDocTitle}
-              />
+              <style media="print">{`
+                @page {
+                  size: ${
+                    printPaperSize === "a4"
+                      ? "A4 portrait"
+                      : printPaperSize === "a5"
+                        ? "A5 portrait"
+                        : printPaperSize === "thermal80"
+                          ? "80mm auto"
+                          : "auto"
+                  };
+                  margin: ${printPaperSize === "thermal80" ? "2mm" : printPaperSize === "a4" ? "10mm" : "8mm"};
+                }
+              `}</style>
+              {tab !== "unprocessed" && (printPaperSize === "a4" || printPaperSize === "a5") ? (
+                <FormalInvoiceSheet
+                  detail={detail}
+                  docTitle={previewDocTitle}
+                  currency={previewCurrency}
+                  paperSize={printPaperSize}
+                  printAdaptive
+                />
+              ) : (
+                <ReceiptPreview
+                  detail={detail}
+                  deliveryNoteMode={tab === "unprocessed"}
+                  lang={previewLang}
+                  docTitle={previewDocTitle}
+                  currency={previewCurrency}
+                  printAdaptive
+                  printPaperSize={printPaperSize}
+                />
+              )}
             </div>,
             document.body,
           )

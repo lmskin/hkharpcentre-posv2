@@ -10,6 +10,8 @@ const NAV_LINKS = [
   { href: "/", label: "POS" },
   { href: "/invoices", label: "Invoices & AR" },
   { href: "/backoffice/products", label: "Products" },
+  { href: "/backoffice/categories", label: "Categories" },
+  { href: "/backoffice/harps", label: "Harps & Rental" },
   { href: "/backoffice/customers", label: "Customers" },
   { href: "/backoffice/suppliers", label: "Suppliers" },
   { href: "/backoffice/stock", label: "Stock" },

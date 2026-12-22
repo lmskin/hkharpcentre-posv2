@@ -57,9 +57,9 @@ async function main() {
         (SELECT COUNT(*) FROM pos_menu_buttons) AS pos_menu_buttons,
         (SELECT COUNT(*) FROM bills WHERE source_table='HistHeader') AS hist_header,
         (SELECT COUNT(*) FROM bills WHERE source_table='OfficeXHeader') AS office_only,
-        (SELECT COUNT(*) FROM bill_lines) AS total_lines,
-        (SELECT COUNT(*) FROM bill_payments) AS bill_payments_non_dlybal,
-        (SELECT COUNT(*) FROM day_end_batches) AS batch_header`,
+        (SELECT COUNT(*) FROM bill_lines bl JOIN bills b ON b.id = bl.bill_id WHERE b.source_table IN ('HistHeader', 'OfficeXHeader')) AS total_lines,
+        (SELECT COUNT(*) FROM bill_payments bp JOIN bills b ON b.id = bp.bill_id WHERE b.source_table IN ('HistHeader', 'OfficeXHeader') AND bp.legacy_pk IS NOT NULL) AS bill_payments_non_dlybal,
+        (SELECT COUNT(*) FROM day_end_batches WHERE legacy_bk IS NOT NULL AND legacy_bk NOT LIKE 'V2-%') AS batch_header`,
     );
     const mc = (mysqlCountsRaw as Array<Record<string, number>>)[0]!;
 
@@ -109,7 +109,7 @@ async function main() {
       "SELECT PM, CAST(SUM(PA) AS DECIMAL(18,2)) AS sum_pa FROM dbo.HistPayment WHERE CA = 0 AND PM <> 8 GROUP BY PM ORDER BY PM",
     );
     const [mysqlTenderSumsRaw] = await conn.query(
-      "SELECT tender_code, ROUND(SUM(amount), 2) AS sum_pa FROM bill_payments WHERE voided = 0 GROUP BY tender_code",
+      "SELECT bp.tender_code, ROUND(SUM(bp.amount), 2) AS sum_pa FROM bill_payments bp JOIN bills b ON b.id = bp.bill_id WHERE bp.voided = 0 AND b.source_table IN ('HistHeader', 'OfficeXHeader') AND bp.legacy_pk IS NOT NULL GROUP BY bp.tender_code",
     );
     const mysqlByTender = new Map<string, number>(
       (mysqlTenderSumsRaw as Array<{ tender_code: string; sum_pa: string }>).map((r) => [r.tender_code, Number(r.sum_pa)]),

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TenderCode } from "@hkharp/contracts";
 import { formatHkd } from "@hkharp/domain/money";
+import { validateOctopusAmountHkd } from "@hkharp/domain/octopus-rules";
 import type { ReceiptDetail } from "@/components/ReceiptPreview";
 
 const DEPOSIT_TENDERS: ReadonlyArray<{ code: TenderCode; label: string }> = [
@@ -86,6 +87,18 @@ export function DepositPaymentDialog({
     if (!Number.isFinite(amt) || amt <= 0) {
       setErrorMsg("請輸入有效金額");
       return;
+    }
+    const roundedAmt = Number(amt.toFixed(2));
+    if (editorMode === "add" && tenderCode !== "CASH" && roundedAmt > detail.bill.balanceDueHkd + 0.005) {
+      setErrorMsg(`非現金付款不可超過尚欠餘額 ${formatHkd(detail.bill.balanceDueHkd)}`);
+      return;
+    }
+    if (tenderCode === "OCTOPUS") {
+      const octoCheck = validateOctopusAmountHkd(roundedAmt);
+      if (!octoCheck.ok) {
+        setErrorMsg(octoCheck.reason);
+        return;
+      }
     }
     setBusy(true);
     setErrorMsg("");

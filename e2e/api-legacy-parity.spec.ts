@@ -77,17 +77,17 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     };
     expect(health.ok).toBe(true);
     expect(health.mysql.connected).toBe(true);
-    expect(health.mysql.tableCount).toBe(37);
-    expect(health.mysql.productCount).toBe(1983);
+    expect(health.mysql.tableCount).toBe(41);
+    expect(health.mysql.productCount).toBe(1984);
 
-    // Compare MySQL bills.doc_type counts directly against SQL Server Scratch_DataGXHarpS1V47 when sqlcmd is available
+    // Compare MySQL bills.doc_type counts directly against SQL Server DataGXHarpS1V47 when sqlcmd is available
     let sqlcmdStdout: string | null = null;
     try {
       const { stdout } = await execFileAsync("sqlcmd", [
         "-S",
-        "localhost",
+        process.env.LEGACY_MSSQL_SERVER ?? "tcp:localhost,2343",
         "-d",
-        "Scratch_DataGXHarpS1V47",
+        process.env.LEGACY_GX_DATABASE ?? "DataGXHarpS1V47",
         "-E",
         "-C",
         "-h",
@@ -148,7 +148,7 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     const stockView = await request.get("/api/catalog?view=stock&pageSize=10");
     expect(stockView.status()).toBe(200);
     const stockJson = (await stockView.json()) as { total: number; items: unknown[] };
-    expect(stockJson.total).toBe(1983);
+    expect(stockJson.total).toBe(1984);
   });
 
   test("Module 6: Hardware Bridge WS/HTTP contract, 100022 recovery, & /api/octopus/settle", async ({ request }) => {
@@ -481,7 +481,7 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
 
     // Petty payout voucher
     const payRes = await postOffice("PETTY_PAYOUT", 1, 35);
-    expect(payRes.invoiceNo.startsWith("PAY-")).toBe(true);
+    expect(payRes.invoiceNo.startsWith("T12")).toBe(true);
 
     // Movement ledger check
     const movRes = await request.get(`/api/stock?productId=${prodId}`);
@@ -984,6 +984,128 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
         ),
       ).toBe(Number(s.netTotalHkd.toFixed(2)));
     }
+  });
+
+  test("Catalog, Categories, Subcategories & POS Quick-Pick Buttons CRUD + RBAC", async ({ request }) => {
+    // 1. L1 cashier blocked without managerPin
+    const l1Res = await loginApi(request, { pin: "111111" });
+    expect(l1Res.status()).toBe(200);
+    const catDeny = await request.post("/api/categories", {
+      data: { action: "upsert_category", nameZh: "未授權分類" },
+    });
+    expect(catDeny.status()).toBe(403);
+    const prodDelDeny = await request.delete("/api/products?barcode=210810");
+    expect(prodDelDeny.status()).toBe(403);
+
+    // 2. GET /api/categories returns all 29 legacy main categories & 91 BBGroup subcategories
+    const catListRes = await request.get("/api/categories");
+    expect(catListRes.status()).toBe(200);
+    const catBody = (await catListRes.json()) as {
+      categories: Array<{
+        legacyC1: number;
+        nameZh: string;
+        subcategories: Array<{ legacyC1s1: number; nameZh: string }>;
+      }>;
+      posMenus: Array<{ id: number; code: string; tabs: Array<{ ft: number; labelZh: string }> }>;
+    };
+    expect(catBody.categories.length).toBeGreaterThanOrEqual(29);
+    const pedalWire = catBody.categories.find((c) => c.legacyC1 === 11);
+    expect(pedalWire?.subcategories.map((s) => s.nameZh)).toEqual(["5th", "6th", "7th"]);
+    const harpCode = catBody.categories.find((c) => c.legacyC1 === 3);
+    expect(harpCode?.subcategories.some((s) => s.nameZh === "Pedal Harp (Lyon &Healy)")).toBe(true);
+
+    // 3. L4+ login -> create category + show in POS -> create subcategory -> create product & attach button -> delete
+    await loginApi(request, { pin: "000000" });
+
+    const newCatRes = await request.post("/api/categories", {
+      data: {
+        action: "upsert_category",
+        nameZh: "E2E 測試分類",
+        nameEn: "E2E Test Cat",
+        showInPosMenu: true,
+      },
+    });
+    expect(newCatRes.status()).toBe(201);
+    const newCat = (await newCatRes.json()) as {
+      id: number;
+      legacyC1: number;
+      posMenus: Array<{ id: number; code: string; titleZh: string }>;
+    };
+    const newMenu = newCat.posMenus.find((m) => m.code === `BBG_${newCat.legacyC1}`);
+    expect(newMenu).toBeDefined();
+
+    const newSubRes = await request.post("/api/categories", {
+      data: {
+        action: "upsert_subcategory",
+        legacyC1: newCat.legacyC1,
+        nameZh: "E2E 副頁",
+        nameEn: "E2E Sub Tab",
+      },
+    });
+    expect(newSubRes.status()).toBe(201);
+    const newSub = (await newSubRes.json()) as { id: number; legacyC1s1: number };
+
+    const newProdRes = await request.post("/api/products", {
+      data: {
+        barcode: "E2E-CAT-SKU1",
+        ubc: "E2E-CAT-UBC1",
+        nameZh: "E2E 整合測試貨品",
+        nameEn: "E2E Integrated Product",
+        shortName: "E2E測試品",
+        brand: "Bow Brand",
+        minStock: 3,
+        remarks: "E2E Maint3.0 fields",
+        legacyC1: newCat.legacyC1,
+        legacyC1s1: newSub.legacyC1s1,
+        sellPriceHkd: 188,
+        lastPurchaseCostHkd: 95,
+        avgCostHkd: 100,
+        assignPosButton: {
+          menuId: newMenu!.id,
+          ft: newSub.legacyC1s1,
+          bli: 1,
+          labelZh: "E2E按鈕1",
+          colorHex: "#dbeafe",
+        },
+      },
+    });
+    expect(newProdRes.status()).toBe(201);
+
+    const verifyExact = await (await request.get("/api/products?exactCode=E2E-CAT-SKU1")).json();
+    expect(verifyExact.item.shortName).toBe("E2E測試品");
+    expect(verifyExact.item.brand).toBe("Bow Brand");
+    expect(verifyExact.item.minStock).toBe(3);
+    expect(verifyExact.item.categoryC1s1).toBe(newSub.legacyC1s1);
+
+    // Deleting non-empty category must be rejected
+    const denyCatDel = await request.post("/api/categories", {
+      data: { action: "delete_category", id: newCat.id },
+    });
+    expect(denyCatDel.status()).toBe(422);
+
+    // Remove button, delete unreferenced product -> permanent delete, then delete category
+    const delBtnRes = await request.post("/api/categories", {
+      data: { action: "delete_pos_button", menuId: newMenu!.id, ft: newSub.legacyC1s1, bli: 1 },
+    });
+    expect(delBtnRes.status()).toBe(200);
+
+    const delProdRes = await request.delete("/api/products?barcode=E2E-CAT-SKU1");
+    expect(delProdRes.status()).toBe(200);
+    expect((await delProdRes.json()).mode).toBe("deleted");
+
+    const delCatRes = await request.post("/api/categories", {
+      data: { action: "delete_category", id: newCat.id },
+    });
+    expect(delCatRes.status()).toBe(200);
+
+    // Deleting a historically referenced product (210810) must soft-deactivate instead of hard-deleting
+    const deactRes = await request.delete("/api/products?barcode=210810");
+    expect(deactRes.status()).toBe(200);
+    expect((await deactRes.json()).mode).toBe("deactivated");
+    const afterDeact = await (await request.get("/api/products?exactCode=210810")).json();
+    expect(afterDeact.item.active).toBe(false);
+    // Restore 210810 immediately for subsequent tests
+    await conn.query("UPDATE products SET active = 1 WHERE barcode = '210810'");
   });
 
   test("Autocomplete & Autosuggestion API (/api/suggest) works passwordless in dev mode", async ({ playwright, baseURL }) => {

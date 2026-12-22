@@ -1,0 +1,809 @@
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { products } from "./schema/catalog";
+import { customers, customerSpecialPrices } from "./schema/crm";
+import { harpInventory, harpRentals } from "./schema/harps";
+import { getAppSettings, requireSharedDb, upsertAppSetting } from "./queries";
+
+export type HarpRentalLocationStatus =
+  | "ON_RENTAL"
+  | "CENTRE"
+  | "WAREHOUSE"
+  | "SOLD_SELLING"
+  | "WAITING_LIST";
+
+export type HarpInventoryStatus =
+  | "IN_STOCK"
+  | "IN_TRANSIT_UNRESERVED"
+  | "PREORDER_IN_TRANSIT"
+  | "SOLD_PENDING_DELIVERY"
+  | "COMPLETED";
+
+export interface HarpRentalRecord {
+  id: number;
+  locationStatus: HarpRentalLocationStatus;
+  productId: number | null;
+  sku: string;
+  model: string;
+  harpType: string;
+  serialNo: string;
+  color: string;
+  customerId: number | null;
+  customerName: string;
+  contact: string;
+  dueDateText: string;
+  dueDate: string | null;
+  highlightFlag: string;
+  followUpRemark: string;
+  monthlyRentHkd: number | null;
+  buyoutPriceHkd: number | null;
+  updatedAtIso: string;
+}
+
+export interface HarpInventoryRecord {
+  id: number;
+  productId: number | null;
+  sku: string;
+  ubc: string;
+  brand: string;
+  model: string;
+  serialNo: string;
+  color: string;
+  harpCategory: string;
+  isSecondhand: boolean;
+  inventoryStatus: HarpInventoryStatus;
+  location: string;
+  customerId: number | null;
+  customerName: string;
+  customerTel: string;
+  ovNo: string;
+  poNo: string;
+  hInvoiceNo: string;
+  dInvoiceNo: string;
+  arrivalTime: string;
+  teacherName: string;
+  studioTeacherType: string;
+  moverName: string;
+  recipientName: string;
+  deliveryAddress: string;
+  shippingStatus: string;
+  paymentRemark: string;
+  sellingPriceHkd: number | null;
+  remarks: string;
+  updatedAtIso: string;
+}
+
+export interface AvailableHarpSnItem {
+  id: number;
+  productId: number | null;
+  sku: string;
+  ubc: string;
+  brand: string;
+  model: string;
+  serialNo: string;
+  color: string;
+  inventoryStatus: HarpInventoryStatus;
+  location: string;
+  isSecondhand: boolean;
+  poNo: string;
+  remarks: string;
+}
+
+export interface CustomerSpecialPriceRecord {
+  id: number;
+  customerId: number;
+  productId: number;
+  sku: string;
+  ubc: string;
+  productNameZh: string;
+  productNameEn: string;
+  regularPriceHkd: number;
+  pricingMode: "PRICE" | "DISCOUNT";
+  specialPriceHkd: number | null;
+  discountRate: number | null;
+  remarks: string;
+  updatedAtIso: string;
+}
+
+export interface DiscountPresetItem {
+  id: string;
+  label: string;
+  rate: number;
+}
+
+export const DEFAULT_DISCOUNT_PRESETS: DiscountPresetItem[] = [
+  { id: "vip_10", label: "VIP 9折 (10%)", rate: 0.1 },
+  { id: "teacher_15", label: "師生 85折 (15%)", rate: 0.15 },
+  { id: "birthday_20", label: "生日 8折 (20%)", rate: 0.2 },
+  { id: "staff_30", label: "員工 7折 (30%)", rate: 0.3 },
+];
+
+export function inferHarpBrand(sku: string, model: string): string {
+  const s = sku.toUpperCase();
+  if (s.startsWith("HCSV")) return "Salvi";
+  if (s.startsWith("HCLH")) return "Lyon & Healy";
+  const m = model.toLowerCase();
+  if (
+    m.includes("salvi") ||
+    m.includes("mia") ||
+    m.includes("gaia") ||
+    m.includes("hermes") ||
+    m.includes("juno") ||
+    m.includes("titan") ||
+    m.includes("ana") ||
+    m.includes("daphne") ||
+    m.includes("arion") ||
+    m.includes("aurora") ||
+    m.includes("apollo") ||
+    m.includes("iris") ||
+    m.includes("minerva") ||
+    m.includes("diana") ||
+    m.includes("arianna") ||
+    m.includes("m2") ||
+    m.includes("donegal") ||
+    m.includes("una") ||
+    m.includes("delta")
+  ) {
+    return "Salvi";
+  }
+  if (
+    m.includes("lyon") ||
+    m.includes("ogden") ||
+    m.includes("prelude") ||
+    m.includes("troubadour") ||
+    m.includes("drake") ||
+    m.includes("chicago") ||
+    m.includes("style ")
+  ) {
+    return "Lyon & Healy";
+  }
+  return "";
+}
+
+function mapRentalRow(r: typeof harpRentals.$inferSelect): HarpRentalRecord {
+  return {
+    id: r.id,
+    locationStatus: (r.locationStatus as HarpRentalLocationStatus) || "ON_RENTAL",
+    productId: r.productId ?? null,
+    sku: r.sku,
+    model: r.model,
+    harpType: r.harpType,
+    serialNo: r.serialNo,
+    color: r.color,
+    customerId: r.customerId ?? null,
+    customerName: r.customerName,
+    contact: r.contact,
+    dueDateText: r.dueDateText,
+    dueDate: r.dueDate ?? null,
+    highlightFlag: r.highlightFlag,
+    followUpRemark: r.followUpRemark,
+    monthlyRentHkd: r.monthlyRentHkd !== null ? Number(r.monthlyRentHkd) : null,
+    buyoutPriceHkd: r.buyoutPriceHkd !== null ? Number(r.buyoutPriceHkd) : null,
+    updatedAtIso: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : String(r.updatedAt),
+  };
+}
+
+function mapInventoryRow(r: typeof harpInventory.$inferSelect): HarpInventoryRecord {
+  return {
+    id: r.id,
+    productId: r.productId ?? null,
+    sku: r.sku,
+    ubc: r.ubc,
+    brand: r.brand,
+    model: r.model,
+    serialNo: r.serialNo,
+    color: r.color,
+    harpCategory: r.harpCategory,
+    isSecondhand: Boolean(r.isSecondhand),
+    inventoryStatus: (r.inventoryStatus as HarpInventoryStatus) || "IN_STOCK",
+    location: r.location,
+    customerId: r.customerId ?? null,
+    customerName: r.customerName,
+    customerTel: r.customerTel,
+    ovNo: r.ovNo,
+    poNo: r.poNo,
+    hInvoiceNo: r.hInvoiceNo,
+    dInvoiceNo: r.dInvoiceNo,
+    arrivalTime: r.arrivalTime,
+    teacherName: r.teacherName,
+    studioTeacherType: r.studioTeacherType,
+    moverName: r.moverName,
+    recipientName: r.recipientName,
+    deliveryAddress: r.deliveryAddress,
+    shippingStatus: r.shippingStatus,
+    paymentRemark: r.paymentRemark,
+    sellingPriceHkd: r.sellingPriceHkd !== null ? Number(r.sellingPriceHkd) : null,
+    remarks: r.remarks,
+    updatedAtIso: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : String(r.updatedAt),
+  };
+}
+
+export async function listHarpInventory(filters?: {
+  status?: string;
+  q?: string;
+  sku?: string;
+  onlySecondhand?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  items: HarpInventoryRecord[];
+  total: number;
+  statusCounts: Record<string, number>;
+}> {
+  const { db, pool } = requireSharedDb();
+  const limit = Math.min(500, Math.max(1, filters?.limit ?? 200));
+  const offset = Math.max(0, filters?.offset ?? 0);
+
+  const conditions = [];
+  if (filters?.status && filters.status !== "ALL") {
+    conditions.push(eq(harpInventory.inventoryStatus, filters.status));
+  }
+  if (filters?.sku?.trim()) {
+    conditions.push(eq(harpInventory.sku, filters.sku.trim()));
+  }
+  if (filters?.onlySecondhand) {
+    conditions.push(eq(harpInventory.isSecondhand, true));
+  }
+  const q = (filters?.q ?? "").trim();
+  if (q) {
+    const like = `%${q}%`;
+    conditions.push(
+      or(
+        sql`${harpInventory.model} LIKE ${like}`,
+        sql`${harpInventory.brand} LIKE ${like}`,
+        sql`${harpInventory.serialNo} LIKE ${like}`,
+        sql`${harpInventory.color} LIKE ${like}`,
+        sql`${harpInventory.sku} LIKE ${like}`,
+        sql`${harpInventory.ubc} LIKE ${like}`,
+        sql`${harpInventory.customerName} LIKE ${like}`,
+        sql`${harpInventory.customerTel} LIKE ${like}`,
+        sql`${harpInventory.hInvoiceNo} LIKE ${like}`,
+        sql`${harpInventory.poNo} LIKE ${like}`,
+        sql`${harpInventory.ovNo} LIKE ${like}`,
+      )!,
+    );
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [rows, countRows, statusRows] = await Promise.all([
+    db
+      .select()
+      .from(harpInventory)
+      .where(whereClause)
+      .orderBy(
+        sql`FIELD(${harpInventory.inventoryStatus}, 'IN_STOCK', 'PREORDER_IN_TRANSIT', 'IN_TRANSIT_UNRESERVED', 'SOLD_PENDING_DELIVERY', 'COMPLETED')`,
+        desc(harpInventory.id),
+      )
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ total: sql<number>`COUNT(*)` })
+      .from(harpInventory)
+      .where(whereClause),
+    pool.query(
+      "SELECT inventory_status AS status, COUNT(*) AS cnt FROM harp_inventory GROUP BY inventory_status",
+    ),
+  ]);
+
+  const statusCounts: Record<string, number> = {
+    ALL: 0,
+    IN_STOCK: 0,
+    IN_TRANSIT_UNRESERVED: 0,
+    PREORDER_IN_TRANSIT: 0,
+    SOLD_PENDING_DELIVERY: 0,
+    COMPLETED: 0,
+  };
+  for (const sr of (statusRows[0] as Array<{ status: string; cnt: number }>) ?? []) {
+    const cnt = Number(sr.cnt ?? 0);
+    statusCounts[sr.status] = cnt;
+    statusCounts.ALL = (statusCounts.ALL ?? 0) + cnt;
+  }
+
+  return {
+    items: rows.map(mapInventoryRow),
+    total: Number(countRows[0]?.total ?? 0),
+    statusCounts,
+  };
+}
+
+export async function listAvailableHarpsForPos(): Promise<AvailableHarpSnItem[]> {
+  const { db } = requireSharedDb();
+  const rows = await db
+    .select({
+      id: harpInventory.id,
+      productId: harpInventory.productId,
+      sku: harpInventory.sku,
+      ubc: harpInventory.ubc,
+      brand: harpInventory.brand,
+      model: harpInventory.model,
+      serialNo: harpInventory.serialNo,
+      color: harpInventory.color,
+      inventoryStatus: harpInventory.inventoryStatus,
+      location: harpInventory.location,
+      isSecondhand: harpInventory.isSecondhand,
+      poNo: harpInventory.poNo,
+      remarks: harpInventory.remarks,
+    })
+    .from(harpInventory)
+    .where(
+      and(
+        inArray(harpInventory.inventoryStatus, ["IN_STOCK", "PREORDER_IN_TRANSIT"]),
+        sql`TRIM(${harpInventory.serialNo}) <> ''`,
+        sql`TRIM(${harpInventory.sku}) <> ''`,
+      ),
+    )
+    .orderBy(
+      sql`FIELD(${harpInventory.inventoryStatus}, 'IN_STOCK', 'PREORDER_IN_TRANSIT')`,
+      desc(harpInventory.id),
+    );
+
+  return rows.map((r) => ({
+    ...r,
+    inventoryStatus: r.inventoryStatus as HarpInventoryStatus,
+    isSecondhand: Boolean(r.isSecondhand),
+  }));
+}
+
+export async function upsertHarpInventoryRecord(input: {
+  id?: number;
+  sku?: string;
+  ubc?: string;
+  brand?: string;
+  model: string;
+  serialNo?: string;
+  color?: string;
+  harpCategory?: string;
+  isSecondhand?: boolean;
+  inventoryStatus?: HarpInventoryStatus;
+  location?: string;
+  customerId?: number | null;
+  customerName?: string;
+  customerTel?: string;
+  ovNo?: string;
+  poNo?: string;
+  hInvoiceNo?: string;
+  dInvoiceNo?: string;
+  arrivalTime?: string;
+  teacherName?: string;
+  studioTeacherType?: string;
+  moverName?: string;
+  recipientName?: string;
+  deliveryAddress?: string;
+  shippingStatus?: string;
+  paymentRemark?: string;
+  sellingPriceHkd?: number | null;
+  remarks?: string;
+}): Promise<HarpInventoryRecord> {
+  const { db } = requireSharedDb();
+  let productId: number | null = null;
+  let resolvedSku = (input.sku ?? "").trim();
+  let resolvedUbc = (input.ubc ?? "").trim();
+  if (resolvedSku) {
+    const prod = await db
+      .select({ id: products.id, barcode: products.barcode, ubc: products.ubc })
+      .from(products)
+      .where(eq(products.barcode, resolvedSku))
+      .limit(1);
+    if (prod[0]) {
+      productId = prod[0].id;
+      resolvedSku = prod[0].barcode;
+      if (!resolvedUbc) resolvedUbc = prod[0].ubc;
+    }
+  }
+
+  const values = {
+    productId,
+    sku: resolvedSku.slice(0, 40),
+    ubc: resolvedUbc.slice(0, 40),
+    brand: ((input.brand ?? "").trim() || inferHarpBrand(resolvedSku, input.model)).slice(0, 80),
+    model: input.model.trim().slice(0, 160),
+    serialNo: (input.serialNo ?? "").trim().slice(0, 80),
+    color: (input.color ?? "").trim().slice(0, 80),
+    harpCategory: (input.harpCategory ?? "").trim().slice(0, 40),
+    isSecondhand: Boolean(input.isSecondhand),
+    inventoryStatus: input.inventoryStatus ?? "IN_STOCK",
+    location: ((input.location ?? "").trim() || "Centre").slice(0, 80),
+    customerId: input.customerId ?? null,
+    customerName: (input.customerName ?? "").trim().slice(0, 200),
+    customerTel: (input.customerTel ?? "").trim().slice(0, 80),
+    ovNo: (input.ovNo ?? "").trim().slice(0, 80),
+    poNo: (input.poNo ?? "").trim().slice(0, 80),
+    hInvoiceNo: (input.hInvoiceNo ?? "").trim().slice(0, 64),
+    dInvoiceNo: (input.dInvoiceNo ?? "").trim().slice(0, 64),
+    arrivalTime: (input.arrivalTime ?? "").trim().slice(0, 80),
+    teacherName: (input.teacherName ?? "").trim().slice(0, 160),
+    studioTeacherType: (input.studioTeacherType ?? "").trim().slice(0, 80),
+    moverName: (input.moverName ?? "").trim().slice(0, 80),
+    recipientName: (input.recipientName ?? "").trim().slice(0, 120),
+    deliveryAddress: (input.deliveryAddress ?? "").trim().slice(0, 400),
+    shippingStatus: (input.shippingStatus ?? "").trim().slice(0, 80),
+    paymentRemark: (input.paymentRemark ?? "").trim().slice(0, 120),
+    sellingPriceHkd:
+      input.sellingPriceHkd !== null && input.sellingPriceHkd !== undefined
+        ? Number(input.sellingPriceHkd).toFixed(4)
+        : null,
+    remarks: (input.remarks ?? "").trim().slice(0, 500),
+    updatedAt: new Date(),
+  };
+
+  let targetId = input.id;
+  if (targetId) {
+    await db.update(harpInventory).set(values).where(eq(harpInventory.id, targetId));
+  } else {
+    const res = await db.insert(harpInventory).values(values);
+    targetId = Number(res[0].insertId);
+  }
+  const [saved] = await db.select().from(harpInventory).where(eq(harpInventory.id, targetId!)).limit(1);
+  return mapInventoryRow(saved!);
+}
+
+export async function deleteHarpInventoryRecord(id: number): Promise<{ ok: boolean }> {
+  const { db } = requireSharedDb();
+  await db.delete(harpInventory).where(eq(harpInventory.id, id));
+  return { ok: true };
+}
+
+export async function batchReceiveHarpsIntoInventory(input: {
+  sku: string;
+  serialNumbers: string[];
+  inventoryStatus?: HarpInventoryStatus;
+  poNo?: string;
+  location?: string;
+  remarks?: string;
+}): Promise<HarpInventoryRecord[]> {
+  const { db } = requireSharedDb();
+  const cleanSns = Array.from(
+    new Set(input.serialNumbers.map((s) => s.trim()).filter((s) => s.length > 0)),
+  );
+  if (cleanSns.length === 0) return [];
+
+  const [prod] = await db
+    .select()
+    .from(products)
+    .where(eq(products.barcode, input.sku.trim()))
+    .limit(1);
+
+  const modelName = prod ? prod.nameEn || prod.nameZh : input.sku.trim();
+  const brand = inferHarpBrand(input.sku, modelName);
+  const status = input.inventoryStatus ?? "IN_STOCK";
+  const results: HarpInventoryRecord[] = [];
+
+  for (const sn of cleanSns) {
+    const existing = await db
+      .select()
+      .from(harpInventory)
+      .where(and(eq(harpInventory.serialNo, sn), eq(harpInventory.sku, input.sku.trim())))
+      .limit(1);
+
+    if (existing[0]) {
+      const updated = await upsertHarpInventoryRecord({
+        id: existing[0].id,
+        sku: prod?.barcode ?? input.sku.trim(),
+        ubc: prod?.ubc ?? existing[0].ubc,
+        brand: existing[0].brand || brand,
+        model: existing[0].model || modelName,
+        serialNo: sn,
+        color: existing[0].color || prod?.colorName || "",
+        isSecondhand: existing[0].isSecondhand,
+        inventoryStatus:
+          existing[0].inventoryStatus === "IN_TRANSIT_UNRESERVED" ||
+          existing[0].inventoryStatus === "PREORDER_IN_TRANSIT"
+            ? status
+            : (existing[0].inventoryStatus as HarpInventoryStatus),
+        location: input.location ?? (existing[0].location || "Centre"),
+        poNo: input.poNo ?? existing[0].poNo,
+        sellingPriceHkd:
+          existing[0].sellingPriceHkd !== null
+            ? Number(existing[0].sellingPriceHkd)
+            : prod
+              ? Number(prod.sellPrice)
+              : null,
+        remarks: input.remarks ?? existing[0].remarks,
+      });
+      results.push(updated);
+    } else {
+      const created = await upsertHarpInventoryRecord({
+        sku: prod?.barcode ?? input.sku.trim(),
+        ubc: prod?.ubc ?? "",
+        brand,
+        model: modelName,
+        serialNo: sn,
+        color: prod?.colorName ?? "",
+        harpCategory: modelName.toLowerCase().includes("pedal") ? "Pedal" : "Lever",
+        isSecondhand: /second\s*hand|二手/i.test(modelName),
+        inventoryStatus: status,
+        location: input.location?.trim() || "Centre",
+        poNo: input.poNo ?? "",
+        sellingPriceHkd: prod ? Number(prod.sellPrice) : null,
+        remarks: input.remarks ?? "",
+      });
+      results.push(created);
+    }
+  }
+  return results;
+}
+
+export async function listHarpRentals(filters?: {
+  locationStatus?: string;
+  q?: string;
+}): Promise<{
+  items: HarpRentalRecord[];
+  statusCounts: Record<string, number>;
+}> {
+  const { db, pool } = requireSharedDb();
+  const conditions = [];
+  if (filters?.locationStatus && filters.locationStatus !== "ALL") {
+    conditions.push(eq(harpRentals.locationStatus, filters.locationStatus));
+  }
+  const q = (filters?.q ?? "").trim();
+  if (q) {
+    const like = `%${q}%`;
+    conditions.push(
+      or(
+        sql`${harpRentals.model} LIKE ${like}`,
+        sql`${harpRentals.serialNo} LIKE ${like}`,
+        sql`${harpRentals.color} LIKE ${like}`,
+        sql`${harpRentals.customerName} LIKE ${like}`,
+        sql`${harpRentals.contact} LIKE ${like}`,
+        sql`${harpRentals.followUpRemark} LIKE ${like}`,
+        sql`${harpRentals.sku} LIKE ${like}`,
+      )!,
+    );
+  }
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [rows, statusRows] = await Promise.all([
+    db
+      .select()
+      .from(harpRentals)
+      .where(whereClause)
+      .orderBy(
+        sql`FIELD(${harpRentals.locationStatus}, 'ON_RENTAL', 'CENTRE', 'WAREHOUSE', 'WAITING_LIST', 'SOLD_SELLING')`,
+        harpRentals.id,
+      ),
+    pool.query(
+      "SELECT location_status AS status, COUNT(*) AS cnt FROM harp_rentals GROUP BY location_status",
+    ),
+  ]);
+
+  const statusCounts: Record<string, number> = {
+    ALL: 0,
+    ON_RENTAL: 0,
+    CENTRE: 0,
+    WAREHOUSE: 0,
+    SOLD_SELLING: 0,
+    WAITING_LIST: 0,
+  };
+  for (const sr of (statusRows[0] as Array<{ status: string; cnt: number }>) ?? []) {
+    const cnt = Number(sr.cnt ?? 0);
+    statusCounts[sr.status] = cnt;
+    statusCounts.ALL = (statusCounts.ALL ?? 0) + cnt;
+  }
+
+  return {
+    items: rows.map(mapRentalRow),
+    statusCounts,
+  };
+}
+
+export async function upsertHarpRentalRecord(input: {
+  id?: number;
+  locationStatus: HarpRentalLocationStatus;
+  sku?: string;
+  model: string;
+  harpType?: string;
+  serialNo?: string;
+  color?: string;
+  customerId?: number | null;
+  customerName?: string;
+  contact?: string;
+  dueDateText?: string;
+  dueDate?: string | null;
+  highlightFlag?: string;
+  followUpRemark?: string;
+  monthlyRentHkd?: number | null;
+  buyoutPriceHkd?: number | null;
+}): Promise<HarpRentalRecord> {
+  const { db } = requireSharedDb();
+  let productId: number | null = null;
+  const resolvedSku = (input.sku ?? "").trim();
+  if (resolvedSku) {
+    const prod = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(eq(products.barcode, resolvedSku))
+      .limit(1);
+    if (prod[0]) productId = prod[0].id;
+  }
+
+  const values = {
+    locationStatus: input.locationStatus,
+    productId,
+    sku: resolvedSku.slice(0, 40),
+    model: input.model.trim().slice(0, 160),
+    harpType: ((input.harpType ?? "").trim() || "Lever").slice(0, 40),
+    serialNo: (input.serialNo ?? "").trim().slice(0, 80),
+    color: (input.color ?? "").trim().slice(0, 80),
+    customerId: input.customerId ?? null,
+    customerName: (input.customerName ?? "").trim().slice(0, 200),
+    contact: (input.contact ?? "").trim().slice(0, 120),
+    dueDateText: (input.dueDateText ?? "").trim().slice(0, 120),
+    dueDate: input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : null,
+    highlightFlag: (input.highlightFlag ?? "").trim().slice(0, 16),
+    followUpRemark: (input.followUpRemark ?? "").trim().slice(0, 500),
+    monthlyRentHkd:
+      input.monthlyRentHkd !== null && input.monthlyRentHkd !== undefined
+        ? Number(input.monthlyRentHkd).toFixed(4)
+        : null,
+    buyoutPriceHkd:
+      input.buyoutPriceHkd !== null && input.buyoutPriceHkd !== undefined
+        ? Number(input.buyoutPriceHkd).toFixed(4)
+        : null,
+    updatedAt: new Date(),
+  };
+
+  let targetId = input.id;
+  if (targetId) {
+    await db.update(harpRentals).set(values).where(eq(harpRentals.id, targetId));
+  } else {
+    const res = await db.insert(harpRentals).values(values);
+    targetId = Number(res[0].insertId);
+  }
+  const [saved] = await db.select().from(harpRentals).where(eq(harpRentals.id, targetId!)).limit(1);
+  return mapRentalRow(saved!);
+}
+
+export async function deleteHarpRentalRecord(id: number): Promise<{ ok: boolean }> {
+  const { db } = requireSharedDb();
+  await db.delete(harpRentals).where(eq(harpRentals.id, id));
+  return { ok: true };
+}
+
+export async function listCustomerSpecialPrices(customerId: number): Promise<CustomerSpecialPriceRecord[]> {
+  const { db } = requireSharedDb();
+  const rows = await db
+    .select({
+      id: customerSpecialPrices.id,
+      customerId: customerSpecialPrices.customerId,
+      productId: customerSpecialPrices.productId,
+      sku: customerSpecialPrices.sku,
+      pricingMode: customerSpecialPrices.pricingMode,
+      specialPrice: customerSpecialPrices.specialPrice,
+      discountRate: customerSpecialPrices.discountRate,
+      remarks: customerSpecialPrices.remarks,
+      updatedAt: customerSpecialPrices.updatedAt,
+      ubc: products.ubc,
+      productNameZh: products.nameZh,
+      productNameEn: products.nameEn,
+      sellPrice: products.sellPrice,
+    })
+    .from(customerSpecialPrices)
+    .innerJoin(products, eq(products.id, customerSpecialPrices.productId))
+    .where(eq(customerSpecialPrices.customerId, customerId))
+    .orderBy(desc(customerSpecialPrices.updatedAt), desc(customerSpecialPrices.id));
+
+  return rows.map((r) => ({
+    id: r.id,
+    customerId: r.customerId,
+    productId: r.productId,
+    sku: r.sku,
+    ubc: r.ubc,
+    productNameZh: r.productNameZh,
+    productNameEn: r.productNameEn,
+    regularPriceHkd: Number(r.sellPrice),
+    pricingMode: r.pricingMode === "DISCOUNT" ? "DISCOUNT" : "PRICE",
+    specialPriceHkd: r.specialPrice !== null ? Number(r.specialPrice) : null,
+    discountRate: r.discountRate !== null ? Number(r.discountRate) : null,
+    remarks: r.remarks,
+    updatedAtIso: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : String(r.updatedAt),
+  }));
+}
+
+export async function upsertCustomerSpecialPrice(input: {
+  customerId: number;
+  sku: string;
+  pricingMode: "PRICE" | "DISCOUNT";
+  specialPriceHkd?: number | null;
+  discountPct?: number | null;
+  remarks?: string;
+}): Promise<CustomerSpecialPriceRecord> {
+  const { db, pool } = requireSharedDb();
+  const [cust] = await db
+    .select({ id: customers.id })
+    .from(customers)
+    .where(eq(customers.id, input.customerId))
+    .limit(1);
+  if (!cust) throw new Error(`找不到客戶 #${input.customerId}`);
+
+  const trimmedCode = input.sku.trim();
+  const [prod] = await db
+    .select()
+    .from(products)
+    .where(or(eq(products.barcode, trimmedCode), eq(products.ubc, trimmedCode)))
+    .limit(1);
+  if (!prod) throw new Error(`找不到貨品條碼 / 貨碼：${trimmedCode}`);
+
+  const specialPriceVal =
+    input.pricingMode === "PRICE" && input.specialPriceHkd !== null && input.specialPriceHkd !== undefined
+      ? Math.max(0, Number(input.specialPriceHkd)).toFixed(4)
+      : null;
+  const discountRateVal =
+    input.pricingMode === "DISCOUNT" && input.discountPct !== null && input.discountPct !== undefined
+      ? Math.max(0, Math.min(1, Number(input.discountPct) / 100)).toFixed(4)
+      : null;
+
+  if (input.pricingMode === "PRICE" && specialPriceVal === null) {
+    throw new Error("請輸入客戶特別單價 (HK$)");
+  }
+  if (input.pricingMode === "DISCOUNT" && discountRateVal === null) {
+    throw new Error("請輸入客戶特別折扣 (%)");
+  }
+
+  await pool.query(
+    `INSERT INTO customer_special_prices
+      (customer_id, product_id, sku, pricing_mode, special_price, discount_rate, remarks)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       sku = VALUES(sku),
+       pricing_mode = VALUES(pricing_mode),
+       special_price = VALUES(special_price),
+       discount_rate = VALUES(discount_rate),
+       remarks = VALUES(remarks),
+       updated_at = CURRENT_TIMESTAMP`,
+    [
+      cust.id,
+      prod.id,
+      prod.barcode,
+      input.pricingMode,
+      specialPriceVal,
+      discountRateVal,
+      (input.remarks ?? "").trim().slice(0, 200),
+    ],
+  );
+
+  const items = await listCustomerSpecialPrices(cust.id);
+  const matched = items.find((i) => i.productId === prod.id);
+  if (!matched) throw new Error("儲存客戶特別價錢失敗");
+  return matched;
+}
+
+export async function deleteCustomerSpecialPrice(id: number): Promise<{ ok: boolean }> {
+  const { db } = requireSharedDb();
+  await db.delete(customerSpecialPrices).where(eq(customerSpecialPrices.id, id));
+  return { ok: true };
+}
+
+export async function getDiscountPresets(): Promise<DiscountPresetItem[]> {
+  const settings = await getAppSettings();
+  const raw = settings.discount_presets as { presets?: unknown } | undefined;
+  if (raw && Array.isArray(raw.presets) && raw.presets.length > 0) {
+    const clean = raw.presets
+      .map((item, idx) => {
+        const rec = item as { id?: unknown; label?: unknown; rate?: unknown };
+        const label = typeof rec.label === "string" ? rec.label.trim() : "";
+        const rate = typeof rec.rate === "number" ? rec.rate : Number(rec.rate);
+        if (!label || !Number.isFinite(rate) || rate < 0 || rate > 1) return null;
+        return {
+          id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `preset_${idx + 1}`,
+          label: label.slice(0, 60),
+          rate: Number(rate.toFixed(4)),
+        };
+      })
+      .filter((x): x is DiscountPresetItem => x !== null);
+    if (clean.length > 0) return clean;
+  }
+  return DEFAULT_DISCOUNT_PRESETS;
+}
+
+export async function saveDiscountPresets(presets: DiscountPresetItem[]): Promise<DiscountPresetItem[]> {
+  const clean = presets
+    .map((p, idx) => ({
+      id: p.id.trim() || `preset_${idx + 1}`,
+      label: p.label.trim().slice(0, 60),
+      rate: Math.max(0, Math.min(1, Number(Number(p.rate).toFixed(4)))),
+    }))
+    .filter((p) => p.label.length > 0);
+  if (clean.length === 0) throw new Error("最少須保留一項快速折扣預設");
+  await upsertAppSetting("discount_presets", { presets: clean }, 0);
+  return clean;
+}

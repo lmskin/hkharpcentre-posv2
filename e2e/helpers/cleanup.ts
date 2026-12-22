@@ -24,7 +24,58 @@ export interface DbSnapshot {
     suppliers: number;
     appSettings: number;
     billSequences: number;
+    harpRentals: number;
+    harpInventory: number;
+    customerSpecialPrices: number;
+    categories: number;
+    subcategories: number;
+    posMenus: number;
+    posMenuButtons: number;
   };
+  categoriesRows: Array<{
+    id: number;
+    legacyC1: number;
+    nameZh: string;
+    nameEn: string;
+    sortOrder: number;
+  }>;
+  subcategoriesRows: Array<{
+    id: number;
+    categoryId: number | null;
+    legacyC1: number;
+    legacyC1s1: number;
+    nameZh: string;
+    nameEn: string;
+    sortOrder: number;
+  }>;
+  posMenusRows: Array<{
+    id: number;
+    shopId: number;
+    code: string;
+    titleZh: string;
+    titleEn: string;
+    sortOrder: number;
+  }>;
+  posMenuButtonsRows: Array<{
+    id: number;
+    menuId: number;
+    productId: number | null;
+    labelZh: string;
+    labelEn: string;
+    gridPosition: number;
+    colorHex: string | null;
+  }>;
+  harpInventoryStates: Array<{
+    id: number;
+    inventoryStatus: string;
+    hInvoiceNo: string;
+    customerId: number | null;
+    paymentRemark: string;
+  }>;
+  harpRentalStatuses: Array<{
+    id: number;
+    locationStatus: string;
+  }>;
   sequences: Array<{ id: number; nextSeq: number }>;
   staffCreds: Array<{ id: number; legacyId: string; passwordHash: string; pinHash: string | null }>;
   appSettingsRows: Array<{ id: number; settingValue: string }>;
@@ -53,16 +104,26 @@ export interface DbSnapshot {
   }>;
   products: Array<{
     id: number;
+    barcode: string;
     ubc: string;
     nameZh: string;
     nameEn: string;
+    shortName: string;
+    remarks: string;
+    brand: string;
+    minStock: number;
+    colorName: string;
+    sizeName: string;
+    unitId: number | null;
     legacyC1: number;
+    legacyC1s1: number;
     sellPrice: string;
     fixedPrice: string | null;
     lastPurchaseCost: string;
     avgCost: string;
     allowItemDiscount: number;
     excludeFromCrmBonus: number;
+    active: number;
   }>;
   stockBalances: Array<{
     id: number;
@@ -101,7 +162,14 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       (SELECT COALESCE(MAX(id), 0) FROM member_cards) AS memberCards,
       (SELECT COALESCE(MAX(id), 0) FROM suppliers) AS suppliers,
       (SELECT COALESCE(MAX(id), 0) FROM app_settings) AS appSettings,
-      (SELECT COALESCE(MAX(id), 0) FROM bill_sequences) AS billSequences
+      (SELECT COALESCE(MAX(id), 0) FROM bill_sequences) AS billSequences,
+      (SELECT COALESCE(MAX(id), 0) FROM harp_rentals) AS harpRentals,
+      (SELECT COALESCE(MAX(id), 0) FROM harp_inventory) AS harpInventory,
+      (SELECT COALESCE(MAX(id), 0) FROM customer_special_prices) AS customerSpecialPrices,
+      (SELECT COALESCE(MAX(id), 0) FROM categories) AS categories,
+      (SELECT COALESCE(MAX(id), 0) FROM subcategories) AS subcategories,
+      (SELECT COALESCE(MAX(id), 0) FROM pos_menus) AS posMenus,
+      (SELECT COALESCE(MAX(id), 0) FROM pos_menu_buttons) AS posMenuButtons
   `);
   const rawMax = (maxRows as Array<Record<string, number>>)[0]!;
   const bills = Number(rawMax.bills);
@@ -125,6 +193,13 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
   const suppliers = Number(rawMax.suppliers);
   const appSettings = Number(rawMax.appSettings);
   const billSequences = Number(rawMax.billSequences);
+  const harpRentals = Number(rawMax.harpRentals);
+  const harpInventory = Number(rawMax.harpInventory);
+  const customerSpecialPrices = Number(rawMax.customerSpecialPrices);
+  const categories = Number(rawMax.categories);
+  const subcategories = Number(rawMax.subcategories);
+  const posMenus = Number(rawMax.posMenus);
+  const posMenuButtons = Number(rawMax.posMenuButtons);
 
   const [seqRows] = await conn.query("SELECT id, next_seq FROM bill_sequences");
   const [staffRows] = await conn.query(
@@ -143,9 +218,21 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
     "SELECT id, legacy_id, name_zh, name_en, phone, active FROM suppliers",
   );
   const [prodRows] = await conn.query(
-    "SELECT id, ubc, name_zh, name_en, legacy_c1, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus FROM products",
+    "SELECT id, barcode, ubc, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active FROM products",
   );
   const [balRows] = await conn.query("SELECT id, on_hand_qty, moving_avg_cost FROM stock_balances");
+  const [harpInvRows] = await conn.query(
+    "SELECT id, inventory_status, h_invoice_no, customer_id, payment_remark FROM harp_inventory",
+  );
+  const [harpRentRows] = await conn.query("SELECT id, location_status FROM harp_rentals");
+  const [catRows] = await conn.query("SELECT id, legacy_c1, name_zh, name_en, sort_order FROM categories");
+  const [subcatRows] = await conn.query(
+    "SELECT id, category_id, legacy_c1, legacy_c1s1, name_zh, name_en, sort_order FROM subcategories",
+  );
+  const [posMenuRows] = await conn.query("SELECT id, shop_id, code, title_zh, title_en, sort_order FROM pos_menus");
+  const [posMenuBtnRows] = await conn.query(
+    "SELECT id, menu_id, product_id, label_zh, label_en, grid_position, color_hex FROM pos_menu_buttons",
+  );
 
   return {
     maxIds: {
@@ -170,7 +257,97 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       suppliers,
       appSettings,
       billSequences,
+      harpRentals,
+      harpInventory,
+      customerSpecialPrices,
+      categories,
+      subcategories,
+      posMenus,
+      posMenuButtons,
     },
+    categoriesRows: (
+      catRows as Array<{ id: number; legacy_c1: number; name_zh: string; name_en: string; sort_order: number }>
+    ).map((r) => ({
+      id: r.id,
+      legacyC1: r.legacy_c1,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      sortOrder: r.sort_order,
+    })),
+    subcategoriesRows: (
+      subcatRows as Array<{
+        id: number;
+        category_id: number | null;
+        legacy_c1: number;
+        legacy_c1s1: number;
+        name_zh: string;
+        name_en: string;
+        sort_order: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      categoryId: r.category_id,
+      legacyC1: r.legacy_c1,
+      legacyC1s1: r.legacy_c1s1,
+      nameZh: r.name_zh,
+      nameEn: r.name_en,
+      sortOrder: r.sort_order,
+    })),
+    posMenusRows: (
+      posMenuRows as Array<{
+        id: number;
+        shop_id: number;
+        code: string;
+        title_zh: string;
+        title_en: string;
+        sort_order: number;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      shopId: r.shop_id,
+      code: r.code,
+      titleZh: r.title_zh,
+      titleEn: r.title_en,
+      sortOrder: r.sort_order,
+    })),
+    posMenuButtonsRows: (
+      posMenuBtnRows as Array<{
+        id: number;
+        menu_id: number;
+        product_id: number | null;
+        label_zh: string;
+        label_en: string;
+        grid_position: number;
+        color_hex: string | null;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      menuId: r.menu_id,
+      productId: r.product_id,
+      labelZh: r.label_zh,
+      labelEn: r.label_en,
+      gridPosition: r.grid_position,
+      colorHex: r.color_hex,
+    })),
+    harpInventoryStates: (
+      harpInvRows as Array<{
+        id: number;
+        inventory_status: string;
+        h_invoice_no: string;
+        customer_id: number | null;
+        payment_remark: string;
+      }>
+    ).map((r) => ({
+      id: r.id,
+      inventoryStatus: r.inventory_status,
+      hInvoiceNo: r.h_invoice_no,
+      customerId: r.customer_id,
+      paymentRemark: r.payment_remark,
+    })),
+    harpRentalStatuses: (harpRentRows as Array<{ id: number; location_status: string }>).map((r) => ({
+      id: r.id,
+      locationStatus: r.location_status,
+    })),
     sequences: (seqRows as Array<{ id: number; next_seq: number }>).map((r) => ({
       id: r.id,
       nextSeq: r.next_seq,
@@ -239,29 +416,49 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
     products: (
       prodRows as Array<{
         id: number;
+        barcode: string;
         ubc: string;
         name_zh: string;
         name_en: string;
+        short_name: string;
+        remarks: string;
+        brand: string;
+        min_stock: number;
+        color_name: string;
+        size_name: string;
+        unit_id: number | null;
         legacy_c1: number;
+        legacy_c1s1: number;
         sell_price: string;
         fixed_price: string | null;
         last_purchase_cost: string;
         avg_cost: string;
         allow_item_discount: number;
         exclude_from_crm_bonus: number;
+        active: number;
       }>
     ).map((r) => ({
       id: r.id,
+      barcode: r.barcode,
       ubc: r.ubc,
       nameZh: r.name_zh,
       nameEn: r.name_en,
+      shortName: r.short_name,
+      remarks: r.remarks,
+      brand: r.brand,
+      minStock: Number(r.min_stock),
+      colorName: r.color_name,
+      sizeName: r.size_name,
+      unitId: r.unit_id,
       legacyC1: r.legacy_c1,
+      legacyC1s1: Number(r.legacy_c1s1),
       sellPrice: r.sell_price,
       fixedPrice: r.fixed_price,
       lastPurchaseCost: r.last_purchase_cost,
       avgCost: r.avg_cost,
       allowItemDiscount: Number(r.allow_item_discount),
       excludeFromCrmBonus: Number(r.exclude_from_crm_bonus),
+      active: Number(r.active),
     })),
     stockBalances: (balRows as Array<{ id: number; on_hand_qty: string; moving_avg_cost: string }>).map((r) => ({
       id: r.id,
@@ -305,12 +502,54 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
   await conn.query("DELETE FROM audit_logs WHERE id > ?", [m.auditLogs]);
 
   await conn.query("DELETE FROM stock_balances WHERE id > ?", [m.stockBalances]);
+  await conn.query("DELETE FROM customer_special_prices WHERE id > ?", [m.customerSpecialPrices]);
+  await conn.query("DELETE FROM harp_inventory WHERE id > ?", [m.harpInventory]);
+  await conn.query("DELETE FROM harp_rentals WHERE id > ?", [m.harpRentals]);
   await conn.query("DELETE FROM products WHERE id > ?", [m.products]);
   await conn.query("DELETE FROM member_cards WHERE id > ?", [m.memberCards]);
   await conn.query("DELETE FROM customers WHERE id > ?", [m.customers]);
   await conn.query("DELETE FROM suppliers WHERE id > ?", [m.suppliers]);
   await conn.query("DELETE FROM app_settings WHERE id > ?", [m.appSettings]);
   await conn.query("DELETE FROM bill_sequences WHERE id > ?", [m.billSequences]);
+
+  const [curHarpInv] = await conn.query(
+    "SELECT id, inventory_status, h_invoice_no, customer_id, payment_remark FROM harp_inventory WHERE id <= ?",
+    [m.harpInventory],
+  );
+  const snapHarpInvMap = new Map(snap.harpInventoryStates.map((h) => [h.id, h]));
+  for (const row of curHarpInv as Array<{
+    id: number;
+    inventory_status: string;
+    h_invoice_no: string;
+    customer_id: number | null;
+    payment_remark: string;
+  }>) {
+    const orig = snapHarpInvMap.get(row.id);
+    if (
+      orig &&
+      (orig.inventoryStatus !== row.inventory_status ||
+        orig.hInvoiceNo !== row.h_invoice_no ||
+        orig.customerId !== row.customer_id ||
+        orig.paymentRemark !== row.payment_remark)
+    ) {
+      await conn.query(
+        "UPDATE harp_inventory SET inventory_status=?, h_invoice_no=?, customer_id=?, payment_remark=? WHERE id=?",
+        [orig.inventoryStatus, orig.hInvoiceNo, orig.customerId, orig.paymentRemark, orig.id],
+      );
+    }
+  }
+
+  const [curHarpRent] = await conn.query(
+    "SELECT id, location_status FROM harp_rentals WHERE id <= ?",
+    [m.harpRentals],
+  );
+  const snapHarpRentMap = new Map(snap.harpRentalStatuses.map((h) => [h.id, h]));
+  for (const row of curHarpRent as Array<{ id: number; location_status: string }>) {
+    const orig = snapHarpRentMap.get(row.id);
+    if (orig && orig.locationStatus !== row.location_status) {
+      await conn.query("UPDATE harp_rentals SET location_status=? WHERE id=?", [orig.locationStatus, orig.id]);
+    }
+  }
 
   const [curSeqs] = await conn.query("SELECT id, next_seq FROM bill_sequences");
   const curSeqMap = new Map((curSeqs as Array<{ id: number; next_seq: number }>).map((r) => [r.id, r.next_seq]));
@@ -350,12 +589,13 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
 
   // Restore any modified existing products, customers, member_cards, suppliers, or stock balances
   const [curProd] = await conn.query(
-    "SELECT id, ubc, sell_price, fixed_price, last_purchase_cost, avg_cost, name_zh, name_en, legacy_c1, allow_item_discount, exclude_from_crm_bonus FROM products WHERE id <= ?",
+    "SELECT id, barcode, ubc, sell_price, fixed_price, last_purchase_cost, avg_cost, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, allow_item_discount, exclude_from_crm_bonus, active FROM products WHERE id <= ?",
     [m.products],
   );
   const snapProdMap = new Map(snap.products.map((p) => [p.id, p]));
   for (const row of curProd as Array<{
     id: number;
+    barcode: string;
     ubc: string;
     sell_price: string;
     fixed_price: string | null;
@@ -363,27 +603,47 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
     avg_cost: string;
     name_zh: string;
     name_en: string;
+    short_name: string;
+    remarks: string;
+    brand: string;
+    min_stock: number;
+    color_name: string;
+    size_name: string;
+    unit_id: number | null;
     legacy_c1: number;
+    legacy_c1s1: number;
     allow_item_discount: number;
     exclude_from_crm_bonus: number;
+    active: number;
   }>) {
     const orig = snapProdMap.get(row.id);
     if (
       orig &&
-      (orig.ubc !== row.ubc ||
+      (orig.barcode !== row.barcode ||
+        orig.ubc !== row.ubc ||
         orig.sellPrice !== row.sell_price ||
         orig.fixedPrice !== row.fixed_price ||
         orig.lastPurchaseCost !== row.last_purchase_cost ||
         orig.avgCost !== row.avg_cost ||
         orig.nameZh !== row.name_zh ||
         orig.nameEn !== row.name_en ||
+        orig.shortName !== row.short_name ||
+        orig.remarks !== row.remarks ||
+        orig.brand !== row.brand ||
+        orig.minStock !== Number(row.min_stock) ||
+        orig.colorName !== row.color_name ||
+        orig.sizeName !== row.size_name ||
+        orig.unitId !== row.unit_id ||
         orig.legacyC1 !== row.legacy_c1 ||
+        orig.legacyC1s1 !== Number(row.legacy_c1s1) ||
         orig.allowItemDiscount !== Number(row.allow_item_discount) ||
-        orig.excludeFromCrmBonus !== Number(row.exclude_from_crm_bonus))
+        orig.excludeFromCrmBonus !== Number(row.exclude_from_crm_bonus) ||
+        orig.active !== Number(row.active))
     ) {
       await conn.query(
-        "UPDATE products SET ubc=?, sell_price=?, fixed_price=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, legacy_c1=?, allow_item_discount=?, exclude_from_crm_bonus=? WHERE id=?",
+        "UPDATE products SET barcode=?, ubc=?, sell_price=?, fixed_price=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, short_name=?, remarks=?, brand=?, min_stock=?, color_name=?, size_name=?, unit_id=?, legacy_c1=?, legacy_c1s1=?, allow_item_discount=?, exclude_from_crm_bonus=?, active=? WHERE id=?",
         [
+          orig.barcode,
           orig.ubc,
           orig.sellPrice,
           orig.fixedPrice,
@@ -391,13 +651,52 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
           orig.avgCost,
           orig.nameZh,
           orig.nameEn,
+          orig.shortName,
+          orig.remarks,
+          orig.brand,
+          orig.minStock,
+          orig.colorName,
+          orig.sizeName,
+          orig.unitId,
           orig.legacyC1,
+          orig.legacyC1s1,
           orig.allowItemDiscount,
           orig.excludeFromCrmBonus,
+          orig.active,
           orig.id,
         ],
       );
     }
+  }
+
+  // Restore categories, subcategories, pos_menus & pos_menu_buttons
+  await conn.query("DELETE FROM subcategories WHERE id > ?", [m.subcategories]);
+  await conn.query("DELETE FROM categories WHERE id > ?", [m.categories]);
+  for (const orig of snap.categoriesRows) {
+    await conn.query(
+      "INSERT INTO categories (id, legacy_c1, name_zh, name_en, sort_order) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE legacy_c1=VALUES(legacy_c1), name_zh=VALUES(name_zh), name_en=VALUES(name_en), sort_order=VALUES(sort_order)",
+      [orig.id, orig.legacyC1, orig.nameZh, orig.nameEn, orig.sortOrder],
+    );
+  }
+  for (const orig of snap.subcategoriesRows) {
+    await conn.query(
+      "INSERT INTO subcategories (id, category_id, legacy_c1, legacy_c1s1, name_zh, name_en, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE category_id=VALUES(category_id), legacy_c1=VALUES(legacy_c1), legacy_c1s1=VALUES(legacy_c1s1), name_zh=VALUES(name_zh), name_en=VALUES(name_en), sort_order=VALUES(sort_order)",
+      [orig.id, orig.categoryId, orig.legacyC1, orig.legacyC1s1, orig.nameZh, orig.nameEn, orig.sortOrder],
+    );
+  }
+  await conn.query("DELETE FROM pos_menu_buttons");
+  await conn.query("DELETE FROM pos_menus");
+  for (const orig of snap.posMenusRows) {
+    await conn.query(
+      "INSERT INTO pos_menus (id, shop_id, code, title_zh, title_en, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+      [orig.id, orig.shopId, orig.code, orig.titleZh, orig.titleEn, orig.sortOrder],
+    );
+  }
+  for (const orig of snap.posMenuButtonsRows) {
+    await conn.query(
+      "INSERT INTO pos_menu_buttons (id, menu_id, product_id, label_zh, label_en, grid_position, color_hex) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [orig.id, orig.menuId, orig.productId, orig.labelZh, orig.labelEn, orig.gridPosition, orig.colorHex],
+    );
   }
 
   const [curCards] = await conn.query(

@@ -3,7 +3,7 @@ import type mysql from "mysql2/promise";
 import { createDb, type HarpDb } from "./client";
 import { verifySecret, type SessionPayload } from "./auth";
 import { auditLogs, shops, staff, staffRoles, terminals } from "./schema/org-auth";
-import { categories, posMenuButtons, posMenus, products, units } from "./schema/catalog";
+import { categories, posMenuButtons, posMenus, products, subcategories, units } from "./schema/catalog";
 import { crmPointLedger, customerGrades, customers, memberCards, suppliers } from "./schema/crm";
 import { billLines, bills, deliveryOrders } from "./schema/sales-ar";
 import { billPayments, payMethods } from "./schema/payments";
@@ -344,12 +344,20 @@ export async function listCatalogProducts(limit = 60) {
       ubc: products.ubc,
       nameZh: products.nameZh,
       nameEn: products.nameEn,
+      shortName: products.shortName,
+      remarks: products.remarks,
+      brand: products.brand,
+      minStock: products.minStock,
       colorName: products.colorName,
       sizeName: products.sizeName,
       categoryC1: products.legacyC1,
+      categoryC1s1: products.legacyC1s1,
+      categoryNameZh: categories.nameZh,
       categoryNameEn: categories.nameEn,
+      unitId: products.unitId,
       sellPrice: products.sellPrice,
       fixedPrice: products.fixedPrice,
+      lastPurchaseCost: products.lastPurchaseCost,
       avgCost: products.avgCost,
       allowItemDiscount: products.allowItemDiscount,
       excludeFromCrmBonus: products.excludeFromCrmBonus,
@@ -367,12 +375,21 @@ export async function listCatalogProducts(limit = 60) {
     ubc: r.ubc,
     nameZh: r.nameZh,
     nameEn: r.nameEn || r.nameZh,
+    shortName: r.shortName,
+    remarks: r.remarks,
+    brand: r.brand,
+    minStock: r.minStock,
     colorName: r.colorName,
     sizeName: r.sizeName,
     categoryLabel: `${r.categoryNameEn ?? "General"} (C1=${r.categoryC1})`,
     categoryC1: r.categoryC1,
+    categoryC1s1: r.categoryC1s1,
+    categoryNameZh: r.categoryNameZh ?? "",
+    categoryNameEn: r.categoryNameEn ?? "",
+    unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
     isFixedPrice: r.fixedPrice !== null,
@@ -381,7 +398,14 @@ export async function listCatalogProducts(limit = 60) {
   }));
 }
 
-export async function searchProducts(params: { q?: string; categoryC1?: number; limit?: number; offset?: number }) {
+export async function searchProducts(params: {
+  q?: string;
+  categoryC1?: number;
+  categoryC1s1?: number;
+  activeFilter?: "all" | "active" | "inactive";
+  limit?: number;
+  offset?: number;
+}) {
   const conn = requireSharedDb();
   const q = params.q?.trim();
   const limit = Math.min(params.limit ?? 60, 200);
@@ -396,12 +420,22 @@ export async function searchProducts(params: { q?: string; categoryC1?: number; 
         like(products.ubc, pattern),
         like(products.nameEn, pattern),
         like(products.nameZh, pattern),
+        like(products.shortName, pattern),
+        like(products.remarks, pattern),
         like(products.colorName, pattern),
       ),
     );
   }
   if (params.categoryC1 !== undefined && Number.isFinite(params.categoryC1)) {
     filters.push(eq(products.legacyC1, params.categoryC1));
+  }
+  if (params.categoryC1s1 !== undefined && Number.isFinite(params.categoryC1s1)) {
+    filters.push(eq(products.legacyC1s1, params.categoryC1s1));
+  }
+  if (params.activeFilter === "active") {
+    filters.push(eq(products.active, true));
+  } else if (params.activeFilter === "inactive") {
+    filters.push(eq(products.active, false));
   }
 
   const rows = await conn.db
@@ -411,12 +445,20 @@ export async function searchProducts(params: { q?: string; categoryC1?: number; 
       ubc: products.ubc,
       nameZh: products.nameZh,
       nameEn: products.nameEn,
+      shortName: products.shortName,
+      remarks: products.remarks,
+      brand: products.brand,
+      minStock: products.minStock,
       colorName: products.colorName,
       sizeName: products.sizeName,
       categoryC1: products.legacyC1,
+      categoryC1s1: products.legacyC1s1,
+      categoryNameZh: categories.nameZh,
       categoryNameEn: categories.nameEn,
+      unitId: products.unitId,
       sellPrice: products.sellPrice,
       fixedPrice: products.fixedPrice,
+      lastPurchaseCost: products.lastPurchaseCost,
       avgCost: products.avgCost,
       allowItemDiscount: products.allowItemDiscount,
       excludeFromCrmBonus: products.excludeFromCrmBonus,
@@ -435,12 +477,21 @@ export async function searchProducts(params: { q?: string; categoryC1?: number; 
     ubc: r.ubc,
     nameZh: r.nameZh,
     nameEn: r.nameEn || r.nameZh,
+    shortName: r.shortName,
+    remarks: r.remarks,
+    brand: r.brand,
+    minStock: r.minStock,
     colorName: r.colorName,
     sizeName: r.sizeName,
     categoryLabel: `${r.categoryNameEn ?? "General"} (C1=${r.categoryC1})`,
     categoryC1: r.categoryC1,
+    categoryC1s1: r.categoryC1s1,
+    categoryNameZh: r.categoryNameZh ?? "",
+    categoryNameEn: r.categoryNameEn ?? "",
+    unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
     isFixedPrice: r.fixedPrice !== null,
@@ -449,7 +500,12 @@ export async function searchProducts(params: { q?: string; categoryC1?: number; 
   }));
 }
 
-export async function countProducts(params: { q?: string; categoryC1?: number }) {
+export async function countProducts(params: {
+  q?: string;
+  categoryC1?: number;
+  categoryC1s1?: number;
+  activeFilter?: "all" | "active" | "inactive";
+}) {
   const conn = requireSharedDb();
   const q = params.q?.trim();
   const filters = [];
@@ -461,12 +517,22 @@ export async function countProducts(params: { q?: string; categoryC1?: number })
         like(products.ubc, pattern),
         like(products.nameEn, pattern),
         like(products.nameZh, pattern),
+        like(products.shortName, pattern),
+        like(products.remarks, pattern),
         like(products.colorName, pattern),
       ),
     );
   }
   if (params.categoryC1 !== undefined && Number.isFinite(params.categoryC1)) {
     filters.push(eq(products.legacyC1, params.categoryC1));
+  }
+  if (params.categoryC1s1 !== undefined && Number.isFinite(params.categoryC1s1)) {
+    filters.push(eq(products.legacyC1s1, params.categoryC1s1));
+  }
+  if (params.activeFilter === "active") {
+    filters.push(eq(products.active, true));
+  } else if (params.activeFilter === "inactive") {
+    filters.push(eq(products.active, false));
   }
   const [row] = await conn.db
     .select({ total: sql<number>`COUNT(*)` })
@@ -485,14 +551,22 @@ export async function findExactProductByCode(code: string) {
     ubc: products.ubc,
     nameZh: products.nameZh,
     nameEn: products.nameEn,
+    shortName: products.shortName,
+    remarks: products.remarks,
+    brand: products.brand,
+    minStock: products.minStock,
     colorName: products.colorName,
     sizeName: products.sizeName,
     categoryC1: products.legacyC1,
+    categoryC1s1: products.legacyC1s1,
+    unitId: products.unitId,
     sellPrice: products.sellPrice,
     fixedPrice: products.fixedPrice,
+    lastPurchaseCost: products.lastPurchaseCost,
     avgCost: products.avgCost,
     allowItemDiscount: products.allowItemDiscount,
     excludeFromCrmBonus: products.excludeFromCrmBonus,
+    active: products.active,
   };
   let rows = await conn.db.select(selectFields).from(products).where(eq(products.barcode, clean)).limit(1);
   if (rows.length === 0) {
@@ -506,70 +580,117 @@ export async function findExactProductByCode(code: string) {
     ubc: r.ubc,
     nameZh: r.nameZh,
     nameEn: r.nameEn || r.nameZh,
+    shortName: r.shortName,
+    remarks: r.remarks,
+    brand: r.brand,
+    minStock: r.minStock,
     colorName: r.colorName,
     sizeName: r.sizeName,
     categoryC1: r.categoryC1,
+    categoryC1s1: r.categoryC1s1,
+    unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
     isFixedPrice: r.fixedPrice !== null,
     excludeFromCrmBonus: r.excludeFromCrmBonus,
+    active: r.active,
   };
 }
 
 export async function listCategoriesAndUnits() {
   const conn = requireSharedDb();
-  const [cats, unitList] = await Promise.all([
-    conn.db.select().from(categories).orderBy(categories.legacyC1),
+  const [cats, subcats, unitList] = await Promise.all([
+    conn.db.select().from(categories).orderBy(categories.sortOrder, categories.legacyC1),
+    conn.db
+      .select()
+      .from(subcategories)
+      .orderBy(subcategories.legacyC1, subcategories.sortOrder, subcategories.legacyC1s1),
     conn.db.select().from(units).orderBy(units.legacyUn),
   ]);
-  return { categories: cats, units: unitList };
+  return { categories: cats, subcategories: subcats, units: unitList };
 }
 
 export async function upsertProductRecord(input: {
+  id?: number;
   barcode: string;
   ubc?: string;
   nameZh: string;
   nameEn: string;
+  shortName?: string;
+  remarks?: string;
+  brand?: string;
+  minStock?: number;
   colorName?: string;
   sizeName?: string;
   legacyC1: number;
+  legacyC1s1?: number;
+  unitId?: number | null;
   sellPriceHkd: number;
   fixedPriceHkd?: number | null;
+  lastPurchaseCostHkd?: number;
+  avgCostHkd?: number;
   allowItemDiscount?: boolean;
   excludeFromCrmBonus?: boolean;
+  active?: boolean;
 }) {
   const conn = requireSharedDb();
   const [cat] = await conn.db.select().from(categories).where(eq(categories.legacyC1, input.legacyC1)).limit(1);
   const [shopRow] = await conn.db.select().from(shops).where(eq(shops.legacySn, 0)).limit(1);
   const shopId = shopRow?.id ?? 1;
 
-  const existing = await conn.db.select().from(products).where(eq(products.barcode, input.barcode)).limit(1);
+  const existing = input.id
+    ? await conn.db.select().from(products).where(eq(products.id, input.id)).limit(1)
+    : await conn.db.select().from(products).where(eq(products.barcode, input.barcode)).limit(1);
+
   if (existing.length > 0) {
+    const current = existing[0]!;
+    if (input.barcode !== current.barcode) {
+      const [collision] = await conn.db
+        .select({ id: products.id })
+        .from(products)
+        .where(and(eq(products.barcode, input.barcode), ne(products.id, current.id)))
+        .limit(1);
+      if (collision) {
+        throw new Error(`條碼/編碼 ${input.barcode} 已被另一件貨品使用`);
+      }
+    }
     await conn.db
       .update(products)
       .set({
-        ubc: input.ubc !== undefined ? input.ubc : existing[0]!.ubc,
+        barcode: input.barcode,
+        ubc: input.ubc !== undefined ? input.ubc : current.ubc,
         nameZh: input.nameZh,
         nameEn: input.nameEn,
-        colorName: input.colorName !== undefined ? input.colorName : existing[0]!.colorName,
-        sizeName: input.sizeName !== undefined ? input.sizeName : existing[0]!.sizeName,
+        shortName: input.shortName !== undefined ? input.shortName : current.shortName,
+        remarks: input.remarks !== undefined ? input.remarks : current.remarks,
+        brand: input.brand !== undefined ? input.brand : current.brand,
+        minStock: input.minStock !== undefined ? Math.max(0, Math.round(input.minStock)) : current.minStock,
+        colorName: input.colorName !== undefined ? input.colorName : current.colorName,
+        sizeName: input.sizeName !== undefined ? input.sizeName : current.sizeName,
         legacyC1: input.legacyC1,
-        categoryId: cat?.id ?? existing[0]!.categoryId,
+        legacyC1s1: input.legacyC1s1 !== undefined ? Math.max(0, Math.round(input.legacyC1s1)) : current.legacyC1s1,
+        categoryId: cat?.id ?? current.categoryId,
+        unitId: input.unitId !== undefined ? input.unitId : current.unitId,
         sellPrice: input.sellPriceHkd.toFixed(4),
         fixedPrice:
           input.fixedPriceHkd !== undefined
             ? input.fixedPriceHkd !== null
               ? input.fixedPriceHkd.toFixed(4)
               : null
-            : existing[0]!.fixedPrice,
-        allowItemDiscount: input.allowItemDiscount ?? existing[0]!.allowItemDiscount,
-        excludeFromCrmBonus: input.excludeFromCrmBonus ?? existing[0]!.excludeFromCrmBonus,
+            : current.fixedPrice,
+        lastPurchaseCost:
+          input.lastPurchaseCostHkd !== undefined ? input.lastPurchaseCostHkd.toFixed(4) : current.lastPurchaseCost,
+        avgCost: input.avgCostHkd !== undefined ? input.avgCostHkd.toFixed(4) : current.avgCost,
+        allowItemDiscount: input.allowItemDiscount ?? current.allowItemDiscount,
+        excludeFromCrmBonus: input.excludeFromCrmBonus ?? current.excludeFromCrmBonus,
+        active: input.active ?? current.active,
         updatedAt: new Date(),
       })
-      .where(eq(products.id, existing[0]!.id));
-    return { ok: true, id: existing[0]!.id, created: false };
+      .where(eq(products.id, current.id));
+    return { ok: true, id: current.id, created: false };
   }
 
   const res = await conn.db.insert(products).values({
@@ -578,16 +699,24 @@ export async function upsertProductRecord(input: {
     ubc: input.ubc ?? "",
     nameZh: input.nameZh,
     nameEn: input.nameEn,
+    shortName: input.shortName ?? "",
+    remarks: input.remarks ?? "",
+    brand: input.brand ?? "",
+    minStock: input.minStock !== undefined ? Math.max(0, Math.round(input.minStock)) : 0,
     colorName: input.colorName ?? "",
     sizeName: input.sizeName ?? "",
     legacyC1: input.legacyC1,
+    legacyC1s1: input.legacyC1s1 !== undefined ? Math.max(0, Math.round(input.legacyC1s1)) : 0,
     categoryId: cat?.id ?? null,
+    unitId: input.unitId ?? null,
     sellPrice: input.sellPriceHkd.toFixed(4),
     fixedPrice:
       input.fixedPriceHkd !== undefined && input.fixedPriceHkd !== null ? input.fixedPriceHkd.toFixed(4) : null,
+    lastPurchaseCost: (input.lastPurchaseCostHkd ?? 0).toFixed(4),
+    avgCost: (input.avgCostHkd ?? 0).toFixed(4),
     allowItemDiscount: input.allowItemDiscount ?? true,
     excludeFromCrmBonus: input.excludeFromCrmBonus ?? false,
-    active: true,
+    active: input.active ?? true,
   });
   return { ok: true, id: Number(res[0].insertId), created: true };
 }
@@ -596,12 +725,20 @@ export async function listPosMenusWithButtons() {
   const conn = getSharedDb();
   if (!conn) return [];
 
-  const menus = await conn.db.select().from(posMenus).orderBy(posMenus.sortOrder);
+  const [menus, allSubcats] = await Promise.all([
+    conn.db.select().from(posMenus).orderBy(posMenus.sortOrder, posMenus.id),
+    conn.db
+      .select()
+      .from(subcategories)
+      .orderBy(subcategories.legacyC1, subcategories.sortOrder, subcategories.legacyC1s1),
+  ]);
   if (menus.length === 0) return [];
 
   const buttons = await conn.db
     .select({
+      buttonId: posMenuButtons.id,
       menuId: posMenuButtons.menuId,
+      productId: posMenuButtons.productId,
       labelZh: posMenuButtons.labelZh,
       labelEn: posMenuButtons.labelEn,
       gridPosition: posMenuButtons.gridPosition,
@@ -613,14 +750,26 @@ export async function listPosMenusWithButtons() {
       colorName: products.colorName,
       sizeName: products.sizeName,
       categoryC1: products.legacyC1,
+      categoryC1s1: products.legacyC1s1,
       sellPrice: products.sellPrice,
       fixedPrice: products.fixedPrice,
       allowItemDiscount: products.allowItemDiscount,
       excludeFromCrmBonus: products.excludeFromCrmBonus,
+      active: products.active,
     })
     .from(posMenuButtons)
     .leftJoin(products, eq(posMenuButtons.productId, products.id))
     .orderBy(posMenuButtons.menuId, posMenuButtons.gridPosition);
+
+  const subcatsByC1 = new Map<number, typeof allSubcats>();
+  for (const sc of allSubcats) {
+    let arr = subcatsByC1.get(sc.legacyC1);
+    if (!arr) {
+      arr = [];
+      subcatsByC1.set(sc.legacyC1, arr);
+    }
+    arr.push(sc);
+  }
 
   const byMenuSlot = new Map<number, Map<string, { sn: number; ft: number; bli: number; row: (typeof buttons)[number] }>>();
   for (const b of buttons) {
@@ -641,15 +790,50 @@ export async function listPosMenusWithButtons() {
   }
 
   return menus.map((m) => {
+    const codeMatch = /^BBG_(\d+)$/.exec(m.code);
+    const legacyC1 = codeMatch ? Number(codeMatch[1]) : null;
     const entries = Array.from(byMenuSlot.get(m.id)?.values() ?? []).sort(
       (a, b) => a.ft - b.ft || a.bli - b.bli,
     );
+
+    const tabMap = new Map<
+      number,
+      { id?: number; ft: number; labelZh: string; labelEn: string; sortOrder: number }
+    >();
+    if (legacyC1 !== null) {
+      for (const sc of subcatsByC1.get(legacyC1) ?? []) {
+        tabMap.set(sc.legacyC1s1, {
+          id: sc.id,
+          ft: sc.legacyC1s1,
+          labelZh: sc.nameZh,
+          labelEn: sc.nameEn,
+          sortOrder: sc.sortOrder,
+        });
+      }
+    }
+    for (const e of entries) {
+      if (!tabMap.has(e.ft)) {
+        tabMap.set(e.ft, {
+          ft: e.ft,
+          labelZh: `頁 ${e.ft + 1}`,
+          labelEn: `Tab ${e.ft + 1}`,
+          sortOrder: e.ft,
+        });
+      }
+    }
+    const tabs = Array.from(tabMap.values()).sort((a, b) => a.sortOrder - b.sortOrder || a.ft - b.ft);
+
     return {
       id: m.id,
       code: m.code,
+      legacyC1,
+      sortOrder: m.sortOrder,
       titleZh: m.titleZh,
       titleEn: m.titleEn,
+      tabs,
       buttons: entries.map(({ ft, bli, row: b }) => ({
+        buttonId: b.buttonId,
+        productId: b.productId,
         sku: b.sku!,
         ubc: b.ubc ?? "",
         nameZh: b.nameZh ?? b.labelZh,
@@ -662,10 +846,12 @@ export async function listPosMenusWithButtons() {
         bli,
         colorHex: b.colorHex ?? null,
         categoryC1: b.categoryC1 ?? 0,
+        categoryC1s1: b.categoryC1s1 ?? 0,
         unitPriceHkd: Number(b.sellPrice ?? 0),
         allowItemDiscount: b.allowItemDiscount ?? true,
         isFixedPrice: b.fixedPrice !== null,
         excludeFromCrmBonus: b.excludeFromCrmBonus ?? false,
+        active: b.active ?? true,
       })),
     };
   });
@@ -1499,6 +1685,8 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       issuedAt: bills.issuedAt,
       paidAt: bills.paidAt,
       notes: bills.notes,
+      isDepositOrder: bills.isDepositOrder,
+      staffName: staff.displayName,
       customerId: customers.id,
       customerLegacyId: customers.legacyId,
       customerNameZh: customers.nameZh,
@@ -1509,6 +1697,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
     })
     .from(bills)
     .leftJoin(customers, eq(bills.customerId, customers.id))
+    .leftJoin(staff, eq(bills.staffId, staff.id))
     .where(eq(bills.invoiceNo, invoiceNo))
     .limit(1);
 
@@ -1528,6 +1717,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
         quantity: billLines.quantity,
         unitPrice: billLines.unitPrice,
         discountRate: billLines.discountRate,
+        lineDiscountAmount: billLines.lineDiscountAmount,
         lineTotal: billLines.lineTotal,
         cancelled: billLines.cancelled,
         legacyDk: billLines.legacyDk,
@@ -1543,6 +1733,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
         id: billPayments.id,
         tenderCode: billPayments.tenderCode,
         payMethodNameZh: payMethods.nameZh,
+        payMethodNameEn: payMethods.nameEn,
         legacyPm: payMethods.legacyPm,
         amount: billPayments.amount,
         paidAt: billPayments.paidAt,
@@ -1576,13 +1767,17 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       issuedAtIso: bill.issuedAt.toISOString(),
       paidAtIso: bill.paidAt?.toISOString(),
       notes: bill.notes,
+      staffName: bill.staffName ?? pmts[0]?.staffName ?? "",
+      isDepositOrder: Boolean(bill.isDepositOrder),
       deliveryStatus: deliveries[0]?.deliveryStatus ?? null,
       delivery: deliveries[0]
         ? {
+            deliveryNo: deliveries[0].deliveryNo ?? null,
             deliveryStatus: deliveries[0].deliveryStatus,
             scheduledDate: deliveries[0].scheduledDate
               ? formatHktBusinessDate(deliveries[0].scheduledDate)
               : null,
+            deliveredDate: deliveries[0].deliveredDate ?? null,
             recipientPhone: deliveries[0].recipientPhone ?? "",
             deliveryAddress: deliveries[0].deliveryAddress ?? "",
             remarks: deliveries[0].remarks ?? "",
@@ -1612,6 +1807,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       quantity: Number(l.quantity),
       unitPriceHkd: Number(l.unitPrice),
       discountRate: Number(l.discountRate),
+      lineDiscountAmountHkd: Number(l.lineDiscountAmount),
       lineTotalHkd: Number(l.lineTotal),
       cancelled: l.cancelled,
       dk: l.legacyDk,
@@ -1622,6 +1818,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       id: p.id,
       tenderCode: p.tenderCode,
       payMethodNameZh: p.payMethodNameZh ?? p.tenderCode,
+      payMethodNameEn: p.payMethodNameEn ?? p.tenderCode,
       legacyPm: p.legacyPm ?? null,
       amountHkd: Number(p.amount),
       paidAtIso: p.paidAt.toISOString(),

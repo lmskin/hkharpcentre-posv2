@@ -12,10 +12,16 @@ import { validateOctopusAmountHkd } from "@hkharp/domain/octopus-rules";
 
 export interface PosProduct {
   id?: number;
+  productId?: number | null;
+  buttonId?: number;
   sku: string;
   ubc?: string;
   nameZh: string;
   nameEn: string;
+  shortName?: string;
+  remarks?: string;
+  brand?: string;
+  minStock?: number;
   colorName?: string;
   sizeName?: string;
   buttonLabelZh?: string;
@@ -25,18 +31,34 @@ export interface PosProduct {
   colorHex?: string | null;
   categoryLabel?: string;
   categoryC1: number;
+  categoryC1s1?: number;
+  unitId?: number | null;
   unitPriceHkd: number;
   fixedPriceHkd?: number | null;
+  lastPurchaseCostHkd?: number;
+  avgCostHkd?: number;
   allowItemDiscount?: boolean;
   isFixedPrice?: boolean;
   excludeFromCrmBonus?: boolean;
+  active?: boolean;
+}
+
+export interface PosMenuTab {
+  id?: number;
+  ft: number;
+  labelZh: string;
+  labelEn: string;
+  sortOrder: number;
 }
 
 export interface PosMenuGroup {
   id: number;
   code: string;
+  legacyC1?: number | null;
+  sortOrder?: number;
   titleZh: string;
   titleEn: string;
+  tabs?: PosMenuTab[];
   buttons: PosProduct[];
 }
 

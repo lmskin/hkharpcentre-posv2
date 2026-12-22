@@ -31,6 +31,21 @@ interface PointLedgerRow {
   createdAt: string;
 }
 
+interface SpecialPriceRow {
+  id: number;
+  customerId: number;
+  productId: number;
+  sku: string;
+  ubc: string;
+  productNameZh: string;
+  productNameEn: string;
+  regularPriceHkd: number;
+  pricingMode: "PRICE" | "DISCOUNT";
+  specialPriceHkd: number | null;
+  discountRate: number | null;
+  remarks: string;
+}
+
 const PAGE_SIZE = 50;
 
 export default function CustomersBackOfficePage() {
@@ -53,6 +68,12 @@ export default function CustomersBackOfficePage() {
   const [email, setEmail] = useState("");
   const [address, setAddress] = useState("");
   const [ledger, setLedger] = useState<PointLedgerRow[]>([]);
+  const [specialPrices, setSpecialPrices] = useState<SpecialPriceRow[]>([]);
+  const [spSku, setSpSku] = useState("");
+  const [spMode, setSpMode] = useState<"PRICE" | "DISCOUNT">("PRICE");
+  const [spValue, setSpValue] = useState("");
+  const [spRemarks, setSpRemarks] = useState("");
+  const [spBusy, setSpBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
   async function loadCustomers(query: string, targetPage: number) {
@@ -91,10 +112,19 @@ export default function CustomersBackOfficePage() {
     setPhone(c.phone);
     setEmail(c.email);
     setAddress(c.address ?? "");
-    const res = await fetch(`/api/customers?customerId=${c.id}`);
+    const [res, spRes] = await Promise.all([
+      fetch(`/api/customers?customerId=${c.id}`),
+      fetch(`/api/customer-special-prices?customerId=${c.id}`),
+    ]);
     if (res.ok) {
       const data = (await res.json()) as { ledger: PointLedgerRow[] };
       setLedger(data.ledger ?? []);
+    }
+    if (spRes.ok) {
+      const spData = (await spRes.json()) as { items?: SpecialPriceRow[] };
+      setSpecialPrices(spData.items ?? []);
+    } else {
+      setSpecialPrices([]);
     }
   }
 
@@ -109,6 +139,67 @@ export default function CustomersBackOfficePage() {
     setEmail("");
     setAddress("");
     setLedger([]);
+    setSpecialPrices([]);
+    setSpSku("");
+    setSpValue("");
+    setSpRemarks("");
+  }
+
+  async function saveSpecialPrice() {
+    if (!editingId) return;
+    const sku = spSku.trim();
+    const val = Number(spValue);
+    if (!sku || !Number.isFinite(val) || val < 0) {
+      setMsg("Please enter a valid SKU and special price / discount %.");
+      return;
+    }
+    setSpBusy(true);
+    setMsg("");
+    try {
+      const res = await fetch("/api/customer-special-prices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "special_price",
+          customerId: editingId,
+          sku,
+          pricingMode: spMode,
+          specialPriceHkd: spMode === "PRICE" ? val : null,
+          discountPct: spMode === "DISCOUNT" ? Math.min(100, val) : null,
+          remarks: spRemarks.trim(),
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMsg(data.error ?? "Failed to save customer special price");
+        return;
+      }
+      const spRes = await fetch(`/api/customer-special-prices?customerId=${editingId}`);
+      if (spRes.ok) {
+        const spData = (await spRes.json()) as { items?: SpecialPriceRow[] };
+        setSpecialPrices(spData.items ?? []);
+      }
+      setSpSku("");
+      setSpValue("");
+      setSpRemarks("");
+      setMsg(`Saved customer special offer for ${sku}`);
+    } finally {
+      setSpBusy(false);
+    }
+  }
+
+  async function deleteSpecialPrice(id: number) {
+    if (!editingId) return;
+    setSpBusy(true);
+    try {
+      const res = await fetch(`/api/customer-special-prices?id=${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setSpecialPrices((prev) => prev.filter((r) => r.id !== id));
+        setMsg("Deleted customer special price");
+      }
+    } finally {
+      setSpBusy(false);
+    }
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -343,21 +434,126 @@ export default function CustomersBackOfficePage() {
         </form>
 
         {editingId ? (
-          <div className="border-t border-slate-200 pt-3">
-            <div className="text-xs font-bold text-slate-700">Recent Point Ledger</div>
-            <div className="mt-2 max-h-40 space-y-1 overflow-auto text-[11px]">
-              {ledger.length === 0 ? (
-                <div className="text-slate-400">No point movements recorded.</div>
-              ) : (
-                ledger.map((row) => (
-                  <div key={row.id} className="flex justify-between gap-2 border-b border-slate-100 pb-1">
-                    <span className="truncate text-slate-600">{row.reason}</span>
-                    <span className={`font-mono font-semibold ${row.deltaPoints >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {row.deltaPoints >= 0 ? `+${row.deltaPoints}` : row.deltaPoints}
-                    </span>
-                  </div>
-                ))
-              )}
+          <div className="border-t border-slate-200 pt-3 space-y-3">
+            <div>
+              <div className="text-xs font-bold text-slate-700">
+                Customer Special Product Prices (客戶專屬特別價錢)
+              </div>
+              <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
+                <div className="flex gap-1.5">
+                  <AutoSuggestInput
+                    theme="modern"
+                    name="boCustSpecialSku"
+                    autoComplete="off"
+                    suggestKind="product"
+                    valueField="sku"
+                    historyKey="bo_cust_special_sku"
+                    value={spSku}
+                    onChange={(e) => setSpSku(e.target.value)}
+                    placeholder="SKU / Barcode (e.g. HCSPN003)"
+                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                  />
+                  <select
+                    aria-label="Special pricing mode"
+                    value={spMode}
+                    onChange={(e) => setSpMode(e.target.value as "PRICE" | "DISCOUNT")}
+                    className="rounded border border-slate-300 bg-white px-1.5 py-1"
+                  >
+                    <option value="PRICE">Fixed HK$</option>
+                    <option value="DISCOUNT">Discount %</option>
+                  </select>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={spValue}
+                    onChange={(e) => setSpValue(e.target.value)}
+                    placeholder={spMode === "PRICE" ? "Special price HK$" : "Discount %"}
+                    className="w-32 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={spRemarks}
+                    onChange={(e) => setSpRemarks(e.target.value)}
+                    placeholder="Remark"
+                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={spBusy}
+                    onClick={() => void saveSpecialPrice()}
+                    className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2 max-h-36 space-y-1 overflow-auto text-[11px]">
+                {specialPrices.length === 0 ? (
+                  <div className="text-slate-400">No customer-specific special product prices.</div>
+                ) : (
+                  specialPrices.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-amber-50/50 px-2 py-1"
+                    >
+                      <div className="min-w-0 flex-1 truncate">
+                        <span className="font-mono font-bold text-slate-900">{sp.sku}</span>{" "}
+                        <span className="text-slate-600">{sp.productNameZh || sp.productNameEn}</span>
+                        <div className="font-mono text-[10px] text-amber-800">
+                          {sp.pricingMode === "PRICE" && sp.specialPriceHkd !== null
+                            ? `HK$${sp.specialPriceHkd.toFixed(2)} (Reg HK$${sp.regularPriceHkd.toFixed(2)})`
+                            : `${((sp.discountRate ?? 0) * 100).toFixed(1)}% off`}
+                          {sp.remarks ? ` · ${sp.remarks}` : ""}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSpSku(sp.sku);
+                          setSpMode(sp.pricingMode);
+                          setSpValue(
+                            sp.pricingMode === "PRICE"
+                              ? String(sp.specialPriceHkd ?? "")
+                              : String(Number(((sp.discountRate ?? 0) * 100).toFixed(2))),
+                          );
+                          setSpRemarks(sp.remarks);
+                        }}
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] hover:bg-slate-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteSpecialPrice(sp.id)}
+                        className="rounded border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[10px] text-rose-700 hover:bg-rose-100"
+                      >
+                        Del
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="text-xs font-bold text-slate-700">Recent Point Ledger</div>
+              <div className="mt-2 max-h-40 space-y-1 overflow-auto text-[11px]">
+                {ledger.length === 0 ? (
+                  <div className="text-slate-400">No point movements recorded.</div>
+                ) : (
+                  ledger.map((row) => (
+                    <div key={row.id} className="flex justify-between gap-2 border-b border-slate-100 pb-1">
+                      <span className="truncate text-slate-600">{row.reason}</span>
+                      <span className={`font-mono font-semibold ${row.deltaPoints >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                        {row.deltaPoints >= 0 ? `+${row.deltaPoints}` : row.deltaPoints}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         ) : null}

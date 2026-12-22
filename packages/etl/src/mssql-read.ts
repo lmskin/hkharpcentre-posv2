@@ -11,9 +11,9 @@ export interface LegacyMssqlConfig {
 
 export function getDefaultLegacyConfig(): LegacyMssqlConfig {
   return {
-    server: process.env.LEGACY_MSSQL_SERVER ?? "localhost",
-    gsDatabase: process.env.LEGACY_GS_DATABASE ?? "Scratch_DataGSHarpS1V47",
-    gxDatabase: process.env.LEGACY_GX_DATABASE ?? "Scratch_DataGXHarpS1V47",
+    server: process.env.LEGACY_MSSQL_SERVER ?? "tcp:localhost,2343",
+    gsDatabase: process.env.LEGACY_GS_DATABASE ?? "DataGSHarpS1V47",
+    gxDatabase: process.env.LEGACY_GX_DATABASE ?? "DataGXHarpS1V47",
   };
 }
 

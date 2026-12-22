@@ -70,10 +70,10 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("dialog", { name: "營運通訊息 - 026" }).getByRole("button", { name: "離開" }).click();
     await page.getByRole("button", { name: "取消項目" }).click();
 
-    // UBC lookup (HCAS045 -> 930100) + 選價 (025) + 數量 + 項折 + 改價 + 重選
+    // UBC lookup (HCAS045 -> 930100) + Ctrl+W price enquiry (025) + 數量 + 項折 + 改價 + 重選
     await enterBarcodeOnPos(page, "HCAS045");
     await expect(page.locator("tbody tr", { hasText: "930100" })).toBeVisible();
-    await page.getByRole("button", { name: /選價/ }).click();
+    await page.keyboard.press("Control+w");
     await expect(page.getByRole("dialog", { name: "營運通訊息 - 025" })).toBeVisible();
     await page.getByRole("dialog", { name: "營運通訊息 - 025" }).getByRole("button", { name: "離開" }).click();
     await page.getByPlaceholder("條碼", { exact: true }).fill("2");
@@ -125,7 +125,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const queryDlg = page.getByRole("dialog", { name: "查單" });
     await expect(queryDlg).toBeVisible();
     await queryDlg.getByRole("button", { name: "暫停單" }).click();
-    await expect(queryDlg.locator("tbody tr", { hasText: "POS-" }).first()).toBeVisible();
+    await expect(queryDlg.locator("tbody tr", { hasText: /R99\d{8,}/ }).first()).toBeVisible();
     await queryDlg.getByRole("button", { name: "修改" }).click();
     await expect(page.locator("tbody tr", { hasText: "210810" })).toBeVisible();
 
@@ -139,7 +139,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="查單"]').first().click();
     await expect(queryDlg).toBeVisible();
     await queryDlg.getByRole("button", { name: "未處理單" }).click();
-    await expect(queryDlg.locator("tbody tr", { hasText: "POS-" }).first()).toBeVisible();
+    await expect(queryDlg.locator("tbody tr", { hasText: /R99\d{8,}/ }).first()).toBeVisible();
     await queryDlg.getByRole("button", { name: "選單接收" }).click();
     await expect(queryDlg.getByText("提貨狀態：已提貨")).toBeVisible();
     await queryDlg.getByRole("button", { name: "離開" }).click();
@@ -194,7 +194,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const dlgText = await okDlg.innerText();
-    const match = dlgText.match(/INV-\d+-\d+/);
+    const match = dlgText.match(/T23\d{8,}/);
     expect(match).not.toBeNull();
     const invoiceNo = match![0];
 
@@ -241,7 +241,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     // 2. 存貨 -> 1,983 items, Excel export, movement modal, 盤點模式
     await page.locator('button[title="存貨"]').click();
     const stockDlg = page.getByRole("dialog", { name: "存貨" });
-    await expect(stockDlg).toContainText("共 1983 項");
+    await expect(stockDlg).toContainText("共 1984 項");
     const [stockDl] = await Promise.all([
       page.waitForEvent("download"),
       stockDlg.getByRole("button", { name: "產生 Excel", exact: true }).first().click(),
@@ -371,7 +371,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await queryDlg.getByRole("button", { name: "執行搜尋" }).click();
     await queryDlg.getByRole("button", { name: "返回", exact: true }).click();
     await queryDlg.getByRole("button", { name: "完成單", exact: true }).click();
-    await expect(queryDlg.locator("tbody tr", { hasText: "POS-" }).first()).toBeVisible();
+    await expect(queryDlg.locator("tbody tr", { hasText: /R99\d{8,}/ }).first()).toBeVisible();
 
     await queryDlg.getByRole("button", { name: "取消", exact: true }).click();
     await queryDlg.getByRole("button", { name: "客人取消", exact: true }).click();
@@ -447,7 +447,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: "80mm Thermal Receipt" }).click();
     await expect(page.getByText(/歡迎再次光臨/)).toBeVisible();
     await page.getByRole("button", { name: "A4 Formal Invoice" }).click();
-    await expect(page.getByText("Bank Transfer Payment Instructions")).toBeVisible();
+    await expect(page.getByText("Bank Name: Hang Seng Bank LTD")).toBeVisible();
+    await expect(page.getByText("Whatsapp: 9438 9605")).toBeVisible();
   });
 
   test("UI 7: Legacy Report Center (ReportG / BOSMaint) via POS 營業數據 & /backoffice/reports", async ({
@@ -621,7 +622,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
       }
     });
 
-    // 1. Confirm backend is connected to remote Percona MySQL 8.4 (37 tables, 1983+ SKUs, 58112+ bills)
+    // 1. Confirm backend is connected to remote Percona MySQL 8.4 (40 tables, 1983+ SKUs, 58112+ bills)
     const healthRes = await page.request.get("/api/health");
     expect(healthRes.status()).toBe(200);
     const health = (await healthRes.json()) as {
@@ -631,7 +632,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     expect(health.ok).toBe(true);
     expect(health.mysql.connected).toBe(true);
     expect(health.mysql.mysqlVersion).toContain("8.4");
-    expect(health.mysql.tableCount).toBe(37);
+    expect(health.mysql.tableCount).toBe(41);
     expect(health.mysql.productCount).toBeGreaterThanOrEqual(1983);
     expect(health.mysql.billCount).toBeGreaterThanOrEqual(58112);
 
@@ -648,8 +649,10 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: "C", exact: true }).click();
     await expect(page.getByPlaceholder("條碼", { exact: true })).toHaveValue("");
 
-    // Right panels: 按鈕 shows 3-page right rail across 17 retail Category1 groups (excluding PAYOUT), octave sub-tabs, and distinct note labels
+    // Right panels: 按鈕 shows ALL 17 retail Category1 groups (excluding PAYOUT) on a single page without pagination
     await page.locator('button[title="按鈕"]').click();
+    await expect(page.getByRole("button", { name: "下一頁分類" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "上一頁分類" })).toHaveCount(0);
     for (const catName of [
       "BOW BRAND PEDAL GUT",
       "Burgundy",
@@ -660,11 +663,6 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
       "Pedal Wire",
       "OTHERS",
       "SILKGUT COPPER",
-    ]) {
-      await expect(page.getByRole("button", { name: catName, exact: true })).toBeVisible();
-    }
-    await page.getByRole("button", { name: "下一頁分類" }).click();
-    for (const catName of [
       "BIO LEVER",
       "BIO PEDAL",
       "GUT GOLD",
@@ -676,11 +674,6 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     ]) {
       await expect(page.getByRole("button", { name: catName, exact: true })).toBeVisible();
     }
-    await page.getByRole("button", { name: "下一頁分類" }).click();
-    await expect(page.getByRole("button", { name: "BOW BRAND PEDAL GUT", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "BIO LEVER", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "上一頁分類" }).click();
-    await page.getByRole("button", { name: "上一頁分類" }).click();
     await expect(page.getByRole("button", { name: "PAYOUT", exact: true })).toHaveCount(0);
     for (const tabLbl of ["Top", "1st", "2nd", "3rd", "4th", "5th"]) {
       await expect(page.getByRole("button", { name: tabLbl, exact: true })).toBeVisible();
@@ -691,7 +684,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="貨品"]').click();
     await expect(page.getByText(/貨品 \[1\//)).toBeVisible();
     await page.getByRole("button", { name: "下一頁", exact: true }).click();
-    await expect(page.getByText("貨品 [13/1983]")).toBeVisible();
+    await expect(page.getByText("貨品 [13/1984]")).toBeVisible();
 
     await page.locator('button[title="會員"]').click();
     await expect(page.getByText(/會員 \[1\//)).toBeVisible();
@@ -778,7 +771,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.goto("/backoffice/stock");
     const stockDlg = page.getByRole("dialog", { name: "存貨" });
     await expect(stockDlg).toBeVisible();
-    await expect(stockDlg).toContainText("共 1983 項");
+    await expect(stockDlg).toContainText("共 1984 項");
     await stockDlg.getByRole("button", { name: "離開" }).click();
     await expect(page).toHaveURL(/\/$/);
 
@@ -862,7 +855,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="存貨"]').click();
     const stockDlg = page.getByRole("dialog", { name: "存貨" });
     await expect(stockDlg).toBeVisible();
-    await expect(stockDlg).toContainText("共 1983 項");
+    await expect(stockDlg).toContainText("共 1984 項");
     await stockDlg.getByRole("button", { name: "預覽點存表", exact: true }).click();
     const takeDlg = page.getByRole("dialog", { name: "預覽點存表" });
     await expect(takeDlg).toBeVisible();
@@ -932,7 +925,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByRole("button", { name: "-", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "C", exact: true })).toBeVisible();
     await expect(page.locator('button[title="輸入條碼"]')).toBeVisible();
-    for (const fnTitle of ["退售", "選價", "改價", "方法", "重選", "完成"]) {
+    await expect(page.locator('button[title="選價"]')).toHaveCount(0);
+    for (const fnTitle of ["退售", "離開加訂", "改價", "方法", "重選", "完成"]) {
       await expect(page.locator(`button[title="${fnTitle}"]`)).toBeVisible();
     }
 
@@ -979,8 +973,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const createdMsg = await okDlg.innerText();
-    const invMatch = createdMsg.match(/POS-[A-Za-z0-9-]+/);
-    const createdInvNo = invMatch ? invMatch[0] : "POS-";
+    const invMatch = createdMsg.match(/R99\d{8,}|POS-[A-Za-z0-9-]+/);
+    const createdInvNo = invMatch ? invMatch[0] : "R99";
     await okDlg.getByRole("button", { name: "離開", exact: true }).click();
 
     await page.locator('button[title="查單"]').first().click();
@@ -1058,7 +1052,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(stockArea.getByRole("columnheader", { name: "最後銷售", exact: true })).toBeVisible();
     await expect(stockArea.getByRole("columnheader", { name: "最後購貨", exact: true })).toBeVisible();
     await stockArea.getByRole("button", { name: "存貨 GO" }).click();
-    await expect(stockArea.getByText("共 1983 項", { exact: true })).toBeVisible();
+    await expect(stockArea.getByText("共 1984 項", { exact: true })).toBeVisible();
     await stockArea.getByRole("button", { name: "離開", exact: true }).click();
 
     // 5. Screens 023-026: Printer setup (重寫咭 & persistence) & Change Password touch keypad (鎖訊)
@@ -1225,7 +1219,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const dlgText = await okDlg.innerText();
-    const match = dlgText.match(/INV-\d+-\d+/);
+    const match = dlgText.match(/T23\d{8,}/);
     expect(match).not.toBeNull();
     const invoiceNo = match![0];
     await okDlg.getByRole("button", { name: "離開" }).click();
@@ -1252,10 +1246,12 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(okDlg).toContainText("HK$76.00");
     await okDlg.getByRole("button", { name: "收據預覽" }).click();
 
-    // Print page shows line S/N, line remarks, and customer delivery address
+    // Print page shows line S/N and line remarks; customer address is hidden by default until Show Address is toggled
     await expect(page.getByText(invoiceNo).first()).toBeVisible();
     await expect(page.getByText("SN-HARP-888")).toBeVisible();
     await expect(page.getByText("Dec 2026 租琴")).toBeVisible();
+    await expect(page.getByText("Room 2016, United Centre, Admiralty")).toHaveCount(0);
+    await page.getByRole("button", { name: "Show Address", exact: true }).click();
     await expect(page.getByText("Room 2016, United Centre, Admiralty")).toBeVisible();
   });
 
@@ -1305,7 +1301,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
     await expect(okDlg).toBeVisible();
     const firstDlgText = await okDlg.innerText();
-    const invMatch = firstDlgText.match(/INV-\d+-\d+/);
+    const invMatch = firstDlgText.match(/T23\d{8,}/);
     expect(invMatch).not.toBeNull();
     const invoiceNo = invMatch![0];
     await expect(okDlg).toContainText("PARTIAL");
@@ -1423,7 +1419,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
     await expect(okDlg).toBeVisible();
-    const invMatch = (await okDlg.innerText()).match(/INV-\d+-\d+/);
+    const invMatch = (await okDlg.innerText()).match(/T23\d{8,}/);
     expect(invMatch).not.toBeNull();
     const invoiceNo = invMatch![0];
     await okDlg.getByRole("button", { name: "離開" }).click();
@@ -1469,14 +1465,14 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     });
     expect(countAfterHold).toBe(countBefore);
 
-    // Also test direct 離開加訂 button on the banner
+    // Also test direct 離開加訂 button in the bottom function bar
     await page.locator('button[title="查單"]').first().click();
     await expect(qDlg).toBeVisible();
     await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
     await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
     await qDlg.getByRole("button", { name: "加訂 / 續付尾數", exact: true }).click();
     await expect(page.getByTestId("deposit-topup-banner")).toContainText("HK$80.00");
-    await page.getByTestId("deposit-topup-banner").getByRole("button", { name: "離開加訂" }).click();
+    await page.locator('button[title="離開加訂"]').click();
     await expect(page.getByTestId("deposit-topup-banner")).not.toBeVisible();
 
     // 3. Check 查單 receipt preview: default "Invoice", sizeName shown, title toggle buttons, full EN mode, print sets document.title
@@ -1589,7 +1585,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await holdDlg.getByRole("button", { name: "擱置本單", exact: true }).click();
     await expect(page.getByText(/暫停單 .* 已儲存/)).toBeVisible();
     const statusText = await page.getByText(/暫停單 .* 已儲存/).innerText();
-    const heldMatch = statusText.match(/POS-\d+-\d+/);
+    const heldMatch = statusText.match(/R99\d{8,}/);
     expect(heldMatch).not.toBeNull();
     const heldInvoiceNo = heldMatch![0];
 
@@ -1630,8 +1626,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(depDlg).toContainText("WeChat Pay");
     await depDlg.getByRole("button", { name: "離開" }).click();
 
-    // Exit 加訂模式 cleanly without duplicating
-    await page.getByTestId("deposit-topup-banner").getByRole("button", { name: "離開加訂" }).click();
+    // Exit 加訂模式 cleanly via bottom bar 離開加訂 without duplicating
+    await page.locator('button[title="離開加訂"]').click();
 
     // 4. Re-open 查單 on the formerly-held, now full-paid bill -> MUST show ** 全數付清 ** (and ** Paid in Full ** in EN)
     await page.locator('button[title="查單"]').first().click();
@@ -1661,7 +1657,449 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await officeDlg.getByRole("button", { name: /數量/ }).click();
     await officeDlg.locator('input[name="officeNotes"]').fill("斷弦報銷測試");
     await officeDlg.getByRole("button", { name: "完成", exact: true }).click();
-    await expect(officeDlg.getByText(/單據 WOF-.* 已完成並落庫/)).toBeVisible();
+    await expect(officeDlg.getByText(/單據 T10\d{8,} 已完成並落庫/)).toBeVisible();
     await officeDlg.getByRole("button", { name: "離開", exact: true }).click();
+  });
+
+  test("UI 16: Reviewer 20261209 enhancements — Ctrl/Shift multi-select cart, adaptive print paper sizing, Harp Rental & Harplist multi-S/N workflow, and customer special product pricing", async ({
+    page,
+  }) => {
+    await openCashierHome(page);
+
+    const barcodeInput = page.getByPlaceholder("條碼", { exact: true });
+    const cartRows = page.locator("tbody tr[data-line-id]");
+    for (const sku of ["HCSPN003", "HCSPN004", "HCSPN005", "210810"]) {
+      await barcodeInput.fill(sku);
+      await barcodeInput.press("Enter");
+      await expect(cartRows.filter({ hasText: sku })).toHaveCount(1);
+    }
+    await expect(cartRows).toHaveCount(4);
+
+    // 1A. Shift+Click range multi-select & batch delete via 取消項目
+    await cartRows.filter({ hasText: "HCSPN005" }).first().click();
+    await cartRows.filter({ hasText: "210810" }).first().click({ modifiers: ["Shift"] });
+    const multiBar = page.getByTestId("multi-select-bar");
+    await expect(multiBar).toContainText("已選取 2 項");
+    await page.locator('button[title="取消項目"]').click();
+
+    await expect(cartRows).toHaveCount(2);
+    await expect(cartRows.filter({ hasText: "HCSPN003" })).toHaveCount(1);
+    await expect(cartRows.filter({ hasText: "HCSPN004" })).toHaveCount(1);
+
+    // 1B. Ctrl+Click subset multi-select & scoped discount (只套用已選)
+    await barcodeInput.fill("HCSPN005");
+    await barcodeInput.press("Enter");
+    await expect(cartRows).toHaveCount(3);
+
+    await cartRows.filter({ hasText: "HCSPN003" }).first().click();
+    await cartRows.filter({ hasText: "HCSPN005" }).first().click({ modifiers: ["Control"] });
+    await expect(multiBar).toContainText("已選取 2 項");
+
+    await page.locator('button[title="優惠"]').click();
+    await expect(page.getByRole("button", { name: "只套用已選 (2 項)" })).toBeVisible();
+    await page.getByRole("button", { name: "VIP 9折 (10%)" }).click();
+
+    await expect(cartRows.filter({ hasText: "HCSPN003" }).first().locator("td").nth(6)).toHaveText("10");
+    await expect(cartRows.filter({ hasText: "HCSPN005" }).first().locator("td").nth(6)).toHaveText("10");
+    await expect(cartRows.filter({ hasText: "HCSPN004" }).first().locator("td").nth(6)).toHaveText("");
+
+    // Clear cart
+    await page.locator('button[title="重選"]').click();
+    const holdDlg = page.getByRole("dialog", { name: "擱置 / 取消功能" });
+    await expect(holdDlg).toBeVisible();
+    await holdDlg.getByRole("button", { name: "取消本單", exact: true }).click();
+    await expect(cartRows).toHaveCount(0);
+
+    // 2. Adaptive Paper Print Sizing in 查單
+    await page.locator('button[title="查單"]').first().click();
+    const qDlg = page.getByRole("dialog", { name: "查單" });
+    await expect(qDlg).toBeVisible();
+    await qDlg.getByRole("button", { name: "最後30單", exact: true }).click();
+    await expect(qDlg.locator("tbody tr td").nth(2)).toBeVisible();
+    await qDlg.locator("tbody tr").first().click();
+    await qDlg.getByRole("button", { name: "A4", exact: true }).click();
+    const printPortal = page.locator("#bill-query-print-sheet");
+    await expect(printPortal.locator(".pos-adaptive-print-doc")).toHaveCount(1);
+    const styleCss = await printPortal.locator("style").textContent();
+    expect(styleCss ?? "").toContain("A4 portrait");
+    await qDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    // 3. Multi-S/N Harp Goods Receipt (到貨) + 豎琴 Dialog (Harplist & Harp Rental) + POS S/N Picker
+    await page.getByRole("button", { name: /其他交易/ }).click();
+    await page.getByRole("button", { name: "到貨", exact: true }).click();
+    const officeDlg = page.getByRole("dialog", { name: "其他交易" });
+    await expect(officeDlg).toBeVisible();
+
+    const searchBox = officeDlg.getByPlaceholder("搜尋條碼 / 貨品");
+    await searchBox.fill("HCSVL140");
+    await expect(officeDlg.getByRole("button", { name: /HCSVL140/ })).toBeVisible();
+    await officeDlg.getByRole("button", { name: /HCSVL140/ }).first().click();
+    await officeDlg.locator('input[aria-label="琴身序號 HCSVL140 #1"]').fill("E2E-L12345");
+
+    await searchBox.fill("HCSVL141");
+    await expect(officeDlg.getByRole("button", { name: /HCSVL141/ })).toBeVisible();
+    await officeDlg.getByRole("button", { name: /HCSVL141/ }).first().click();
+    const h141Row = officeDlg.locator("tbody tr", { hasText: "HCSVL141" });
+    await h141Row.locator('input[type="number"]').first().fill("2");
+    await officeDlg.locator('input[aria-label="琴身序號 HCSVL141 #1"]').fill("E2E-L12346");
+    await officeDlg.locator('input[aria-label="琴身序號 HCSVL141 #2"]').fill("E2E-L12347");
+
+    await officeDlg.getByRole("button", { name: "完成", exact: true }).click();
+    await expect(officeDlg.getByText(/單據 T01\d{8,} 已完成並落庫/)).toBeVisible();
+    await officeDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    await page.locator('button[title="豎琴"]').click();
+    const harpDlg = page.getByRole("dialog", { name: "豎琴管理" });
+    await expect(harpDlg).toBeVisible();
+    await expect(harpDlg.getByText("E2E-L12346")).toBeVisible();
+    await expect(harpDlg.getByText("E2E-L12347")).toBeVisible();
+    await harpDlg.getByRole("button", { name: /已出租豎琴表 Harp Rental/ }).click();
+    await expect(harpDlg.locator("tbody tr").first()).toBeVisible();
+    await harpDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    // Scan HCSVL141 -> real-time S/N picker pops up, allowing two separate serialized rows for same SKU
+    await barcodeInput.fill("HCSVL141");
+    await barcodeInput.press("Enter");
+    const snDlg = page.getByRole("dialog", { name: "選擇豎琴序號" });
+    await expect(snDlg).toBeVisible();
+    await expect(snDlg.getByText("E2E-L12346")).toBeVisible();
+    await expect(snDlg.getByText("E2E-L12347")).toBeVisible();
+    await snDlg.getByRole("button", { name: /E2E-L12346/ }).click();
+    await expect(cartRows.filter({ hasText: "S/N:E2E-L12346" })).toHaveCount(1);
+
+    await barcodeInput.fill("HCSVL141");
+    await barcodeInput.press("Enter");
+    await expect(snDlg).toBeVisible();
+    await snDlg.getByRole("button", { name: /E2E-L12347/ }).click();
+    await expect(cartRows.filter({ hasText: "S/N:E2E-L12347" })).toHaveCount(1);
+    await expect(cartRows).toHaveCount(2);
+
+    // Clear cart
+    await page.locator('button[title="重選"]').click();
+    await holdDlg.getByRole("button", { name: "取消本單", exact: true }).click();
+    await expect(cartRows).toHaveCount(0);
+
+    // 4. Customer Special Product Pricing (POS 會員 + 優惠 + auto-apply on scan + Back Office pages)
+    await page.locator('button[title="零售"]').click();
+    await page.locator('button[title="會員"]').click();
+    const firstMemberRow = page.locator("div.w-\\[42\\%\\] table tbody tr").first();
+    await expect(firstMemberRow).toBeVisible();
+    await firstMemberRow.click();
+
+    await page.locator('button[title="優惠"]').click();
+    await page.getByRole("button", { name: "+ 新增/修改客戶特價" }).click();
+    await page.locator('input[name="custSpecialSku"]').fill("HCSPN003");
+    await page.locator('select[name="custSpecialMode"]').selectOption("PRICE");
+    await page.locator('input[name="custSpecialValue"]').fill("32");
+    await page.locator('input[name="custSpecialRemarks"]').fill("E2E VIP price");
+    await page.getByRole("button", { name: "儲存客戶特價", exact: true }).click();
+    await expect(page.getByText(/特價 HK\$32\.00/)).toBeVisible();
+
+    await barcodeInput.fill("HCSPN003");
+    await barcodeInput.press("Enter");
+    const spCartRow = cartRows.filter({ hasText: "HCSPN003" }).first();
+    await expect(spCartRow).toContainText("客戶特價");
+    await expect(spCartRow.locator("td").nth(5)).toHaveText("HK$32.00");
+
+    // Clear cart cleanly before navigating away
+    await page.locator('button[title="重選"]').click();
+    await holdDlg.getByRole("button", { name: "取消本單", exact: true }).click();
+
+    // Verify Back Office Harps & Customer Special Prices pages
+    await page.goto("/backoffice/harps");
+    await expect(page.getByText("豎琴管理中心")).toBeVisible();
+
+    await page.goto("/backoffice/customers");
+    await expect(page.getByText("CRM Customers & Bonus Points")).toBeVisible();
+    await page.locator("table tbody tr").first().click();
+    await expect(page.getByText("Customer Special Product Prices (客戶專屬特別價錢)")).toBeVisible();
+  });
+
+  test("UI 2026-12-19 Reviewer Feedback: Standalone Octopus, Expandable Preview, Full-Page Printout, Bottom Bar, Single-Page Categories & Legacy Doc Nos", async ({
+    page,
+  }) => {
+    await openCashierHome(page);
+
+    // 4. Bottom bar: 選價 removed, 離開加訂 present (disabled outside add-order mode)
+    await expect(page.locator('button[title="選價"]')).toHaveCount(0);
+    await expect(page.locator('button[title="離開加訂"]')).toBeVisible();
+    await expect(page.locator('button[title="離開加訂"]')).toBeDisabled();
+
+    // 5. Right-hand product categories: all 17 categories on one page without pagination
+    await page.locator('button[title="按鈕"]').click();
+    await expect(page.getByRole("button", { name: "下一頁分類" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "上一頁分類" })).toHaveCount(0);
+    const catList = page.getByTestId("quickpick-category-list");
+    await expect(catList.getByRole("button")).toHaveCount(17);
+    await expect(catList.getByRole("button", { name: "BOW BRAND PEDAL GUT", exact: true })).toBeVisible();
+    await expect(catList.getByRole("button", { name: "SIPARIO LEVER WIRE", exact: true })).toBeVisible();
+    await expect(catList.getByRole("button", { name: "Sipario Silkgut", exact: true })).toBeVisible();
+
+    // 1. Standalone Octopus payment (no bridge tap required) & 6. Legacy retail doc number R99011XXXXX
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByRole("button", { name: /方法/ }).click();
+    await page.getByRole("button", { name: /八達通/ }).click();
+    fs.mkdirSync("test-results", { recursive: true });
+    await page.screenshot({ path: "test-results/review-pos-main.png" });
+    await page.locator('button[title="完成"]').click();
+    const okDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    await expect(okDlg).toBeVisible();
+    const okText = await okDlg.innerText();
+    const r99Match = okText.match(/R99011\d{5,}/);
+    expect(r99Match).not.toBeNull();
+    const newInvoiceNo = r99Match![0];
+    await okDlg.getByRole("button", { name: "離開" }).click();
+
+    // 2. 查單 invoice preview expands when clicked and collapses on second click
+    await page.locator('button[title="查單"]').first().click();
+    const qDlg = page.getByRole("dialog", { name: "查單" });
+    await expect(qDlg).toBeVisible();
+    // Verify newly synced 2026-12-19 Shop1 legacy bill R992612190110128592 is visible in 查單
+    await qDlg.locator("tbody tr", { hasText: "R992612190110128592" }).first().waitFor({ state: "visible" });
+    await qDlg.locator("tbody tr", { hasText: newInvoiceNo }).first().click();
+    await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText(newInvoiceNo);
+    const pane = qDlg.getByTestId("bill-query-preview-pane");
+    const collapsedBox = (await pane.boundingBox())!;
+    expect(collapsedBox.width).toBeGreaterThanOrEqual(360);
+    await qDlg.getByTestId("bill-query-preview-area").click();
+    await page.waitForTimeout(220);
+    const expandedBox = (await pane.boundingBox())!;
+    expect(expandedBox.width).toBeGreaterThan(collapsedBox.width + 200);
+    await page.screenshot({ path: "test-results/review-bill-query-expanded.png" });
+    // Toggle back down
+    await qDlg.getByTestId("bill-query-preview-area").click();
+    await page.waitForTimeout(220);
+    const recollapsedBox = (await pane.boundingBox())!;
+    expect(recollapsedBox.width).toBeLessThan(expandedBox.width - 200);
+
+    // 3. Print layout check (查單 A4 sheet & Letter sheet & /invoices/[no]/print): footer stays at bottom, single page
+    await qDlg.getByRole("button", { name: "A4", exact: true }).click();
+    const a4PdfBuf = await page.pdf({ format: "A4", printBackground: true });
+    const a4Pages = (a4PdfBuf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
+    expect(a4Pages).toBe(1);
+    const letterPdfBuf = await page.pdf({ format: "Letter", printBackground: true });
+    const letterPages = (letterPdfBuf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
+    expect(letterPages).toBe(1);
+    await page.emulateMedia({ media: "print" });
+    const layoutMetrics = await page.evaluate(() => {
+      const sheet = document.querySelector("#bill-query-print-sheet .pos-adaptive-print-doc") as HTMLElement | null;
+      const footer = document.querySelector("#bill-query-print-sheet .pos-print-footer") as HTMLElement | null;
+      if (!sheet || !footer) return null;
+      const sr = sheet.getBoundingClientRect();
+      const fr = footer.getBoundingClientRect();
+      return {
+        sheetHeight: sr.height,
+        footerBottomOffset: sr.bottom - fr.bottom,
+        footerTopRatio: (fr.top - sr.top) / sr.height,
+      };
+    });
+    expect(layoutMetrics).not.toBeNull();
+    expect(layoutMetrics!.sheetHeight).toBeGreaterThan(950);
+    expect(layoutMetrics!.footerBottomOffset).toBeLessThan(40);
+    expect(layoutMetrics!.footerTopRatio).toBeGreaterThan(0.6);
+    await page.emulateMedia({ media: null });
+
+    // Also verify /invoices/[no]/print A4 layout & annotated invoice specifications
+    await page.goto(`/invoices/${encodeURIComponent(newInvoiceNo)}/print`);
+    await expect(page.getByText(newInvoiceNo).first()).toBeVisible();
+    await expect(page.getByText("OCTOPUS")).toBeVisible();
+
+    // 5cm x 3cm logo box (~189px x 113.4px at 96 DPI)
+    const logoBox = (await page.getByTestId("invoice-harp-logo").boundingBox())!;
+    expect(logoBox).not.toBeNull();
+    expect(logoBox.width).toBeGreaterThanOrEqual(185);
+    expect(logoBox.width).toBeLessThanOrEqual(193);
+    expect(logoBox.height).toBeGreaterThanOrEqual(110);
+    expect(logoBox.height).toBeLessThanOrEqual(117);
+
+    // Top-right company address
+    await expect(page.getByText("2016,2/F", { exact: true })).toBeVisible();
+    await expect(page.getByText("United Center", { exact: true })).toBeVisible();
+    await expect(page.getByText("95 Queensway, Admiralty", { exact: true })).toBeVisible();
+    await expect(page.getByText("Hong Kong", { exact: true })).toBeVisible();
+
+    // Heading & Receipt toggle button
+    const docHeading = page.getByTestId("invoice-doc-heading");
+    await expect(docHeading).toHaveText("Invoice");
+    await page.getByRole("button", { name: "Receipt", exact: true }).click();
+    await expect(docHeading).toHaveText("Receipt");
+    await page.getByRole("button", { name: "Invoice", exact: true }).click();
+    await expect(docHeading).toHaveText("Invoice");
+
+    // 6-column table headers (Prod Code, Item Description, Unit Price, Discount, Qty, Amt.)
+    const itemsTable = page.getByTestId("invoice-items-table");
+    for (const hdr of ["Prod Code", "Item Description", "Unit Price", "Discount", "Qty", "Amt."]) {
+      await expect(itemsTable.locator("th", { hasText: hdr })).toBeVisible();
+    }
+    await expect(itemsTable.locator("th", { hasText: "Line Total" })).toHaveCount(0);
+
+    // Bottom summary labels & currency selector (default HK, switchable to RMB / USD)
+    const totalsBox = page.getByTestId("invoice-totals-summary");
+    for (const lbl of ["Subtotal:", "Discount:", "Total:", "Deposit:", "Balance:"]) {
+      await expect(totalsBox.getByText(lbl, { exact: true })).toBeVisible();
+    }
+    await expect(page.getByText(/Total Qty:/)).toBeVisible();
+    await expect(page.getByText("Tender", { exact: true })).toBeVisible();
+
+    const totalVal = page.getByTestId("invoice-total-value");
+    await expect(totalVal).toContainText("HK $");
+    const curSel = page.getByTestId("invoice-currency-selector");
+    await curSel.getByRole("button", { name: "RMB", exact: true }).click();
+    await expect(totalVal).toContainText("RMB ¥");
+    await curSel.getByRole("button", { name: "USD", exact: true }).click();
+    await expect(totalVal).toContainText("USD $");
+    await curSel.getByRole("button", { name: "HK", exact: true }).click();
+    await expect(totalVal).toContainText("HK $");
+
+    // Footer bank, terms, staff, contact (Whatsapp replaces Fax)
+    await expect(page.getByText("Bank Name: Hang Seng Bank LTD")).toBeVisible();
+    await expect(page.getByText(/Terms:/)).toBeVisible();
+    await expect(page.getByText("Staff:", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Tel: 25293039/)).toBeVisible();
+    await expect(page.getByText(/Whatsapp: 9438 9605/)).toBeVisible();
+    await expect(page.getByText(/25297989/)).toHaveCount(0);
+
+    const formalA4Pdf = await page.pdf({ format: "A4", printBackground: true });
+    const formalPages = (formalA4Pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
+    expect(formalPages).toBe(1);
+    fs.writeFileSync("test-results/review-invoice-a4.pdf", a4PdfBuf);
+    fs.writeFileSync("test-results/review-formal-a4.pdf", formalA4Pdf);
+
+    // Verify ALL 10 standalone tenders + 付款一 (with Octopus deposit) -> DepositPaymentDialog -> /invoices OCTOPUS option
+    await openCashierHome(page);
+    const allStandaloneTenders = [
+      "現金",
+      "八達通",
+      "Visa",
+      "MasterCard",
+      "支付寶",
+      "WeChat Pay",
+      "銀聯",
+      "Bank Transfer",
+      "AE",
+      "Cheque",
+    ];
+    for (const tenderLabel of allStandaloneTenders) {
+      await enterBarcodeOnPos(page, "210810");
+      await page.getByRole("button", { name: /方法/ }).click();
+      await page.getByRole("button", { name: tenderLabel, exact: true }).click();
+      await page.locator('button[title="完成"]').click();
+      const dlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+      await expect(dlg).toBeVisible();
+      const txt = await dlg.innerText();
+      expect(txt).toMatch(/R99011\d{5,}/);
+      await dlg.getByRole("button", { name: "離開" }).click();
+    }
+
+    // 付款一 (UNPAID_INVOICE) with initial OCTOPUS deposit HK$50.00 -> T23011XXXXX PARTIAL
+    await enterBarcodeOnPos(page, "210810");
+    await page.getByRole("button", { name: /方法/ }).click();
+    await page.getByRole("button", { name: "付款一", exact: true }).click();
+    await page.getByLabel("訂金方式").selectOption("OCTOPUS");
+    await page.getByLabel("訂金", { exact: true }).fill("50");
+    await page.locator('button[title="完成"]').click();
+    const invOkDlg = page.getByRole("dialog", { name: "營運通訊息 - 000" });
+    await expect(invOkDlg).toBeVisible();
+    const invTxt = await invOkDlg.innerText();
+    const t23Match = invTxt.match(/T23011\d{5,}/);
+    expect(t23Match).not.toBeNull();
+    expect(invTxt).toContain("PARTIAL");
+    const invNo = t23Match![0];
+    await invOkDlg.getByRole("button", { name: "離開" }).click();
+
+    // Open 查單 -> 加訂/提貨 -> 加訂/改訂/取消訂 -> settle remaining HK$63.00 via WeChat Pay
+    await page.locator('button[title="查單"]').first().click();
+    const queryDlg = page.getByRole("dialog", { name: "查單" });
+    await expect(queryDlg).toBeVisible();
+    await queryDlg.locator("tbody tr", { hasText: invNo }).first().click();
+    await queryDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
+    await queryDlg.getByRole("button", { name: "加訂/改訂/取消訂", exact: true }).click();
+    const depDlg = page.getByRole("dialog", { name: "付款 / 落訂管理" });
+    await expect(depDlg).toBeVisible();
+    await depDlg.getByRole("button", { name: "WeChat Pay", exact: true }).click();
+    await depDlg.locator('input[name="depositEditAmount"]').fill("63");
+    await depDlg.getByRole("button", { name: "確定訂金", exact: true }).click();
+    await expect(depDlg).toContainText("已結清");
+    await depDlg.getByRole("button", { name: "離開", exact: true }).click();
+    await queryDlg.getByRole("button", { name: "離開" }).click();
+
+    // Verify /invoices AR settlement dropdown includes OCTOPUS
+    await page.goto("/invoices");
+    await expect(page.locator('select option[value="OCTOPUS"]')).toHaveCount(1);
+  });
+
+  test("UI 2026-12-21 Reviewer Feedback: Product Maint, Main/Sub-Categories & Inline POS Quick-Pick [+] / [-]", async ({
+    page,
+  }) => {
+    // 1. Back Office /backoffice/categories: verify 29 主分類 & 副分類 master-detail
+    await page.goto("/backoffice/categories");
+    await expect(page.getByText(/主分類 \[29\]/)).toBeVisible();
+    await page.getByRole("row", { name: /Pedal Wire/ }).click();
+    await expect(page.getByText(/副分類 - Pedal Wire \[3\]/)).toBeVisible();
+    await expect(page.getByRole("cell", { name: "5th", exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("cell", { name: "6th", exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("cell", { name: "7th", exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: "test-results/review-20261221-categories.png" });
+
+    // 2. Back Office /backoffice/products: create a product with Maint3.0 fields & verify it saves
+    await page.goto("/backoffice/products");
+    await page.getByRole("button", { name: "+ 新增貨品" }).click();
+    await page.locator('input[name="productBarcode"]').fill("UI21-TEST-01");
+    await page.locator('input[name="productNameZh"]').fill("UI21 測試配件");
+    await page.locator('input[name="productShortName"]').fill("UI21配件");
+    await page.locator('input[name="productBrand"]').fill("Salvi");
+    await page.locator('input[name="productSellPrice"]').fill("250");
+    await page.getByRole("button", { name: "Save Product" }).click();
+    await expect(page.getByText("Created product UI21-TEST-01")).toBeVisible();
+    await page.screenshot({ path: "test-results/review-20261221-products.png" });
+
+    // 3. In-POS 按鈕 panel: inline [+] / [-] for right-hand category, sub-tab, and quick-pick item button
+    await openCashierHome(page);
+    await page.locator('button[title="按鈕"]').click();
+    const catList = page.getByTestId("quickpick-category-list");
+    await expect(catList.getByRole("button")).toHaveCount(17);
+    await page.screenshot({ path: "test-results/review-20261221-pos-buttons.png" });
+
+    // 3a. Add a new POS right-hand button category using [+]
+    await page.getByTestId("pos-add-menu-cat").click();
+    const catDlg = page.getByRole("dialog", { name: "新增 POS 右面按鈕分類" });
+    await catDlg.getByRole("button", { name: "建立新分類" }).click();
+    await catDlg.locator('input[name="newPosCatZh"]').fill("UI21自訂分類");
+    await catDlg.getByRole("button", { name: "確定加入" }).click();
+    await expect(catList.getByRole("button", { name: "UI21自訂分類", exact: true })).toBeVisible();
+
+    // 3b. Add a sub-category tab using [+]
+    await page.getByTestId("pos-add-subtab").click();
+    const tabDlg = page.getByRole("dialog", { name: "新增副分類分頁" });
+    await tabDlg.locator('input[name="newPosTabZh"]').fill("熱賣");
+    await tabDlg.getByRole("button", { name: "確定新增" }).click();
+    await expect(page.getByRole("button", { name: "熱賣", exact: true })).toBeVisible();
+
+    // 3c. Add a quick-pick product button (creating a new product inline!) using [+ 加貨品]
+    await page.getByTestId("pos-add-quickpick-item").click();
+    const slotDlg = page.getByRole("dialog", { name: "新增或修改快捷貨品按鈕" });
+    await slotDlg.getByRole("button", { name: "直接新增貨品並加入" }).click();
+    await slotDlg.locator('input[name="quickNewSku"]').fill("UI21-BTN-99");
+    await slotDlg.locator('input[name="quickNewNameZh"]').fill("UI21自訂按鈕貨品");
+    await slotDlg.locator('input[name="quickNewPrice"]').fill("99");
+    await slotDlg.getByRole("button", { name: "儲存按鈕" }).click();
+    const newBtn = page.getByRole("button", { name: /UI21自訂按鈕貨品/ });
+    await expect(newBtn).toBeVisible();
+
+    // Click the newly created quick-pick button to ring it into the POS cart
+    await newBtn.click();
+    await expect(page.locator("tbody tr", { hasText: "UI21-BTN-99" })).toBeVisible();
+    await expect(page.locator("tbody tr", { hasText: "UI21-BTN-99" })).toContainText("HK$99.00");
+
+    // 3d. Remove the button via [− 刪改按鈕], then remove the category via right-rail [−]
+    await page.getByTestId("pos-toggle-quickpick-edit").click();
+    await page.getByTestId("pos-remove-quickpick-slot-1").click();
+    await expect(page.getByRole("button", { name: /UI21自訂按鈕貨品/ })).toHaveCount(0);
+    await page.getByTestId("pos-toggle-quickpick-edit").click();
+
+    await page.getByTestId("pos-remove-menu-cat").click();
+    await page.getByRole("dialog", { name: "移除 POS 按鈕分類" }).getByRole("button", { name: "確定" }).click();
+    await expect(catList.getByRole("button", { name: "UI21自訂分類", exact: true })).toHaveCount(0);
+    await expect(catList.getByRole("button")).toHaveCount(17);
   });
 });

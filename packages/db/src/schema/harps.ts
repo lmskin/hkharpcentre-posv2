@@ -1,0 +1,82 @@
+import {
+  mysqlTable,
+  int,
+  varchar,
+  decimal,
+  boolean,
+  datetime,
+  index,
+} from "drizzle-orm/mysql-core";
+import { sql } from "drizzle-orm";
+import { products } from "./catalog";
+import { customers } from "./crm";
+
+export const harpRentals = mysqlTable(
+  "harp_rentals",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    locationStatus: varchar("location_status", { length: 32 }).notNull().default("ON_RENTAL"),
+    productId: int("product_id").references(() => products.id, { onDelete: "set null" }),
+    sku: varchar("sku", { length: 40 }).notNull().default(""),
+    model: varchar("model", { length: 160 }).notNull(),
+    harpType: varchar("harp_type", { length: 40 }).notNull().default("Lever"),
+    serialNo: varchar("serial_no", { length: 80 }).notNull().default(""),
+    color: varchar("color", { length: 80 }).notNull().default(""),
+    customerId: int("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    customerName: varchar("customer_name", { length: 200 }).notNull().default(""),
+    contact: varchar("contact", { length: 120 }).notNull().default(""),
+    dueDateText: varchar("due_date_text", { length: 120 }).notNull().default(""),
+    dueDate: varchar("due_date", { length: 10 }),
+    highlightFlag: varchar("highlight_flag", { length: 16 }).notNull().default(""),
+    followUpRemark: varchar("follow_up_remark", { length: 500 }).notNull().default(""),
+    monthlyRentHkd: decimal("monthly_rent_hkd", { precision: 18, scale: 4 }),
+    buyoutPriceHkd: decimal("buyout_price_hkd", { precision: 18, scale: 4 }),
+    updatedAt: datetime("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (t) => [
+    index("idx_harp_rentals_status").on(t.locationStatus),
+    index("idx_harp_rentals_sn").on(t.serialNo),
+  ],
+);
+
+export const harpInventory = mysqlTable(
+  "harp_inventory",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    productId: int("product_id").references(() => products.id, { onDelete: "set null" }),
+    sku: varchar("sku", { length: 40 }).notNull().default(""),
+    ubc: varchar("ubc", { length: 40 }).notNull().default(""),
+    brand: varchar("brand", { length: 80 }).notNull().default(""),
+    model: varchar("model", { length: 160 }).notNull(),
+    serialNo: varchar("serial_no", { length: 80 }).notNull().default(""),
+    color: varchar("color", { length: 80 }).notNull().default(""),
+    harpCategory: varchar("harp_category", { length: 40 }).notNull().default(""),
+    isSecondhand: boolean("is_secondhand").notNull().default(false),
+    inventoryStatus: varchar("inventory_status", { length: 40 }).notNull().default("IN_STOCK"),
+    location: varchar("location", { length: 80 }).notNull().default("Centre"),
+    customerId: int("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    customerName: varchar("customer_name", { length: 200 }).notNull().default(""),
+    customerTel: varchar("customer_tel", { length: 80 }).notNull().default(""),
+    ovNo: varchar("ov_no", { length: 80 }).notNull().default(""),
+    poNo: varchar("po_no", { length: 80 }).notNull().default(""),
+    hInvoiceNo: varchar("h_invoice_no", { length: 64 }).notNull().default(""),
+    dInvoiceNo: varchar("d_invoice_no", { length: 64 }).notNull().default(""),
+    arrivalTime: varchar("arrival_time", { length: 80 }).notNull().default(""),
+    teacherName: varchar("teacher_name", { length: 160 }).notNull().default(""),
+    studioTeacherType: varchar("studio_teacher_type", { length: 80 }).notNull().default(""),
+    moverName: varchar("mover_name", { length: 80 }).notNull().default(""),
+    recipientName: varchar("recipient_name", { length: 120 }).notNull().default(""),
+    deliveryAddress: varchar("delivery_address", { length: 400 }).notNull().default(""),
+    shippingStatus: varchar("shipping_status", { length: 80 }).notNull().default(""),
+    paymentRemark: varchar("payment_remark", { length: 120 }).notNull().default(""),
+    sellingPriceHkd: decimal("selling_price_hkd", { precision: 18, scale: 4 }),
+    remarks: varchar("remarks", { length: 500 }).notNull().default(""),
+    updatedAt: datetime("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (t) => [
+    index("idx_harp_inv_status").on(t.inventoryStatus),
+    index("idx_harp_inv_sku").on(t.sku),
+    index("idx_harp_inv_sn").on(t.serialNo),
+    index("idx_harp_inv_hinv").on(t.hInvoiceNo),
+  ],
+);

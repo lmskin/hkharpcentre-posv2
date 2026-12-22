@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { RecordPaymentInputSchema, TenderCodeSchema } from "@hkharp/contracts";
+import { CardLast4Schema, RecordPaymentInputSchema, TenderCodeSchema } from "@hkharp/contracts";
 import {
   cancelInvoicePaymentTx,
   requireSharedDb,
@@ -9,15 +9,38 @@ import {
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
-const UpdatePaymentBodySchema = z.object({
-  paymentId: z.number().int().positive(),
-  tenderCode: TenderCodeSchema,
-  amountHkd: z.number().positive(),
-  remarks: z.string().max(255).optional(),
-  referenceNo: z.string().max(64).optional(),
-  approvalCode: z.string().max(16).optional(),
-  cardLast4: z.string().max(4).optional(),
-});
+const UpdatePaymentBodySchema = z
+  .object({
+    paymentId: z.number().int().positive(),
+    tenderCode: TenderCodeSchema,
+    amountHkd: z.number().positive(),
+    remarks: z.string().max(255).optional(),
+    referenceNo: z.string().max(64).optional(),
+    approvalCode: z.string().max(16).optional(),
+    cardLast4: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      CardLast4Schema.optional(),
+    ),
+  })
+  .superRefine((val, ctx) => {
+    if (val.tenderCode === "OCTOPUS") {
+      const cents = Math.round(val.amountHkd * 100);
+      if (cents % 10 !== 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["amountHkd"],
+          message: "Octopus deduction must be a multiple of HK$0.10 (10 cents)",
+        });
+      }
+      if (val.amountHkd > 3000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["amountHkd"],
+          message: "Octopus deduction exceeds HK$3,000 maximum limit",
+        });
+      }
+    }
+  });
 
 const DeletePaymentBodySchema = z.object({
   paymentId: z.number().int().positive(),
@@ -28,7 +51,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ invoiceNo: string }> },
 ) {
-  const auth = await requireAuthenticatedSession(2);
+  const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { invoiceNo } = await context.params;

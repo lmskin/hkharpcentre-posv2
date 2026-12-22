@@ -209,6 +209,35 @@ async function main() {
       categoryIdByC1.set(r.legacy_c1, r.id);
     }
 
+    const subcatRows = await querySqlcmdJson<{ tp: string; KY: number; zh: string; en: string; SQ: number | null }>(
+      legacy.server,
+      legacy.gsDatabase,
+      "SELECT dbo.Encrypt(TP, 0) AS tp, KY, dbo.Encrypt(D1L, 0) AS zh, dbo.Encrypt(D2L, 0) AS en, ISNULL(SQ, KY) AS SQ FROM dbo.CustomerData WHERE dbo.Encrypt(TP, 0) LIKE N'BBGroup%' AND SN = 0",
+    );
+    const validSubcats = subcatRows
+      .map((s) => {
+        const m = /^BBGroup(\d+)$/.exec(String(s.tp ?? ""));
+        if (!m) return null;
+        const c1 = Number(m[1]);
+        const c1s1 = Number(s.KY);
+        return {
+          categoryId: categoryIdByC1.get(c1) ?? null,
+          c1,
+          c1s1,
+          zh: clampStr(s.zh, 120) || `Sub ${c1s1}`,
+          en: clampStr(s.en, 120) || `Sub ${c1s1}`,
+          sq: Number(s.SQ ?? c1s1),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    await execBatchUpsert(
+      conn,
+      "INSERT INTO subcategories (category_id, legacy_c1, legacy_c1s1, name_zh, name_en, sort_order) VALUES",
+      6,
+      validSubcats.map((s) => [s.categoryId, s.c1, s.c1s1, s.zh, s.en, s.sq]),
+      "ON DUPLICATE KEY UPDATE category_id = VALUES(category_id), name_zh = VALUES(name_zh), name_en = VALUES(name_en), sort_order = VALUES(sort_order)",
+    );
+
     const unitRows = await querySqlcmdJson<{ KY: number; zh: string; en: string }>(
       legacy.server,
       legacy.gsDatabase,
@@ -342,7 +371,7 @@ async function main() {
         Math.round(Number(c.BPT1 ?? 0)),
         c.EX ? 0 : 1,
       ]),
-      "ON DUPLICATE KEY UPDATE address = VALUES(address), points_balance = VALUES(points_balance), active = VALUES(active)",
+      "ON DUPLICATE KEY UPDATE grade_id = VALUES(grade_id), name_zh = VALUES(name_zh), name_en = VALUES(name_en), phone = VALUES(phone), email = VALUES(email), address = VALUES(address), points_balance = VALUES(points_balance), active = VALUES(active)",
     );
     const [custDbRows] = await conn.query("SELECT id, legacy_id FROM customers");
     const customerIdByLegacyId = new Map<string, number>();
@@ -424,9 +453,13 @@ async function main() {
       UBC: string | null;
       PN1L: string | null;
       PN2L: string | null;
+      SN1L: string | null;
+      RE: string | null;
       COLR: string | null;
       SIZ: string | null;
+      ROL: number | null;
       C1: number;
+      C1S1: number | null;
       UN: number;
       SEP: number | null;
       FP: boolean;
@@ -436,12 +469,12 @@ async function main() {
     }>(
       legacy.server,
       legacy.gsDatabase,
-      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, C1, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
+      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(SN1L,'')) AS SN1L, RTRIM(ISNULL(RE,'')) AS RE, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, ISNULL(ROL, 0) AS ROL, C1, ISNULL(C1S1, 0) AS C1S1, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
     );
     await execBatchUpsert(
       conn,
-      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, color_name, size_name, category_id, legacy_c1, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
-      17,
+      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, short_name, remarks, min_stock, color_name, size_name, category_id, legacy_c1, legacy_c1s1, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
+      21,
       prodRows.map((p) => {
         const sep = toDec4(p.SEP);
         return [
@@ -450,10 +483,14 @@ async function main() {
           clampStr(p.UBC, 40),
           clampStr(p.PN1L || p.BC, 200),
           clampStr(p.PN2L || "", 200),
+          clampStr(p.SN1L || "", 120),
+          clampStr(p.RE || "", 500),
+          Math.max(0, Math.round(Number(p.ROL ?? 0))),
           clampStr(p.COLR || "", 80),
           clampStr(p.SIZ || "", 80),
           categoryIdByC1.get(p.C1) ?? null,
           p.C1,
+          Math.max(0, Number(p.C1S1 ?? 0)),
           unitIdByUn.get(p.UN) ?? null,
           sep,
           p.FP ? sep : null,
@@ -464,7 +501,7 @@ async function main() {
           1,
         ];
       }),
-      "ON DUPLICATE KEY UPDATE name_zh = VALUES(name_zh), name_en = VALUES(name_en), color_name = VALUES(color_name), size_name = VALUES(size_name), sell_price = VALUES(sell_price), avg_cost = VALUES(avg_cost)",
+      "ON DUPLICATE KEY UPDATE ubc = VALUES(ubc), name_zh = VALUES(name_zh), name_en = VALUES(name_en), short_name = VALUES(short_name), remarks = VALUES(remarks), min_stock = VALUES(min_stock), color_name = VALUES(color_name), size_name = VALUES(size_name), legacy_c1s1 = VALUES(legacy_c1s1), sell_price = VALUES(sell_price), fixed_price = VALUES(fixed_price), last_purchase_cost = VALUES(last_purchase_cost), avg_cost = VALUES(avg_cost), exclude_from_crm_bonus = VALUES(exclude_from_crm_bonus)",
     );
 
     const [prodDbRows] = await conn.query("SELECT id, barcode FROM products");
@@ -713,7 +750,7 @@ async function main() {
               clampStr(b.RE, 500) || null,
             ];
           }),
-          "ON DUPLICATE KEY UPDATE payment_status = VALUES(payment_status), paid_amount = VALUES(paid_amount), balance_due = VALUES(balance_due), paid_at = VALUES(paid_at), fulfilled_business_date = VALUES(fulfilled_business_date), pickup_date = VALUES(pickup_date), is_deposit_order = VALUES(is_deposit_order)",
+          "ON DUPLICATE KEY UPDATE source_table = VALUES(source_table), gross_amount = VALUES(gross_amount), discount_amount = VALUES(discount_amount), net_amount = VALUES(net_amount), status = VALUES(status), notes = VALUES(notes), payment_status = VALUES(payment_status), paid_amount = VALUES(paid_amount), balance_due = VALUES(balance_due), paid_at = VALUES(paid_at), fulfilled_business_date = VALUES(fulfilled_business_date), pickup_date = VALUES(pickup_date), is_deposit_order = VALUES(is_deposit_order)",
         );
 
         count += chunk.length;

@@ -7,11 +7,68 @@
 export function HarpCentreLogo({
   compact = false,
   showHotline = false,
+  variant,
 }: {
   compact?: boolean;
   showHotline?: boolean;
+  variant?: "default" | "compact" | "invoice";
 }) {
-  if (compact) {
+  if (variant === "invoice") {
+    return (
+      <div
+        data-testid="invoice-harp-logo"
+        className="relative flex shrink-0 items-center overflow-hidden select-none text-black"
+        style={{ width: "5cm", height: "3cm" }}
+      >
+        <svg
+          className="h-full w-auto shrink-0"
+          viewBox="0 0 92 120"
+          aria-hidden="true"
+          style={{ height: "3cm", width: "2.3cm" }}
+        >
+          {/* Calligraphic Y-harp outer loop and sweeping stem */}
+          <path
+            d="M12 12 C20 6, 30 14, 34 28 C37 39, 39 50, 41 60 C52 44, 64 26, 77 10 C82 4, 86 6, 84 12 C74 34, 59 57, 44 76 C35 90, 26 104, 15 115 C22 100, 30 85, 34 70 C36 58, 33 44, 28 31 C24 21, 18 17, 13 21 C9 24, 10 31, 13 36 C7 31, 5 18, 12 12 Z"
+            fill="#222"
+          />
+          {/* Inner hairline ribbon loop */}
+          <path
+            d="M16 15 C23 14, 29 24, 32 37 C35 49, 37 60, 36 70 C32 84, 24 98, 16 112"
+            fill="none"
+            stroke="#555"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M20 19 C26 23, 30 34, 33 46"
+            fill="none"
+            stroke="#666"
+            strokeWidth="0.9"
+          />
+          <path
+            d="M80 11 C67 31, 54 52, 41 72"
+            fill="none"
+            stroke="#fff"
+            strokeWidth="1.1"
+            opacity="0.7"
+          />
+        </svg>
+        <div
+          className="-ml-[0.55cm] mt-[0.55cm] flex flex-col justify-center text-left leading-none"
+          style={{ fontFamily: "'Times New Roman', Georgia, serif" }}
+        >
+          <div className="text-[7pt] tracking-[0.06em] text-[#444]">HONG KONG</div>
+          <div className="mt-0.5 whitespace-nowrap text-[#222]">
+            <span className="text-[12.5pt] font-normal tracking-[0.01em]">H</span>
+            <span className="text-[9.5pt] font-normal tracking-[0.02em]">ARP </span>
+            <span className="text-[12.5pt] font-normal tracking-[0.01em]">C</span>
+            <span className="text-[9.5pt] font-normal tracking-[0.02em]">ENTRE</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === "compact" || compact) {
     return (
       <div className="flex flex-col items-center justify-center text-black">
         <div className="flex items-center gap-1">

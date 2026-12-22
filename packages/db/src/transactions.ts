@@ -15,6 +15,7 @@ import { allocateNextDocumentNumber } from "./sequence";
 import { auditLogs } from "./schema/org-auth";
 import { products } from "./schema/catalog";
 import { crmPointLedger, customers } from "./schema/crm";
+import { harpInventory } from "./schema/harps";
 import { billLines, bills, deliveryOrders, pettyCashVouchers } from "./schema/sales-ar";
 import { billPayments, octopusTransactions, payMethods } from "./schema/payments";
 import {
@@ -759,6 +760,46 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       }
     }
 
+    if (!isHeld && (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE")) {
+      const serialLines = input.lines
+        .map((l) => (l.serialNo ?? "").trim())
+        .filter((s) => s.length > 0);
+      if (serialLines.length > 0) {
+        let custName = "";
+        let custTel = "";
+        if (input.customerId) {
+          const [cRow] = await tx
+            .select({ nameZh: customers.nameZh, nameEn: customers.nameEn, legacyId: customers.legacyId, phone: customers.phone })
+            .from(customers)
+            .where(eq(customers.id, input.customerId))
+            .limit(1);
+          if (cRow) {
+            custName = `${cRow.nameEn || cRow.nameZh} (${cRow.legacyId})`;
+            custTel = cRow.phone || "";
+          }
+        }
+        const nextHarpStatus =
+          input.createDeliveryOrder || invoiceState.paymentStatus !== "paid"
+            ? "SOLD_PENDING_DELIVERY"
+            : "COMPLETED";
+        const nextPaymentRemark = invoiceState.paymentStatus === "paid" ? "Full paid" : "Deposit";
+        for (const sn of serialLines) {
+          await tx
+            .update(harpInventory)
+            .set({
+              hInvoiceNo: invoiceNo,
+              customerId: input.customerId ?? null,
+              ...(custName ? { customerName: custName } : {}),
+              ...(custTel ? { customerTel: custTel } : {}),
+              paymentRemark: nextPaymentRemark,
+              inventoryStatus: nextHarpStatus,
+              updatedAt: now,
+            })
+            .where(eq(harpInventory.serialNo, sn));
+        }
+      }
+    }
+
     await tx.insert(auditLogs).values({
       shopId: input.shopId,
       staffId: input.actorStaffId ?? input.staffId,
@@ -1338,6 +1379,46 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       }
     }
 
+    if (!isHeld && (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE")) {
+      const serialLines = input.lines
+        .map((l) => (l.serialNo ?? "").trim())
+        .filter((s) => s.length > 0);
+      if (serialLines.length > 0) {
+        let custName = "";
+        let custTel = "";
+        if (input.customerId) {
+          const [cRow] = await tx
+            .select({ nameZh: customers.nameZh, nameEn: customers.nameEn, legacyId: customers.legacyId, phone: customers.phone })
+            .from(customers)
+            .where(eq(customers.id, input.customerId))
+            .limit(1);
+          if (cRow) {
+            custName = `${cRow.nameEn || cRow.nameZh} (${cRow.legacyId})`;
+            custTel = cRow.phone || "";
+          }
+        }
+        const nextHarpStatus =
+          hasDeliveryOrder || nextPaymentStatus !== "paid"
+            ? "SOLD_PENDING_DELIVERY"
+            : "COMPLETED";
+        const nextPaymentRemark = nextPaymentStatus === "paid" ? "Full paid" : "Deposit";
+        for (const sn of serialLines) {
+          await tx
+            .update(harpInventory)
+            .set({
+              hInvoiceNo: oldBill.invoiceNo,
+              customerId: input.customerId ?? null,
+              ...(custName ? { customerName: custName } : {}),
+              ...(custTel ? { customerTel: custTel } : {}),
+              paymentRemark: nextPaymentRemark,
+              inventoryStatus: nextHarpStatus,
+              updatedAt: now,
+            })
+            .where(eq(harpInventory.serialNo, sn));
+        }
+      }
+    }
+
     await tx.insert(auditLogs).values({
       shopId: oldBill.shopId,
       staffId: input.actorStaffId ?? input.staffId,
@@ -1675,6 +1756,16 @@ async function voidLockedBillInsideTx(
           .where(eq(customers.id, bill.customerId));
       }
     }
+
+    await tx
+      .update(harpInventory)
+      .set({
+        inventoryStatus: "IN_STOCK",
+        hInvoiceNo: "",
+        paymentRemark: "",
+        updatedAt: new Date(),
+      })
+      .where(eq(harpInventory.hInvoiceNo, bill.invoiceNo));
   }
 
   await tx.insert(auditLogs).values({

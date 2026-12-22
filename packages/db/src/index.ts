@@ -7,3 +7,5 @@ export * from "./legacy-reports";
 export * from "./legacy-xlsx";
 export * from "./auth";
 export * from "./transactions";
+export * from "./harps-and-pricing";
+export * from "./catalog-admin";

@@ -1,6 +1,18 @@
 import { formatHkd } from "@hkharp/domain/money";
 import { HarpCentreLogo } from "@/components/LegacyIcons";
 
+export const INVOICE_CURRENCIES = ["HK", "RMB", "USD"] as const;
+export type InvoiceCurrency = (typeof INVOICE_CURRENCIES)[number];
+
+export const INVOICE_CURRENCY_META: Record<
+  InvoiceCurrency,
+  { label: string; totalPrefix: string; subSymbol: string }
+> = {
+  HK: { label: "HK", totalPrefix: "HK $", subSymbol: "$" },
+  RMB: { label: "RMB", totalPrefix: "RMB ¥", subSymbol: "¥" },
+  USD: { label: "USD", totalPrefix: "USD $", subSymbol: "$" },
+};
+
 export interface ReceiptDetail {
   bill: {
     invoiceNo: string;
@@ -16,10 +28,14 @@ export interface ReceiptDetail {
     issuedAtIso: string;
     paidAtIso?: string;
     notes: string | null;
+    staffName?: string;
+    isDepositOrder?: boolean;
     deliveryStatus: string | null;
     delivery?: {
+      deliveryNo?: string | null;
       deliveryStatus: string;
       scheduledDate: string | null;
+      deliveredDate?: string | null;
       recipientPhone: string;
       deliveryAddress: string;
       remarks: string;
@@ -46,6 +62,7 @@ export interface ReceiptDetail {
     quantity: number;
     unitPriceHkd: number;
     discountRate: number;
+    lineDiscountAmountHkd?: number;
     lineTotalHkd: number;
     cancelled: boolean;
     dk: number;
@@ -56,6 +73,7 @@ export interface ReceiptDetail {
     id?: number;
     tenderCode: string;
     payMethodNameZh?: string;
+    payMethodNameEn?: string;
     legacyPm?: number | null;
     amountHkd: number;
     paidAtIso: string;
@@ -116,19 +134,33 @@ export function ReceiptPreview({
   deliveryNoteMode = false,
   lang = "TC",
   docTitle = "Invoice",
+  currency = "HK",
+  printAdaptive = false,
+  fluid = false,
+  printPaperSize = "auto",
 }: {
   detail: ReceiptDetail;
   deliveryNoteMode?: boolean;
   lang?: "TC" | "EN";
   docTitle?: string;
+  currency?: InvoiceCurrency;
+  printAdaptive?: boolean;
+  fluid?: boolean;
+  printPaperSize?: "auto" | "a4" | "a5" | "thermal80";
 }) {
   const { bill } = detail;
   const isEn = lang === "EN";
+  const curMeta = INVOICE_CURRENCY_META[currency];
+  const formatCurSub = (amount: number) =>
+    currency === "HK" ? formatHkd(amount) : `${curMeta.subSymbol}${amount.toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const formatCurTotal = (amount: number) =>
+    `${curMeta.totalPrefix}${amount.toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const issuedAt = new Date(bill.issuedAtIso).toLocaleString(isEn ? "en-HK" : "zh-HK", {
     timeZone: "Asia/Hong_Kong",
     hour12: false,
   });
-  const totalQty = detail.lines.filter((l) => !l.cancelled).reduce((s, l) => s + l.quantity, 0);
+  const displayLines = detail.lines.filter((l) => l.dk > 0);
+  const totalQty = displayLines.filter((l) => !l.cancelled).reduce((s, l) => s + l.quantity, 0);
   const docLabels = isEn ? DOC_LABELS_EN : DOC_LABELS_TC;
   const isCancelled =
     ["cancelled", "voided"].includes((bill.status ?? "").toLowerCase()) ||
@@ -140,53 +172,75 @@ export function ReceiptPreview({
 
   return (
     <div
-      className="mx-auto min-h-full w-[310px] bg-white p-4 text-[11px] leading-[1.45] text-black shadow-sm print:min-h-0 print:shadow-none"
+      className={`mx-auto flex flex-col bg-white text-black shadow-sm print:shadow-none ${
+        fluid
+          ? "min-h-full w-full max-w-[680px] p-5 text-[12px] leading-[1.5]"
+          : "min-h-full w-[310px] p-4 text-[11px] leading-[1.45]"
+      } ${
+        printAdaptive
+          ? printPaperSize === "thermal80"
+            ? "pos-adaptive-print-doc pos-print-thermal"
+            : printPaperSize === "a5"
+              ? "pos-adaptive-print-doc pos-print-sheet pos-print-a5"
+              : printPaperSize === "a4"
+                ? "pos-adaptive-print-doc pos-print-sheet pos-print-a4"
+                : "pos-adaptive-print-doc pos-print-sheet pos-print-auto"
+          : "print:min-h-0"
+      }`}
       style={{ fontFamily: "'Times New Roman', 'PMingLiU', serif" }}
     >
-      <div className="flex flex-col items-start">
-        <HarpCentreLogo compact />
-      </div>
-      <div className="mt-1 text-right font-serif text-[20px] leading-none">
-        {deliveryNoteMode ? "Delivery Note" : docTitle}
-      </div>
-
-      <div className="mt-2 border-t border-black pt-1.5 font-mono text-[10px]">
-        <div className="flex justify-between">
-          <span>{docLabels[bill.docType] ?? bill.docType}</span>
-          <span>{bill.invoiceNo}</span>
+      <div className="pos-print-header">
+        <div className="flex flex-col items-start">
+          <HarpCentreLogo compact={!fluid} />
         </div>
-        {bill.customer ? (
-          <div className="mt-1 font-sans text-[11px]">
-            <div>
-              {isEn ? "Customer: " : "客戶："}
-              {isEn ? bill.customer.nameEn || bill.customer.nameZh : bill.customer.nameZh || bill.customer.nameEn} ({bill.customer.legacyId})
-            </div>
-            {bill.customer.address ? (
-              <div className="text-[10px] text-[#333]">
-                {isEn ? "Address: " : "地址："}
-                {bill.customer.address}
-              </div>
-            ) : null}
+        <div className={`pos-print-title mt-1 text-right font-serif leading-none ${fluid ? "text-[26px]" : "text-[20px]"}`}>
+          {deliveryNoteMode ? "Delivery Note" : docTitle}
+        </div>
+
+        <div className={`pos-print-meta mt-2 border-t border-black pt-1.5 font-mono ${fluid ? "text-[11px]" : "text-[10px]"}`}>
+          <div className="flex justify-between">
+            <span>{docLabels[bill.docType] ?? bill.docType}</span>
+            <span>{bill.invoiceNo}</span>
           </div>
-        ) : null}
-        <div className="mt-0.5 text-[10px] text-[#444]">
-          {isEn ? "Date: " : "日期："}
-          {issuedAt}
+          {bill.customer ? (
+            <div className={`mt-1 font-sans ${fluid ? "text-[12px]" : "text-[11px]"}`}>
+              <div>
+                {isEn ? "Customer: " : "客戶："}
+                {isEn ? bill.customer.nameEn || bill.customer.nameZh : bill.customer.nameZh || bill.customer.nameEn} ({bill.customer.legacyId})
+              </div>
+              {bill.customer.address ? (
+                <div className={`text-[#333] ${fluid ? "text-[11px]" : "text-[10px]"}`}>
+                  {isEn ? "Address: " : "地址："}
+                  {bill.customer.address}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <div className={`mt-0.5 text-[#444] ${fluid ? "text-[11px]" : "text-[10px]"}`}>
+            {isEn ? "Date: " : "日期："}
+            {issuedAt}
+          </div>
         </div>
       </div>
 
       <div className="my-2 border-t border-black" />
 
-      <table className="w-full border-collapse text-[11px]">
+      <div className="pos-print-body flex-1">
+        <table className={`pos-print-table pos-print-thermal-table w-full border-collapse ${fluid ? "text-[12px]" : "text-[11px]"}`}>
         <thead>
           <tr className="text-left font-bold">
             <th className="w-20 pb-1 font-bold">{isEn ? "Code" : "貨碼"}</th>
             <th className="pb-1 font-bold">{isEn ? "Item" : "貨品"}</th>
-            <th className="pb-1 text-right font-bold">{isEn ? "Amt" : "金額"}</th>
+            <th className="pb-1 text-right font-bold">{isEn ? "Amt." : "金額"}</th>
           </tr>
         </thead>
         <tbody>
-          {detail.lines.map((line) => (
+          {displayLines.map((line) => {
+            const pctLabel =
+              line.discountRate > 0.000001
+                ? `-${Number((line.discountRate * 100).toFixed(2))}%`
+                : null;
+            return (
             <tr
               key={line.lineNo}
               className={`align-top ${line.cancelled ? "text-[#c00000] line-through" : ""}`}
@@ -207,12 +261,14 @@ export function ReceiptPreview({
                   <div className="whitespace-pre-wrap font-sans text-[10px] text-[#222]">{line.notes}</div>
                 ) : null}
                 <div className="font-mono text-[10px] text-[#555]">
-                  Qty:{line.quantity} @ {formatHkd(line.unitPriceHkd)}
+                  Qty:{line.quantity} @ {formatCurSub(line.unitPriceHkd)}
+                  {pctLabel ? <span className="ml-1">({pctLabel})</span> : null}
                 </div>
               </td>
-              <td className="text-right font-mono">{formatHkd(line.lineTotalHkd)}</td>
+              <td className="text-right font-mono">{formatCurSub(line.lineTotalHkd)}</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
 
@@ -252,9 +308,12 @@ export function ReceiptPreview({
         </div>
       ) : null}
 
-      <div className="my-2 border-t border-black" />
+      </div>
 
-      <div className="flex items-center justify-between text-[11px]">
+      <div className="pos-print-footer mt-auto">
+        <div className="my-2 border-t border-black" />
+
+        <div className={`flex items-center justify-between ${fluid ? "text-[12px]" : "text-[11px]"}`}>
         <span>{isEn ? "Payment" : "客付"}</span>
         <span className="font-bold text-[#c00000]">
           {deliveryNoteMode
@@ -277,28 +336,28 @@ export function ReceiptPreview({
         <div className="mt-1 space-y-0.5 font-mono text-[10px]">
           <div className="flex justify-between">
             <span>{isEn ? "Subtotal" : "金額"}</span>
-            <span>{formatHkd(bill.grossAmountHkd)}</span>
+            <span>{formatCurSub(bill.grossAmountHkd)}</span>
           </div>
           {bill.discountAmountHkd > 0 ? (
             <div className="flex justify-between">
               <span>{isEn ? "Discount" : "折扣"}</span>
-              <span>-{formatHkd(bill.discountAmountHkd)}</span>
+              <span>-{formatCurSub(bill.discountAmountHkd)}</span>
             </div>
           ) : null}
-          <div className="flex justify-between text-[12px] font-bold">
+          <div className="pos-print-total flex justify-between text-[12px] font-bold">
             <span>{isEn ? "Total" : "總計"}</span>
-            <span>{formatHkd(bill.netAmountHkd)}</span>
+            <span>{formatCurTotal(bill.netAmountHkd)}</span>
           </div>
           {detail.payments.map((payment, index) => (
             <div key={`${payment.tenderCode}-${index}`} className="flex justify-between">
               <span>{payment.tenderCode}</span>
-              <span>{formatHkd(payment.amountHkd)}</span>
+              <span>{formatCurSub(payment.amountHkd)}</span>
             </div>
           ))}
           {bill.balanceDueHkd > 0 ? (
             <div className="flex justify-between text-[#c00000]">
               <span>{isEn ? "Balance Due" : "未付餘額"}</span>
-              <span>{formatHkd(bill.balanceDueHkd)}</span>
+              <span>{formatCurSub(bill.balanceDueHkd)}</span>
             </div>
           ) : null}
           {bill.deliveryStatus ? (
@@ -325,16 +384,20 @@ export function ReceiptPreview({
         <div>Bank Code: 024</div>
         <div>Beneficiary A/C Name: Hong Kong Harp Centre Ltd.</div>
         <div>Beneficiary A/C No.: 395-417017-883</div>
-        <div className="mt-1 text-center text-[10px]">
+        <div className="mt-1 text-center text-[9.5px]">
+          Tel: 25293039 · Whatsapp: 9438 9605
+        </div>
+        <div className="mt-0.5 text-center text-[10px]">
           {isEn ? "Thank you for your purchase" : "歡迎再次光臨 · Thank you for your purchase"}
         </div>
         <div
-          className="mt-2 h-10 w-full"
+          className="pos-print-barcode mt-2 h-10 w-full"
           style={{
             background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
           }}
         />
         <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+      </div>
       </div>
     </div>
   );

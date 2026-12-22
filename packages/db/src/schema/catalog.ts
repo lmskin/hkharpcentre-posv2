@@ -24,6 +24,23 @@ export const categories = mysqlTable(
   (t) => [uniqueIndex("uq_categories_c1").on(t.legacyC1)],
 );
 
+export const subcategories = mysqlTable(
+  "subcategories",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    categoryId: int("category_id").references(() => categories.id, { onDelete: "cascade" }),
+    legacyC1: int("legacy_c1").notNull(),
+    legacyC1s1: int("legacy_c1s1").notNull(),
+    nameZh: varchar("name_zh", { length: 120 }).notNull(),
+    nameEn: varchar("name_en", { length: 120 }).notNull(),
+    sortOrder: int("sort_order").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("uq_subcategories_c1_c1s1").on(t.legacyC1, t.legacyC1s1),
+    index("idx_subcategories_c1").on(t.legacyC1),
+  ],
+);
+
 export const units = mysqlTable(
   "units",
   {
@@ -46,10 +63,15 @@ export const products = mysqlTable(
     ubc: varchar("ubc", { length: 40 }).notNull().default(""),
     nameZh: varchar("name_zh", { length: 200 }).notNull(),
     nameEn: varchar("name_en", { length: 200 }).notNull().default(""),
+    shortName: varchar("short_name", { length: 120 }).notNull().default(""),
+    remarks: varchar("remarks", { length: 500 }).notNull().default(""),
+    brand: varchar("brand", { length: 80 }).notNull().default(""),
+    minStock: int("min_stock").notNull().default(0),
     colorName: varchar("color_name", { length: 80 }).notNull().default(""),
     sizeName: varchar("size_name", { length: 80 }).notNull().default(""),
     categoryId: int("category_id").references(() => categories.id),
     legacyC1: int("legacy_c1").notNull().default(0),
+    legacyC1s1: int("legacy_c1s1").notNull().default(0),
     unitId: int("unit_id").references(() => units.id),
     sellPrice: decimal("sell_price", { precision: 18, scale: 4 }).notNull().default("0.0000"),
     fixedPrice: decimal("fixed_price", { precision: 18, scale: 4 }),

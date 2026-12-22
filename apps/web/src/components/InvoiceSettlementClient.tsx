@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { TenderCode } from "@hkharp/contracts";
 import { formatHkd } from "@hkharp/domain/money";
+import { validateOctopusAmountHkd } from "@hkharp/domain/octopus-rules";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 
 export interface InvoiceListItem {
@@ -65,6 +66,13 @@ export function InvoiceSettlementClient({
     e.preventDefault();
     if (!activeInvoice) return;
     const payHkd = amountInput ? Number(amountInput) : activeInvoice.balanceDueHkd;
+    if (tenderCode === "OCTOPUS") {
+      const octoCheck = validateOctopusAmountHkd(payHkd);
+      if (!octoCheck.ok) {
+        setFeedback(octoCheck.reason);
+        return;
+      }
+    }
     setSubmitting(true);
     setFeedback("");
     try {
@@ -221,6 +229,7 @@ export function InvoiceSettlementClient({
                 >
                   <option value="BANK_XFER">Bank Transfer (PM=5)</option>
                   <option value="CHEQUE">Cheque (PM=7)</option>
+                  <option value="OCTOPUS">八達通 Octopus (PM=1)</option>
                   <option value="VISA">Visa Standalone (PM=2)</option>
                   <option value="MASTERCARD">MasterCard Standalone (PM=3)</option>
                   <option value="UNIONPAY">UnionPay Standalone (PM=4)</option>

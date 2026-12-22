@@ -1,6 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { formatLegacyByBill, splitDeliveryAddressLines } from "./transactions";
+import { formatLegacyDocumentNumber } from "./sequence";
 import { buildLegacyXlsxBuffer, colIndexToLetter, dateYmdToExcelSerial } from "./legacy-xlsx";
 import type { LegacySheetReport } from "./legacy-reports";
 
@@ -29,6 +30,17 @@ describe("Legacy POS report formatting & OpenXML XLSX builder", () => {
     expect(formatLegacyByBill("T122610060110101326")).toBe("T1201101326");
     expect(formatLegacyByBill("T232610020110111601")).toBe("T2301111601");
     expect(formatLegacyByBill("POS-0203-0030001")).toBe("POS-0203-0030001");
+    expect(formatLegacyByBill("R9901130005")).toBe("R9901130005");
+  });
+
+  it("generates legacy-format document numbers (R99011XXXXX, T23011XXXXX, etc.)", () => {
+    expect(formatLegacyDocumentNumber({ docType: "RETAIL_SALE", legacySn: 1, legacyMn: 1, seq: 30005 })).toBe("R9901130005");
+    expect(formatLegacyDocumentNumber({ docType: "SALES_INVOICE", legacySn: 1, legacyMn: 1, seq: 20001 })).toBe("T2301120001");
+    expect(formatLegacyDocumentNumber({ docType: "SALES_RETURN", legacySn: 1, legacyMn: 1, seq: 1001 })).toBe("R0901101001");
+    expect(formatLegacyDocumentNumber({ docType: "PETTY_PAYOUT", legacySn: 1, legacyMn: 1, seq: 2001 })).toBe("T1201102001");
+    expect(formatLegacyDocumentNumber({ docType: "GOODS_RECEIPT", legacySn: 0, legacyMn: 1, seq: 708 })).toBe("T0100100708");
+    expect(formatLegacyDocumentNumber({ docType: "WRITE_OFF", legacySn: 1, legacyMn: 2, seq: 123 })).toBe("T1001200123");
+    expect(formatLegacyDocumentNumber({ docType: "RETAIL_SALE", legacySn: 1, legacyMn: 1, seq: 100000 })).toBe("R99011100000");
   });
 
   it("splits delivery addresses across up to 3 lines", () => {

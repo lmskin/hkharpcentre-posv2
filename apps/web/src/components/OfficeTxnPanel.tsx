@@ -28,6 +28,8 @@ interface OfficeLine {
   quantity: number;
   unitPriceHkd: number;
   adjustmentDirection: 1 | -1;
+  serialNumbers?: string[];
+  showSerialInputs?: boolean;
 }
 
 interface SupplierItem {
@@ -124,6 +126,12 @@ export function OfficeTxnPanel({
     if (!activeQuickMenu) return [] as Array<{ ft: number; label: string }>;
     const tabDef = LEGACY_BBG_TABS[activeQuickMenu.code] ?? {};
     const presentFts = Array.from(new Set(activeQuickMenu.buttons.map((b) => b.ft ?? 0))).sort((a, b) => a - b);
+    const metaTabs = activeQuickMenu.tabs ?? [];
+    if (metaTabs.length > 0 && presentFts.length > 0) {
+      return metaTabs
+        .filter((t) => presentFts.includes(t.ft))
+        .map((t) => ({ ft: t.ft, label: t.labelZh || t.labelEn || `頁 ${t.ft + 1}` }));
+    }
     return presentFts.map((ft) => ({ ft, label: tabDef[ft] ?? `頁 ${ft + 1}` }));
   }, [activeQuickMenu]);
 
@@ -172,8 +180,8 @@ export function OfficeTxnPanel({
         {
           sku: product.sku,
           ubc: product.ubc || product.sku,
-          nameZh: product.nameZh,
-          nameEn: product.nameEn,
+          nameZh: product.nameZh || product.nameEn || product.sku,
+          nameEn: product.nameEn || product.nameZh || "",
           sizeName: displaySize,
           colorName: product.colorName ?? "",
           categoryC1: product.categoryC1,
@@ -351,6 +359,10 @@ export function OfficeTxnPanel({
         quantity: l.quantity,
         unitPriceHkd: l.unitPriceHkd,
         adjustmentDirection: l.adjustmentDirection,
+        serialNumbers:
+          docType === "GOODS_RECEIPT"
+            ? (l.serialNumbers ?? []).map((s) => s.trim()).filter(Boolean)
+            : undefined,
       }));
       const res = await fetch("/api/office-txn", {
         method: "POST",
@@ -1081,14 +1093,54 @@ export function OfficeTxnPanel({
                       </tr>
                     </thead>
                     <tbody>
-                      {lines.map((line, index) => (
-                        <tr
-                          key={`${line.sku}-${index}`}
-                          className={index % 2 ? "bg-[#e9eff6] text-black" : "bg-[#dfe7f0] text-black"}
-                        >
-                          <td className="px-2 py-1 font-mono">{line.sku}</td>
-                          <td className="px-2 py-1">{line.nameZh}</td>
-                          <td className="px-1 py-0.5 text-right">
+                      {lines.map((line, index) => {
+                        const slotCount = Math.min(20, Math.max(1, Math.round(line.quantity)));
+                        const needsSnUi =
+                          docType === "GOODS_RECEIPT" &&
+                          (line.categoryC1 === 3 ||
+                            line.showSerialInputs ||
+                            (line.serialNumbers?.length ?? 0) > 0);
+                        return (
+                          <tr
+                            key={`${line.sku}-${index}`}
+                            className={index % 2 ? "bg-[#e9eff6] text-black" : "bg-[#dfe7f0] text-black"}
+                          >
+                            <td className="px-2 py-1 font-mono align-top">{line.sku}</td>
+                            <td className="px-2 py-1 align-top">
+                              <div>{line.nameZh}</div>
+                              {docType === "GOODS_RECEIPT" ? (
+                                needsSnUi ? (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                                    {Array.from({ length: slotCount }, (_, snIdx) => (
+                                      <input
+                                        key={snIdx}
+                                        type="text"
+                                        maxLength={80}
+                                        aria-label={`琴身序號 ${line.sku} #${snIdx + 1}`}
+                                        placeholder={`琴身 S/N #${snIdx + 1} (如 L12345)`}
+                                        value={line.serialNumbers?.[snIdx] ?? ""}
+                                        onChange={(e) => {
+                                          const nextArr = Array.from({ length: slotCount }, (__, j) =>
+                                            j === snIdx ? e.target.value : (line.serialNumbers?.[j] ?? ""),
+                                          );
+                                          updateLine(index, { serialNumbers: nextArr, showSerialInputs: true });
+                                        }}
+                                        className="w-36 border border-[#0a246a] bg-[#fffef2] px-1.5 py-0.5 font-mono text-[11px] text-black"
+                                      />
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateLine(index, { showSerialInputs: true })}
+                                    className="mt-0.5 border border-[#aca899] bg-white px-1.5 py-0.5 text-[10px] text-[#333] hover:bg-[#e5e1d5]"
+                                  >
+                                    + 輸入琴身 S/N
+                                  </button>
+                                )
+                              ) : null}
+                            </td>
+                            <td className="px-1 py-0.5 text-right align-top">
                             <input
                               type="number"
                               min="0.0001"
@@ -1125,13 +1177,14 @@ export function OfficeTxnPanel({
                           <td className="px-2 py-1 text-right font-mono">
                             {formatHkd(line.quantity * line.unitPriceHkd)}
                           </td>
-                          <td className="px-1 py-0.5">
+                          <td className="px-1 py-0.5 align-top">
                             <button type="button" onClick={() => removeLineAt(index)} className={button}>
                               移除
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                   {lines.length === 0 ? (

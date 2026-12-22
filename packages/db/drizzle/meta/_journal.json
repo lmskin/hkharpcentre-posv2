@@ -29,6 +29,20 @@
       "when": 1796740000000,
       "tag": "0003_legacy_report_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797000000000,
+      "tag": "0004_harps_and_special_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1797200000000,
+      "tag": "0005_catalog_categories_and_pos_menus",
+      "breakpoints": true
     }
   ]
 }

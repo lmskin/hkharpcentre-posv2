@@ -79,8 +79,8 @@ async function main() {
     decimalNumbers: false,
   });
 
-  const legacyServer = process.env.LEGACY_MSSQL_SERVER ?? "localhost";
-  const legacyGx = process.env.LEGACY_GX_DATABASE ?? "Scratch_DataGXHarpS1V47";
+  const legacyServer = process.env.LEGACY_MSSQL_SERVER ?? "tcp:localhost,2343";
+  const legacyGx = process.env.LEGACY_GX_DATABASE ?? "DataGXHarpS1V47";
 
   try {
     // Step A: Pure MySQL backfill for POS_V2 and existing delivery_orders

@@ -79,8 +79,78 @@ body {
   #bill-query-print-sheet {
     display: block !important;
     width: 100% !important;
-    padding: 4mm 0 !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
     background: #ffffff !important;
+  }
+
+  .pos-adaptive-print-doc {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    padding: clamp(2mm, 2.2vw, 8mm) !important;
+    font-size: clamp(10px, 1.85vw, 14.5px) !important;
+    line-height: 1.45 !important;
+  }
+
+  /* Full-page expansion for sheet formats (A4 / A5 / Auto); footer stays at bottom */
+  .pos-adaptive-print-doc.pos-print-auto {
+    min-height: 256mm !important;
+  }
+
+  .pos-adaptive-print-doc.pos-print-a4 {
+    min-height: 272mm !important;
+  }
+
+  .pos-adaptive-print-doc.pos-print-a5 {
+    min-height: 191mm !important;
+  }
+
+  .pos-adaptive-print-doc.pos-print-thermal {
+    min-height: 0 !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-body {
+    flex: 1 1 auto !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-footer {
+    margin-top: auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-title {
+    font-size: clamp(18px, 3.5vw, 28px) !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-meta {
+    font-size: clamp(9.5px, 1.6vw, 13px) !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-table {
+    width: 100% !important;
+    font-size: clamp(10px, 1.8vw, 14px) !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-thermal-table th:first-child,
+  .pos-adaptive-print-doc .pos-print-thermal-table td:first-child {
+    width: 22% !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-total {
+    font-size: clamp(12px, 2.15vw, 17px) !important;
+  }
+
+  .pos-adaptive-print-doc .pos-print-barcode {
+    max-width: min(100%, 360px) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
   }
 
   body:has(#legacy-dayend-print-sheet) {

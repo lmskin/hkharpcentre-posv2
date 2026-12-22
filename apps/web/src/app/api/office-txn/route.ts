@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { calculateBillTotals } from "@hkharp/domain/bill-math";
-import { createBillOrInvoiceTx, products, requireSharedDb, resolveActiveStoreContext } from "@hkharp/db";
+import {
+  batchReceiveHarpsIntoInventory,
+  createBillOrInvoiceTx,
+  products,
+  requireSharedDb,
+  resolveActiveStoreContext,
+} from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
 const OfficeTxnSchema = z.object({
@@ -31,6 +37,7 @@ const OfficeTxnSchema = z.object({
     quantity: z.number().positive(),
     unitPriceHkd: z.number().nonnegative(),
     adjustmentDirection: z.union([z.literal(1), z.literal(-1)]).default(1),
+    serialNumbers: z.array(z.string().trim().max(80)).max(50).optional(),
   })).min(1).max(130),
 });
 
@@ -86,10 +93,27 @@ export async function POST(request: Request) {
         discountRate: 0,
         lineDiscountAmountHkd: 0,
         excludeFromCrmBonus: true,
+        serialNo: line.serialNumbers?.filter(Boolean).join(", ").slice(0, 80) ?? "",
       })),
       initialPayments,
       notes: [input.reference, input.notes].filter(Boolean).join(" · ").slice(0, 500),
     });
+
+    if (input.docType === "GOODS_RECEIPT") {
+      for (const line of input.lines) {
+        const sns = (line.serialNumbers ?? []).map((s) => s.trim()).filter(Boolean);
+        if (sns.length > 0) {
+          await batchReceiveHarpsIntoInventory({
+            sku: line.sku,
+            serialNumbers: sns,
+            inventoryStatus: "IN_STOCK",
+            poNo: input.reference,
+            remarks: input.notes ? `${input.notes} (${result.invoiceNo})` : result.invoiceNo,
+          });
+        }
+      }
+    }
+
     return NextResponse.json(result, { status: result.idempotentReplay ? 200 : 201 });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "其他交易儲存失敗" }, { status: 422 });

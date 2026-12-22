@@ -19,7 +19,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { BillDocType, TenderCode } from "@hkharp/contracts";
-import type { ActiveStoreContext, SessionPayload } from "@hkharp/db";
+import type {
+  ActiveStoreContext,
+  AvailableHarpSnItem,
+  CustomerSpecialPriceRecord,
+  DiscountPresetItem,
+  SessionPayload,
+} from "@hkharp/db";
 import { calculateBillTotals } from "@hkharp/domain/bill-math";
 import { calculateCrmPoints } from "@hkharp/domain/crm-rules";
 import { formatHkd } from "@hkharp/domain/money";
@@ -46,18 +52,29 @@ import { ItemReport } from "@/components/reports/ItemReport";
 import { HistoryReport } from "@/components/reports/HistoryReport";
 import { ManagerStatsReport } from "@/components/reports/ManagerStatsReport";
 import { LegacyReportCenter, type ReportCenterTab } from "@/components/reports/LegacyReportCenter";
+import { HarpManagementPanel } from "@/components/HarpManagementPanel";
+import { CatalogManagementPanel } from "@/components/CatalogManagementPanel";
 import { SupportDialog, type SupportKind } from "@/components/SupportDialog";
 import { OfficeTxnPanel, type OfficeDocType } from "@/components/OfficeTxnPanel";
 import { formatLegacyMessage, type LegacyLanguage } from "@/lib/legacy-messages";
 
 interface CartLine {
+  lineId: string;
   item: PosProduct;
   quantity: number;
   discountRate: number;
   overrideUnitPriceHkd?: number;
+  isCustomerSpecialPrice?: boolean;
   notes?: string;
   serialNo?: string;
 }
+
+const FALLBACK_DISCOUNT_PRESETS: DiscountPresetItem[] = [
+  { id: "vip_10", label: "VIP 9折 (10%)", rate: 0.1 },
+  { id: "teacher_15", label: "師生 85折 (15%)", rate: 0.15 },
+  { id: "birthday_20", label: "生日 8折 (20%)", rate: 0.2 },
+  { id: "staff_30", label: "員工 7折 (30%)", rate: 0.3 },
+];
 
 function getLineUnitPrice(line: CartLine): number {
   return line.overrideUnitPriceHkd ?? line.item.unitPriceHkd;
@@ -131,8 +148,10 @@ export const LEGACY_BBG_TABS: Record<string, Record<number, string>> = {
 };
 
 export function getMinFtForMenu(menu: PosMenuGroup | undefined): number {
-  if (!menu || menu.buttons.length === 0) return 0;
-  return Math.min(...menu.buttons.map((b) => b.ft ?? 0));
+  if (!menu) return 0;
+  if (menu.buttons.length > 0) return Math.min(...menu.buttons.map((b) => b.ft ?? 0));
+  if (menu.tabs && menu.tabs.length > 0) return menu.tabs[0]!.ft;
+  return 0;
 }
 
 /** Tender row captured from the VB6 方法 panel + first-class Alipay / WeChat Pay tenders. */
@@ -188,13 +207,96 @@ export function PosClassicClient({
   const router = useRouter();
 
   // ---- catalog / cart state -------------------------------------------------
-  const retailMenus = useMemo(() => menus.filter((m) => m.code !== "BBG_92"), [menus]);
+  const [posMenus, setPosMenus] = useState<PosMenuGroup[]>(menus);
+  useEffect(() => {
+    setPosMenus(menus);
+  }, [menus]);
+  const retailMenus = useMemo(() => posMenus.filter((m) => m.code !== "BBG_92"), [posMenus]);
   const [products, setProducts] = useState<PosProduct[]>(initialProducts);
   const [productQuery, setProductQuery] = useState("");
-  const [activeMenuId, setActiveMenuId] = useState<number | null>(retailMenus[0]?.id ?? null);
-  const [activeFt, setActiveFt] = useState<number>(() => getMinFtForMenu(retailMenus[0]));
+  const [activeMenuId, setActiveMenuId] = useState<number | null>(() => {
+    const first = menus.find((m) => m.code !== "BBG_92");
+    return first?.id ?? null;
+  });
+  const [activeFt, setActiveFt] = useState<number>(() => getMinFtForMenu(menus.find((m) => m.code !== "BBG_92")));
+
+  // Integrated catalog/category/button manager & inline POS quick-pick editor state
+  const [catalogModal, setCatalogModal] = useState<{
+    tab: "products" | "categories" | "pos_buttons";
+    initialProductSku?: string | null;
+    initialCreateNew?: boolean;
+    initialMenuId?: number | null;
+    initialFt?: number | null;
+  } | null>(null);
+  const [quickPickEditMode, setQuickPickEditMode] = useState(false);
+  const [posCatModalOpen, setPosCatModalOpen] = useState(false);
+  const [posCatModalMode, setPosCatModalMode] = useState<"existing" | "new">("existing");
+  const [posCatExistingC1, setPosCatExistingC1] = useState("");
+  const [posCatNewZh, setPosCatNewZh] = useState("");
+  const [posCatNewEn, setPosCatNewEn] = useState("");
+  const [posTabModalOpen, setPosTabModalOpen] = useState(false);
+  const [posTabNewZh, setPosTabNewZh] = useState("");
+  const [posTabNewEn, setPosTabNewEn] = useState("");
+  const [posQuickSlotModal, setPosQuickSlotModal] = useState<{
+    slot: number;
+    mode: "existing" | "new_product";
+    existingQuery: string;
+    selectedProduct: PosProduct | null;
+    labelZh: string;
+    labelEn: string;
+    colorHex: string;
+    newSku: string;
+    newUbc: string;
+    newNameZh: string;
+    newPrice: string;
+  } | null>(null);
+  const [posQuickSlotSearchResults, setPosQuickSlotSearchResults] = useState<PosProduct[]>([]);
+  const [posQuickPin, setPosQuickPin] = useState("");
+  const [posQuickNeedsPin, setPosQuickNeedsPin] = useState(false);
+  const [posQuickBusy, setPosQuickBusy] = useState(false);
+  const [posConfirmAction, setPosConfirmAction] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [allCategoriesMeta, setAllCategoriesMeta] = useState<
+    Array<{ id: number; legacyC1: number; nameZh: string; nameEn: string; posMenu?: { id: number } | null }>
+  >([]);
+  const nextLineIdRef = useRef(1);
+  function makeLineId() {
+    return `ln-${nextLineIdRef.current++}`;
+  }
+
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [selectedSku, setSelectedSku] = useState<string | null>(null);
+  const [selectedLineIds, setSelectedLineIds] = useState<string[]>([]);
+  const [anchorLineId, setAnchorLineId] = useState<string | null>(null);
+  const selectedLineSet = useMemo(() => new Set(selectedLineIds), [selectedLineIds]);
+  const primaryLineId = selectedLineIds[selectedLineIds.length - 1] ?? null;
+
+  // Harp inventory & serial picker + customer special pricing states
+  const [showHarpPanel, setShowHarpPanel] = useState(false);
+  const [availableHarps, setAvailableHarps] = useState<AvailableHarpSnItem[]>([]);
+  const [harpSnPrompt, setHarpSnPrompt] = useState<{
+    lineId: string;
+    item: PosProduct;
+    candidates: AvailableHarpSnItem[];
+  } | null>(null);
+
+  const [discountPresets, setDiscountPresets] = useState<DiscountPresetItem[]>(FALLBACK_DISCOUNT_PRESETS);
+  const [promoScope, setPromoScope] = useState<"bill" | "selected">("bill");
+  const [editingPresets, setEditingPresets] = useState(false);
+  const [newPresetLabel, setNewPresetLabel] = useState("");
+  const [newPresetPct, setNewPresetPct] = useState("");
+  const [selectedCustomOfferMode, setSelectedCustomOfferMode] = useState<"DISCOUNT" | "PRICE">("PRICE");
+  const [selectedCustomOfferValue, setSelectedCustomOfferValue] = useState("");
+
+  const [customerSpecialPrices, setCustomerSpecialPrices] = useState<CustomerSpecialPriceRecord[]>([]);
+  const [showSpecialPriceForm, setShowSpecialPriceForm] = useState(false);
+  const [custSpecialSku, setCustSpecialSku] = useState("");
+  const [custSpecialMode, setCustSpecialMode] = useState<"PRICE" | "DISCOUNT">("PRICE");
+  const [custSpecialValue, setCustSpecialValue] = useState("");
+  const [custSpecialRemarks, setCustSpecialRemarks] = useState("");
+  const [specialPriceBusy, setSpecialPriceBusy] = useState(false);
   const [customers, setCustomers] = useState<PosCustomer[]>(initialCustomers);
   const [customerQuery, setCustomerQuery] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<PosCustomer | null>(null);
@@ -214,7 +316,6 @@ export function PosClassicClient({
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("retail");
   const [rightPanel, setRightPanel] = useState<RightPanelId>("image");
   const [sideMenu, setSideMenu] = useState<SideMenuId>("info");
-  const [buttonCatPage, setButtonCatPage] = useState(0);
   const [quickMemberModal, setQuickMemberModal] = useState<{
     mode: "add" | "edit" | "detail";
     customer?: PosCustomer | null;
@@ -277,7 +378,7 @@ export function PosClassicClient({
   const [showDepositManagerNo, setShowDepositManagerNo] = useState<string | null>(null);
   const [showDeliverySetupModal, setShowDeliverySetupModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const [draggedSku, setDraggedSku] = useState<string | null>(null);
+  const [draggedLineId, setDraggedLineId] = useState<string | null>(null);
   const [appliedSplits, setAppliedSplits] = useState<SplitPaymentEntry[]>([]);
   const [promoRules, setPromoRules] = useState<PromotionRule[]>([]);
   const [printerOnOff, setPrinterOnOff] = useState(false);
@@ -288,6 +389,7 @@ export function PosClassicClient({
   const [showPayMethod2, setShowPayMethod2] = useState(false);
   const [pay2Amount, setPay2Amount] = useState("");
   const [editingLineState, setEditingLineState] = useState<{
+    lineId: string;
     sku: string;
     qty: string;
     price: string;
@@ -337,6 +439,99 @@ export function PosClassicClient({
       }
     }
   }, [session]);
+
+  async function refreshAvailableHarps() {
+    if (!session) return;
+    try {
+      const res = await fetch("/api/harps?tab=available_sns");
+      if (res.ok) {
+        const body = (await res.json()) as { items?: AvailableHarpSnItem[] };
+        if (Array.isArray(body.items)) setAvailableHarps(body.items);
+      }
+    } catch {
+      // ignore offline load failure
+    }
+  }
+
+  function applyCustomerSpecialRulesToCart(rules: CustomerSpecialPriceRecord[]) {
+    const map = new Map(rules.map((r) => [r.sku.toLowerCase(), r]));
+    setCart((prev) =>
+      prev.map((c) => {
+        const rule = map.get(c.item.sku.toLowerCase());
+        if (rule) {
+          if (c.item.isFixedPrice) return c;
+          if (rule.pricingMode === "PRICE" && rule.specialPriceHkd !== null) {
+            return {
+              ...c,
+              overrideUnitPriceHkd: rule.specialPriceHkd,
+              discountRate: 0,
+              isCustomerSpecialPrice: true,
+            };
+          }
+          if (rule.pricingMode === "DISCOUNT" && rule.discountRate !== null && c.item.allowItemDiscount !== false) {
+            return {
+              ...c,
+              overrideUnitPriceHkd: undefined,
+              discountRate: rule.discountRate,
+              isCustomerSpecialPrice: true,
+            };
+          }
+          return c;
+        }
+        if (c.isCustomerSpecialPrice) {
+          return {
+            ...c,
+            overrideUnitPriceHkd: undefined,
+            discountRate: 0,
+            isCustomerSpecialPrice: false,
+          };
+        }
+        return c;
+      }),
+    );
+  }
+
+  useEffect(() => {
+    if (selectedLineIds.length > 1) {
+      setPromoScope("selected");
+    } else if (selectedLineIds.length === 0) {
+      setPromoScope("bill");
+    }
+  }, [selectedLineIds.length]);
+
+  useEffect(() => {
+    if (!session) return;
+    void refreshAvailableHarps();
+    fetch("/api/customer-special-prices?presets=1")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { presets?: DiscountPresetItem[] } | null) => {
+        if (Array.isArray(body?.presets) && body.presets.length > 0) {
+          setDiscountPresets(body.presets);
+        }
+      })
+      .catch(() => {});
+  }, [session?.staffId]);
+
+  useEffect(() => {
+    if (!session || !selectedCustomer?.id) {
+      setCustomerSpecialPrices([]);
+      applyCustomerSpecialRulesToCart([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/customer-special-prices?customerId=${selectedCustomer.id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { items?: CustomerSpecialPriceRecord[] } | null) => {
+        if (cancelled) return;
+        const rules = Array.isArray(body?.items) ? body.items : [];
+        setCustomerSpecialPrices(rules);
+        applyCustomerSpecialRulesToCart(rules);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.staffId, selectedCustomer?.id]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -408,7 +603,10 @@ export function PosClassicClient({
 
   const octopusTargetAmount = remainingDue > 0 ? remainingDue : netPayableHkd;
   const octopusValidation = validateOctopusAmountHkd(octopusTargetAmount);
-  const selectedLine = cart.find((c) => c.item.sku === selectedSku) ?? null;
+  const selectedLine = useMemo(
+    () => (primaryLineId ? cart.find((c) => c.lineId === primaryLineId) ?? null : null),
+    [cart, primaryLineId],
+  );
   const grossAmount = totals.grossAmountHkd;
   const lineDiscountTotal = Number((totals.discountAmountHkd + promoResult.billDiscountHkd).toFixed(2));
 
@@ -423,12 +621,180 @@ export function PosClassicClient({
     [retailMenus, activeMenuId],
   );
 
-  const quickPickTabEntries = useMemo(() => {
-    if (!activeQuickMenu) return [] as Array<{ ft: number; label: string }>;
+  const quickPickTabEntries = useMemo((): Array<{ id?: number; ft: number; label: string }> => {
+    if (!activeQuickMenu) return [];
     const tabDef = LEGACY_BBG_TABS[activeQuickMenu.code] ?? {};
     const presentFts = Array.from(new Set(activeQuickMenu.buttons.map((b) => b.ft ?? 0))).sort((a, b) => a - b);
+    const metaTabs = activeQuickMenu.tabs ?? [];
+    if (metaTabs.length > 0) {
+      if (quickPickEditMode || presentFts.length === 0) {
+        return metaTabs.map((t) => ({ id: t.id, ft: t.ft, label: t.labelZh || t.labelEn || `頁 ${t.ft + 1}` }));
+      }
+      const allowedSet = new Set([...presentFts, activeFt]);
+      return metaTabs
+        .filter((t) => allowedSet.has(t.ft))
+        .map((t) => ({ id: t.id, ft: t.ft, label: t.labelZh || t.labelEn || `頁 ${t.ft + 1}` }));
+    }
     return presentFts.map((ft) => ({ ft, label: tabDef[ft] ?? `頁 ${ft + 1}` }));
-  }, [activeQuickMenu]);
+  }, [activeQuickMenu, quickPickEditMode, activeFt]);
+
+  async function refreshCatalogAndMenus() {
+    try {
+      const res = await fetch("/api/categories");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          categories?: Array<{ id: number; legacyC1: number; nameZh: string; nameEn: string; posMenu?: { id: number } | null }>;
+          posMenus?: PosMenuGroup[];
+        };
+        if (Array.isArray(data.categories)) {
+          setAllCategoriesMeta(data.categories);
+          setStoreCategories(
+            data.categories.map((c) => ({ legacyC1: c.legacyC1, nameZh: c.nameZh, nameEn: c.nameEn })),
+          );
+        }
+        if (Array.isArray(data.posMenus)) {
+          setPosMenus(data.posMenus);
+          const retail = data.posMenus.filter((m) => m.code !== "BBG_92");
+          setActiveMenuId((prev) =>
+            prev !== null && retail.some((m) => m.id === prev) ? prev : (retail[0]?.id ?? null),
+          );
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+    if (rightPanel === "products") {
+      void runProductSearch(productQuery, productPage);
+    }
+  }
+
+  async function postPosQuickCategoryAction(payload: Record<string, unknown>) {
+    setPosQuickBusy(true);
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, managerPin: posQuickPin.trim() || undefined }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        id?: number;
+        legacyC1s1?: number;
+        categories?: Array<{ id: number; legacyC1: number; nameZh: string; nameEn: string; posMenu?: { id: number } | null }>;
+        posMenus?: PosMenuGroup[];
+      };
+      if (!res.ok) {
+        if (res.status === 403) setPosQuickNeedsPin(true);
+        setStatusMessage(data.error ?? "操作失敗 (需要 L4+ 權限)");
+        return null;
+      }
+      setPosQuickNeedsPin(false);
+      if (Array.isArray(data.categories)) {
+        setAllCategoriesMeta(data.categories);
+        setStoreCategories(
+          data.categories.map((c) => ({ legacyC1: c.legacyC1, nameZh: c.nameZh, nameEn: c.nameEn })),
+        );
+      }
+      if (Array.isArray(data.posMenus)) {
+        setPosMenus(data.posMenus);
+      }
+      return data;
+    } finally {
+      setPosQuickBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!posQuickSlotModal || posQuickSlotModal.mode !== "existing") return;
+    let cancelled = false;
+    fetch(`/api/products?q=${encodeURIComponent(posQuickSlotModal.existingQuery)}&page=1&pageSize=20&active=active`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { items?: PosProduct[] } | null) => {
+        if (!cancelled && Array.isArray(data?.items)) setPosQuickSlotSearchResults(data.items);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [posQuickSlotModal?.mode, posQuickSlotModal?.existingQuery]);
+
+  async function openPosAddMenuCatModal() {
+    await refreshCatalogAndMenus();
+    setPosCatModalMode("existing");
+    setPosCatNewZh("");
+    setPosCatNewEn("");
+    setPosCatModalOpen(true);
+  }
+
+  async function handleSavePosQuickSlot() {
+    if (!posQuickSlotModal || !activeQuickMenu) return;
+    if (posQuickSlotModal.mode === "existing") {
+      if (!posQuickSlotModal.selectedProduct) {
+        setStatusMessage("請先點選一件貨品");
+        return;
+      }
+      const res = await postPosQuickCategoryAction({
+        action: "upsert_pos_button",
+        menuId: activeQuickMenu.id,
+        productId: posQuickSlotModal.selectedProduct.id ?? posQuickSlotModal.selectedProduct.productId ?? undefined,
+        sku: posQuickSlotModal.selectedProduct.sku,
+        ft: activeFt,
+        bli: posQuickSlotModal.slot,
+        labelZh: posQuickSlotModal.labelZh.trim() || posQuickSlotModal.selectedProduct.nameZh,
+        labelEn: posQuickSlotModal.labelEn.trim() || posQuickSlotModal.selectedProduct.nameEn,
+        colorHex: posQuickSlotModal.colorHex || null,
+      });
+      if (res) {
+        setStatusMessage(`已更新快捷按鈕 #${posQuickSlotModal.slot}`);
+        setPosQuickSlotModal(null);
+      }
+      return;
+    }
+
+    if (!posQuickSlotModal.newSku.trim() || !posQuickSlotModal.newNameZh.trim()) {
+      setStatusMessage("請填寫新貨品編碼 (SKU) 及中文名稱");
+      return;
+    }
+    setPosQuickBusy(true);
+    try {
+      const targetC1 = activeQuickMenu.legacyC1 ?? 5;
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          barcode: posQuickSlotModal.newSku.trim(),
+          ubc: posQuickSlotModal.newUbc.trim(),
+          nameZh: posQuickSlotModal.newNameZh.trim(),
+          nameEn: posQuickSlotModal.newNameZh.trim(),
+          legacyC1: targetC1,
+          legacyC1s1: activeFt,
+          sellPriceHkd: Number(posQuickSlotModal.newPrice || 0),
+          managerPin: posQuickPin.trim() || undefined,
+          assignPosButton: {
+            menuId: activeQuickMenu.id,
+            ft: activeFt,
+            bli: posQuickSlotModal.slot,
+            labelZh: posQuickSlotModal.labelZh.trim() || posQuickSlotModal.newNameZh.trim(),
+            labelEn: posQuickSlotModal.labelEn.trim() || posQuickSlotModal.newNameZh.trim(),
+            colorHex: posQuickSlotModal.colorHex || null,
+          },
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        if (res.status === 403) setPosQuickNeedsPin(true);
+        setStatusMessage(data.error ?? "新增貨品並加入按鈕失敗");
+        return;
+      }
+      setPosQuickNeedsPin(false);
+      await refreshCatalogAndMenus();
+      setStatusMessage(`已建立新貨品 ${posQuickSlotModal.newSku.trim()} 並加入快捷按鈕 #${posQuickSlotModal.slot}`);
+      setPosQuickSlotModal(null);
+    } finally {
+      setPosQuickBusy(false);
+    }
+  }
 
   const quickPickSlots = useMemo(() => {
     const tabButtons = activeQuickMenu
@@ -538,28 +904,185 @@ export function PosClassicClient({
     showMsg(code, formatLegacyMessage(code, language, values));
   }
 
-  // ---- cart operations ------------------------------------------------------
-  function addItem(item: PosProduct, qty?: number) {
+  // ---- cart & harp S/N & special pricing operations -------------------------
+  function selectSingleLine(lineId: string | null) {
+    setSelectedLineIds(lineId ? [lineId] : []);
+    setAnchorLineId(lineId);
+  }
+
+  function handleCartRowClick(lineId: string, idx: number, e: React.MouseEvent) {
+    if (e.shiftKey) {
+      const anchorIdx = anchorLineId ? cart.findIndex((c) => c.lineId === anchorLineId) : -1;
+      if (anchorIdx < 0) {
+        selectSingleLine(lineId);
+        return;
+      }
+      const lo = Math.min(anchorIdx, idx);
+      const hi = Math.max(anchorIdx, idx);
+      const rangeIds = cart.slice(lo, hi + 1).map((c) => c.lineId);
+      if (e.ctrlKey || e.metaKey) {
+        setSelectedLineIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+      } else {
+        setSelectedLineIds(rangeIds);
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedLineIds((prev) =>
+        prev.includes(lineId) ? prev.filter((id) => id !== lineId) : [...prev, lineId],
+      );
+      setAnchorLineId(lineId);
+      return;
+    }
+    if (selectedLineIds.length === 1 && selectedLineIds[0] === lineId) {
+      selectSingleLine(null);
+    } else {
+      selectSingleLine(lineId);
+    }
+  }
+
+  function getSpecialPatchForProduct(item: PosProduct): {
+    overrideUnitPriceHkd?: number;
+    discountRate: number;
+    isCustomerSpecialPrice?: boolean;
+  } {
+    const rule = customerSpecialPrices.find((r) => r.sku.toLowerCase() === item.sku.toLowerCase());
+    if (!rule || item.isFixedPrice) {
+      return { discountRate: 0 };
+    }
+    if (rule.pricingMode === "PRICE" && rule.specialPriceHkd !== null) {
+      return {
+        overrideUnitPriceHkd: rule.specialPriceHkd,
+        discountRate: 0,
+        isCustomerSpecialPrice: true,
+      };
+    }
+    if (rule.pricingMode === "DISCOUNT" && rule.discountRate !== null && item.allowItemDiscount !== false) {
+      return {
+        discountRate: rule.discountRate,
+        isCustomerSpecialPrice: true,
+      };
+    }
+    return { discountRate: 0 };
+  }
+
+  function addItem(item: PosProduct, qty?: number, explicitSerialNo?: string) {
     const addQty = qty ?? pendingQty;
     setOctopusApprovedInfo(null);
-    setCart((prev) => {
-      const existingIdx = prev.findIndex((x) => x.item.sku === item.sku);
-      if (existingIdx >= 0) {
-        return prev.map((entry, idx) =>
-          idx === existingIdx ? { ...entry, quantity: entry.quantity + addQty } : entry,
-        );
-      }
-      return [...prev, { item, quantity: addQty, discountRate: 0 }];
-    });
-    setSelectedSku(item.sku);
+    const specialPatch = getSpecialPatchForProduct(item);
+
+    if (explicitSerialNo && explicitSerialNo.trim() !== "") {
+      const sn = explicitSerialNo.trim();
+      const newLineId = makeLineId();
+      setCart((prev) => [
+        ...prev,
+        {
+          lineId: newLineId,
+          item,
+          quantity: 1,
+          ...specialPatch,
+          serialNo: sn,
+        },
+      ]);
+      selectSingleLine(newLineId);
+      setPendingQty(1);
+      setEntryBuffer("");
+      setStatusMessage(`已加入豎琴 ${item.sku}（S/N: ${sn}）`);
+      return;
+    }
+
+    const usedSns = new Set(
+      cart
+        .map((c) => (c.serialNo ?? "").trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const itemUbcLower = item.ubc?.trim().toLowerCase() ?? "";
+    const candidates = availableHarps.filter(
+      (h) =>
+        (h.sku.toLowerCase() === item.sku.toLowerCase() ||
+          (itemUbcLower !== "" && Boolean(h.ubc) && h.ubc.toLowerCase() === itemUbcLower)) &&
+        h.serialNo.trim() !== "" &&
+        !usedSns.has(h.serialNo.trim().toLowerCase()),
+    );
+
+    if (candidates.length > 0) {
+      const newLineId = makeLineId();
+      setCart((prev) => [
+        ...prev,
+        {
+          lineId: newLineId,
+          item,
+          quantity: 1,
+          ...specialPatch,
+        },
+      ]);
+      selectSingleLine(newLineId);
+      setPendingQty(1);
+      setEntryBuffer("");
+      setHarpSnPrompt({ lineId: newLineId, item, candidates });
+      return;
+    }
+
+    const existing = cart.find((x) => x.item.sku === item.sku && !x.serialNo);
+    if (existing) {
+      setCart((prev) =>
+        prev.map((entry) =>
+          entry.lineId === existing.lineId ? { ...entry, quantity: entry.quantity + addQty } : entry,
+        ),
+      );
+      selectSingleLine(existing.lineId);
+    } else {
+      const newLineId = makeLineId();
+      setCart((prev) => [
+        ...prev,
+        {
+          lineId: newLineId,
+          item,
+          quantity: addQty,
+          ...specialPatch,
+        },
+      ]);
+      selectSingleLine(newLineId);
+    }
     setPendingQty(1);
     setEntryBuffer("");
   }
 
-  function removeLine(sku: string) {
+  async function handleAddHarpFromPanel(harp: {
+    sku: string;
+    ubc: string;
+    model: string;
+    color: string;
+    serialNo: string;
+    sellingPriceHkd: number | null;
+  }) {
+    const code = harp.sku.trim() || harp.ubc.trim();
+    let product = code ? await resolveProductByCode(code) : null;
+    if (!product) {
+      product = {
+        sku: code || harp.serialNo || `HARP-${Date.now()}`,
+        ubc: harp.ubc || code || "",
+        nameZh: harp.model,
+        nameEn: harp.model,
+        colorName: harp.color || "",
+        sizeName: "",
+        categoryC1: 3,
+        unitPriceHkd: harp.sellingPriceHkd ?? 0,
+        excludeFromCrmBonus: false,
+      };
+    }
+    setShowHarpPanel(false);
+    addItem(product, 1, harp.serialNo || undefined);
+  }
+
+  function removeSelectedLines(idsOverride?: string[]) {
+    const ids = idsOverride ?? selectedLineIds;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
     setOctopusApprovedInfo(null);
-    setCart((prev) => prev.filter((c) => c.item.sku !== sku));
-    setSelectedSku(null);
+    setCart((prev) => prev.filter((c) => !idSet.has(c.lineId)));
+    selectSingleLine(null);
+    setStatusMessage(ids.length > 1 ? `已刪除已選 ${ids.length} 項貨品` : "已刪除所選貨品");
   }
 
   /** 數量 key: buffer applies to the selected line, else becomes the next-item quantity. */
@@ -568,7 +1091,7 @@ export function PosClassicClient({
     if (selectedLine) {
       setOctopusApprovedInfo(null);
       setCart((prev) =>
-        prev.map((c) => (c.item.sku === selectedLine.item.sku ? { ...c, quantity: n } : c)),
+        prev.map((c) => (c.lineId === selectedLine.lineId ? { ...c, quantity: n } : c)),
       );
     } else {
       setPendingQty(n);
@@ -642,11 +1165,13 @@ export function PosClassicClient({
 
     const itemDiscMatch = code.match(/^\[(\d+(?:\.\d+)?)$/);
     if (itemDiscMatch) {
-      if (!selectedLine) {
+      if (selectedLineIds.length === 0 || !selectedLine) {
         showLegacyMsg("021");
         return;
       }
-      if (selectedLine.item.isFixedPrice || selectedLine.item.allowItemDiscount === false) {
+      const targetLines = cart.filter((c) => selectedLineSet.has(c.lineId));
+      const eligible = targetLines.filter((c) => !c.item.isFixedPrice && c.item.allowItemDiscount !== false);
+      if (eligible.length === 0) {
         showLegacyMsg("026");
         return;
       }
@@ -655,12 +1180,21 @@ export function PosClassicClient({
         showLegacyMsg("020");
         return;
       }
+      const nextRate = Number((pct / 100).toFixed(4));
       setOctopusApprovedInfo(null);
       setCart((prev) =>
-        prev.map((c) => (c.item.sku === selectedLine.item.sku ? { ...c, discountRate: Number((pct / 100).toFixed(4)) } : c)),
+        prev.map((c) =>
+          selectedLineSet.has(c.lineId) && !c.item.isFixedPrice && c.item.allowItemDiscount !== false
+            ? { ...c, discountRate: nextRate, isCustomerSpecialPrice: false }
+            : c,
+        ),
       );
       setEntryBuffer("");
-      setStatusMessage(`${selectedLine.item.sku} 項折 ${pct}%`);
+      setStatusMessage(
+        eligible.length > 1
+          ? `已選 ${eligible.length} 項項折 ${pct}%`
+          : `${selectedLine.item.sku} 項折 ${pct}%`,
+      );
       return;
     }
 
@@ -698,7 +1232,7 @@ export function PosClassicClient({
       if (selectedLine) {
         setOctopusApprovedInfo(null);
         setCart((prev) =>
-          prev.map((c) => (c.item.sku === selectedLine.item.sku ? { ...c, quantity: n } : c)),
+          prev.map((c) => (c.lineId === selectedLine.lineId ? { ...c, quantity: n } : c)),
         );
         setStatusMessage(`${selectedLine.item.sku} 數量改為 ${n}`);
       } else {
@@ -710,11 +1244,11 @@ export function PosClassicClient({
     }
 
     if (/^[xX]$/.test(code)) {
-      if (!selectedLine) {
+      if (selectedLineIds.length === 0) {
         showLegacyMsg("021");
         return;
       }
-      removeLine(selectedLine.item.sku);
+      removeSelectedLines();
       setEntryBuffer("");
       return;
     }
@@ -733,13 +1267,15 @@ export function PosClassicClient({
     return LINE_DISCOUNTS[(idx + 1) % LINE_DISCOUNTS.length] ?? 0;
   }
 
-  /** 項折: apply numeric entryBuffer % if entered, else cycle the selected line's discount rate. */
+  /** 項折: apply numeric entryBuffer % if entered, else cycle selected line(s) discount rate. */
   function cycleLineDiscount() {
-    if (!selectedLine) {
+    if (selectedLineIds.length === 0 || !selectedLine) {
       showLegacyMsg("021");
       return;
     }
-    if (selectedLine.item.isFixedPrice || selectedLine.item.allowItemDiscount === false) {
+    const targetLines = cart.filter((c) => selectedLineSet.has(c.lineId));
+    const eligible = targetLines.filter((c) => !c.item.isFixedPrice && c.item.allowItemDiscount !== false);
+    if (eligible.length === 0) {
       showLegacyMsg("026");
       return;
     }
@@ -753,18 +1289,34 @@ export function PosClassicClient({
       const next = Number((pct / 100).toFixed(4));
       setOctopusApprovedInfo(null);
       setCart((prev) =>
-        prev.map((c) => (c.item.sku === selectedLine.item.sku ? { ...c, discountRate: next } : c)),
+        prev.map((c) =>
+          selectedLineSet.has(c.lineId) && !c.item.isFixedPrice && c.item.allowItemDiscount !== false
+            ? { ...c, discountRate: next, isCustomerSpecialPrice: false }
+            : c,
+        ),
       );
       setEntryBuffer("");
-      setStatusMessage(`${selectedLine.item.sku} 項折 ${pct}%`);
+      setStatusMessage(
+        eligible.length > 1
+          ? `已選 ${eligible.length} 項項折 ${pct}%`
+          : `${selectedLine.item.sku} 項折 ${pct}%`,
+      );
       return;
     }
-    const next = nextDiscount(selectedLine.discountRate);
+    const next = nextDiscount(eligible[0]!.discountRate);
     setOctopusApprovedInfo(null);
     setCart((prev) =>
-      prev.map((c) => (c.item.sku === selectedLine.item.sku ? { ...c, discountRate: next } : c)),
+      prev.map((c) =>
+        selectedLineSet.has(c.lineId) && !c.item.isFixedPrice && c.item.allowItemDiscount !== false
+          ? { ...c, discountRate: next, isCustomerSpecialPrice: false }
+          : c,
+      ),
     );
-    setStatusMessage(`${selectedLine.item.sku} 項折 ${(next * 100).toFixed(0)}%`);
+    setStatusMessage(
+      eligible.length > 1
+        ? `已選 ${eligible.length} 項項折 ${(next * 100).toFixed(0)}%`
+        : `${selectedLine.item.sku} 項折 ${(next * 100).toFixed(0)}%`,
+    );
   }
 
   /** 單折: apply numeric entryBuffer % if entered, else cycle one discount rate across discountable lines. */
@@ -842,20 +1394,20 @@ export function PosClassicClient({
 
   function moveSelection(delta: -1 | 1) {
     if (cart.length === 0) return;
-    const curIdx = cart.findIndex((c) => c.item.sku === selectedSku);
+    const curIdx = primaryLineId ? cart.findIndex((c) => c.lineId === primaryLineId) : -1;
     const nextIdx =
       curIdx < 0
         ? delta > 0
           ? 0
           : cart.length - 1
         : Math.max(0, Math.min(cart.length - 1, curIdx + delta));
-    setSelectedSku(cart[nextIdx]!.item.sku);
+    selectSingleLine(cart[nextIdx]!.lineId);
   }
 
   function moveCartLineOrder(delta: -1 | 1) {
-    if (!selectedSku || cart.length < 2) return;
+    if (!primaryLineId || cart.length < 2) return;
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.item.sku === selectedSku);
+      const idx = prev.findIndex((c) => c.lineId === primaryLineId);
       const targetIdx = idx + delta;
       if (idx < 0 || targetIdx < 0 || targetIdx >= prev.length) return prev;
       const copy = [...prev];
@@ -866,18 +1418,18 @@ export function PosClassicClient({
     setStatusMessage(delta < 0 ? "已上移項目次序" : "已下移項目次序");
   }
 
-  function reorderCartByDrop(sourceSku: string, targetSku: string) {
-    if (!sourceSku || !targetSku || sourceSku === targetSku) return;
+  function reorderCartByDrop(sourceLineId: string, targetLineId: string) {
+    if (!sourceLineId || !targetLineId || sourceLineId === targetLineId) return;
     setCart((prev) => {
-      const fromIdx = prev.findIndex((c) => c.item.sku === sourceSku);
-      const toIdx = prev.findIndex((c) => c.item.sku === targetSku);
+      const fromIdx = prev.findIndex((c) => c.lineId === sourceLineId);
+      const toIdx = prev.findIndex((c) => c.lineId === targetLineId);
       if (fromIdx < 0 || toIdx < 0) return prev;
       const copy = [...prev];
       const [moved] = copy.splice(fromIdx, 1);
       copy.splice(toIdx, 0, moved!);
       return copy;
     });
-    setSelectedSku(sourceSku);
+    selectSingleLine(sourceLineId);
     setStatusMessage("已調整項目次序");
   }
 
@@ -893,7 +1445,7 @@ export function PosClassicClient({
 
   function saveLineModalEdit() {
     if (!editingLineState) return;
-    const targetLine = cart.find((c) => c.item.sku === editingLineState.sku);
+    const targetLine = cart.find((c) => c.lineId === editingLineState.lineId);
     if (!targetLine) {
       setEditingLineState(null);
       return;
@@ -908,7 +1460,7 @@ export function PosClassicClient({
     setOctopusApprovedInfo(null);
     setCart((prev) =>
       prev.map((c) => {
-        if (c.item.sku !== targetLine.item.sku) return c;
+        if (c.lineId !== targetLine.lineId) return c;
         const nextPrice =
           !c.item.isFixedPrice && Number.isFinite(parsedPrice) && parsedPrice >= 0
             ? Number(parsedPrice.toFixed(2))
@@ -922,6 +1474,7 @@ export function PosClassicClient({
           quantity: qty,
           overrideUnitPriceHkd: nextPrice !== c.item.unitPriceHkd ? nextPrice : undefined,
           discountRate: nextRate,
+          isCustomerSpecialPrice: false,
           notes: editingLineState.notes.trim(),
           serialNo: editingLineState.serialNo.trim(),
         };
@@ -951,15 +1504,16 @@ export function PosClassicClient({
     });
   }
 
-  /** 改價: if keypad has a number, override unit price directly; if empty, open 浮動價格輸入 (price + remarks + S/N) dialog. */
+  /** 改價: if keypad has a number, override unit price for selected line(s); if empty, open 浮動價格輸入 dialog. */
   function overridePrice() {
-    if (!selectedLine) {
+    if (selectedLineIds.length === 0 || !selectedLine) {
       showLegacyMsg("021");
       return;
     }
     const raw = entryBuffer.trim();
     if (!raw) {
       setEditingLineState({
+        lineId: selectedLine.lineId,
         sku: selectedLine.item.sku,
         qty: String(selectedLine.quantity),
         price: String(getLineUnitPrice(selectedLine)),
@@ -969,7 +1523,8 @@ export function PosClassicClient({
       });
       return;
     }
-    if (selectedLine.item.isFixedPrice) {
+    const eligible = cart.filter((c) => selectedLineSet.has(c.lineId) && !c.item.isFixedPrice);
+    if (eligible.length === 0) {
       showLegacyMsg("026");
       return;
     }
@@ -982,38 +1537,193 @@ export function PosClassicClient({
     setOctopusApprovedInfo(null);
     setCart((prev) =>
       prev.map((c) =>
-        c.item.sku === selectedLine.item.sku
-          ? { ...c, overrideUnitPriceHkd: rounded, discountRate: 0 }
+        selectedLineSet.has(c.lineId) && !c.item.isFixedPrice
+          ? { ...c, overrideUnitPriceHkd: rounded, discountRate: 0, isCustomerSpecialPrice: false }
           : c,
       ),
     );
     setEntryBuffer("");
-    setStatusMessage(`${selectedLine.item.sku} 改價為 ${formatHkd(rounded)}`);
+    setStatusMessage(
+      eligible.length > 1
+        ? `已將所選 ${eligible.length} 項改價為 ${formatHkd(rounded)}`
+        : `${selectedLine.item.sku} 改價為 ${formatHkd(rounded)}`,
+    );
   }
 
-  /** Legacy DiscountReason quick preset in 優惠 panel. */
+  /** Legacy DiscountReason quick preset in 優惠 panel (respects 全單 vs 已選項目). */
   function applyPresetDiscount(label: string, rate: number) {
     if (cart.length === 0) {
       showLegacyMsg("022");
       return;
     }
-    const eligible = cart.filter((c) => !c.item.isFixedPrice && c.item.allowItemDiscount !== false);
+    const applySelectedOnly = promoScope === "selected" && selectedLineIds.length > 0;
+    const pool = applySelectedOnly ? cart.filter((c) => selectedLineSet.has(c.lineId)) : cart;
+    const eligible = pool.filter((c) => !c.item.isFixedPrice && c.item.allowItemDiscount !== false);
     if (rate > 0 && eligible.length === 0) {
       showLegacyMsg("026");
       return;
     }
     setOctopusApprovedInfo(null);
     setCart((prev) =>
-      prev.map((c) =>
-        c.item.isFixedPrice || c.item.allowItemDiscount === false ? c : { ...c, discountRate: rate },
-      ),
+      prev.map((c) => {
+        if (applySelectedOnly && !selectedLineSet.has(c.lineId)) return c;
+        if (c.item.isFixedPrice || c.item.allowItemDiscount === false) return c;
+        return { ...c, discountRate: rate, isCustomerSpecialPrice: false };
+      }),
     );
     setNotes((cur) => {
       const stripped = cur.replace(/\[優惠:[^\]]+\]/g, "").trim();
       if (rate <= 0) return stripped;
       return [stripped, `[優惠:${label}]`].filter(Boolean).join(" ").slice(0, 500);
     });
-    setStatusMessage(rate <= 0 ? "已清除單項優惠折扣" : `已套用 ${label}（${(rate * 100).toFixed(0)}%）`);
+    setStatusMessage(
+      rate <= 0
+        ? applySelectedOnly
+          ? `已清除已選 ${eligible.length} 項折扣`
+          : "已清除單項優惠折扣"
+        : applySelectedOnly
+          ? `已對已選 ${eligible.length} 項套用 ${label}（${(rate * 100).toFixed(0)}%）`
+          : `已套用 ${label}（${(rate * 100).toFixed(0)}%）`,
+    );
+  }
+
+  function applyCustomSelectedOffer() {
+    if (selectedLineIds.length === 0) {
+      showLegacyMsg("021");
+      return;
+    }
+    const val = Number(selectedCustomOfferValue);
+    if (!Number.isFinite(val) || val < 0) {
+      setStatusMessage("請輸入有效的特別優惠金額或折扣百份比");
+      return;
+    }
+    if (selectedCustomOfferMode === "PRICE") {
+      const eligible = cart.filter((c) => selectedLineSet.has(c.lineId) && !c.item.isFixedPrice);
+      if (eligible.length === 0) {
+        showLegacyMsg("026");
+        return;
+      }
+      const rounded = Number(val.toFixed(2));
+      setOctopusApprovedInfo(null);
+      setCart((prev) =>
+        prev.map((c) =>
+          selectedLineSet.has(c.lineId) && !c.item.isFixedPrice
+            ? { ...c, overrideUnitPriceHkd: rounded, discountRate: 0, isCustomerSpecialPrice: false }
+            : c,
+        ),
+      );
+      setSelectedCustomOfferValue("");
+      setStatusMessage(`已將已選 ${eligible.length} 項設定特價 ${formatHkd(rounded)}`);
+      return;
+    }
+    if (val > 100) {
+      showLegacyMsg("020");
+      return;
+    }
+    const eligible = cart.filter(
+      (c) => selectedLineSet.has(c.lineId) && !c.item.isFixedPrice && c.item.allowItemDiscount !== false,
+    );
+    if (eligible.length === 0) {
+      showLegacyMsg("026");
+      return;
+    }
+    const rate = Number((val / 100).toFixed(4));
+    setOctopusApprovedInfo(null);
+    setCart((prev) =>
+      prev.map((c) =>
+        selectedLineSet.has(c.lineId) && !c.item.isFixedPrice && c.item.allowItemDiscount !== false
+          ? { ...c, discountRate: rate, isCustomerSpecialPrice: false }
+          : c,
+      ),
+    );
+    setSelectedCustomOfferValue("");
+    setStatusMessage(`已對已選 ${eligible.length} 項套用特別折扣 ${val}%`);
+  }
+
+  async function persistDiscountPresets(nextPresets: DiscountPresetItem[]) {
+    setSpecialPriceBusy(true);
+    try {
+      const res = await fetch("/api/customer-special-prices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "presets", presets: nextPresets }),
+      });
+      const body = (await res.json()) as { presets?: DiscountPresetItem[]; error?: string };
+      if (!res.ok) {
+        setStatusMessage(body.error ?? "儲存快速優惠失敗");
+        return false;
+      }
+      if (Array.isArray(body.presets)) setDiscountPresets(body.presets);
+      setStatusMessage("已更新快速優惠選項");
+      return true;
+    } finally {
+      setSpecialPriceBusy(false);
+    }
+  }
+
+  async function saveCustomerSpecialPriceRule() {
+    if (!selectedCustomer?.id) {
+      setStatusMessage("請先選擇會員，再新增或修改客戶特別優惠");
+      return;
+    }
+    const sku = custSpecialSku.trim();
+    const val = Number(custSpecialValue);
+    if (!sku || !Number.isFinite(val) || val < 0) {
+      setStatusMessage("請填寫貨碼及有效的特別價錢或折扣%");
+      return;
+    }
+    setSpecialPriceBusy(true);
+    try {
+      const res = await fetch("/api/customer-special-prices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "special_price",
+          customerId: selectedCustomer.id,
+          sku,
+          pricingMode: custSpecialMode,
+          specialPriceHkd: custSpecialMode === "PRICE" ? val : null,
+          discountPct: custSpecialMode === "DISCOUNT" ? Math.min(100, val) : null,
+          remarks: custSpecialRemarks.trim(),
+        }),
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setStatusMessage(body.error ?? "儲存客戶特別優惠失敗");
+        return;
+      }
+      const listRes = await fetch(`/api/customer-special-prices?customerId=${selectedCustomer.id}`);
+      if (listRes.ok) {
+        const listBody = (await listRes.json()) as { items?: CustomerSpecialPriceRecord[] };
+        const rules = Array.isArray(listBody.items) ? listBody.items : [];
+        setCustomerSpecialPrices(rules);
+        applyCustomerSpecialRulesToCart(rules);
+      }
+      setShowSpecialPriceForm(false);
+      setCustSpecialSku("");
+      setCustSpecialValue("");
+      setCustSpecialRemarks("");
+      setStatusMessage(
+        `已儲存會員 ${selectedCustomer.nameZh || selectedCustomer.nameEn} 的 ${sku} 特別優惠`,
+      );
+    } finally {
+      setSpecialPriceBusy(false);
+    }
+  }
+
+  async function removeCustomerSpecialPriceRule(id: number) {
+    if (!selectedCustomer?.id) return;
+    setSpecialPriceBusy(true);
+    try {
+      const res = await fetch(`/api/customer-special-prices?id=${id}`, { method: "DELETE" });
+      if (!res.ok) return;
+      const nextRules = customerSpecialPrices.filter((r) => r.id !== id);
+      setCustomerSpecialPrices(nextRules);
+      applyCustomerSpecialRulesToCart(nextRules);
+      setStatusMessage("已刪除客戶特別優惠");
+    } finally {
+      setSpecialPriceBusy(false);
+    }
   }
 
   /** 選價: price enquiry for the buffered code or the selected line. */
@@ -1036,7 +1746,7 @@ export function PosClassicClient({
   function clearTillSelection() {
     setEntryBuffer("");
     setPendingQty(1);
-    setSelectedSku(null);
+    selectSingleLine(null);
     setDocType("RETAIL_SALE");
     setStatusMessage("");
   }
@@ -1102,6 +1812,7 @@ export function PosClassicClient({
 
     setCart(
       detail.lines.filter((line) => !line.cancelled && line.dk > 0).map((line) => ({
+        lineId: makeLineId(),
         item: {
           sku: line.sku,
           ubc: line.ubc ?? "",
@@ -1120,7 +1831,7 @@ export function PosClassicClient({
       })),
     );
     setDocType(detail.bill.docType as BillDocType);
-    setSelectedSku(null);
+    selectSingleLine(null);
     if (detail.bill.customer?.id) {
       setSelectedCustomer({
         id: detail.bill.customer.id,
@@ -1223,11 +1934,18 @@ export function PosClassicClient({
       setStatusMessage(`非現金付款不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
       return;
     }
-    if (depTender === "OCTOPUS" && !octopusApprovedInfo) {
-      showLegacyMsg("101");
-      return;
-    }
     const appliedAmt = Math.min(Number(rawAmt.toFixed(2)), remainingDue);
+    if (depTender === "OCTOPUS") {
+      if (octopusLockCardId) {
+        showLegacyMsg("100", { cardId: octopusLockCardId });
+        return;
+      }
+      const octoCheck = validateOctopusAmountHkd(appliedAmt);
+      if (!octoCheck.ok) {
+        showMsg("102", octoCheck.reason);
+        return;
+      }
+    }
     setAppliedSplits((prev) => [
       ...prev,
       {
@@ -1242,9 +1960,11 @@ export function PosClassicClient({
         remarks:
           depTender === "CASH" && rawAmt > appliedAmt
             ? `Cash tendered ${rawAmt}`
-            : !depositTargetInvoice
-              ? "Deposit / partial payment"
-              : undefined,
+            : depTender === "OCTOPUS" && !octopusApprovedInfo
+              ? "Standalone Octopus terminal"
+              : !depositTargetInvoice
+                ? "Deposit / partial payment"
+                : undefined,
       },
     ]);
     setEntryBuffer("");
@@ -1370,7 +2090,7 @@ export function PosClassicClient({
         `八達通已收費 (卡 ${data.cardId}，餘額 ${formatHkd((data.remainingValueCents ?? 0) / 100)})`,
       );
     } catch {
-      setStatusMessage("無法連接本機硬件橋接 127.0.0.1:17880");
+      setStatusMessage("無法連接本機硬件橋接 127.0.0.1:17880（如使用獨立八達通機，可直接按「完成」入帳）");
     }
   }
 
@@ -1429,31 +2149,61 @@ export function PosClassicClient({
         if (selectedTender === "UNPAID_INVOICE") {
           const depAmt = Number(depositAmount);
           if (depositMode !== "NONE" && Number.isFinite(depAmt) && depAmt > 0) {
+            const rawDepAmt = Number(depAmt.toFixed(2));
+            if (depositMode !== "CASH" && rawDepAmt > remainingDue + 0.005) {
+              showMsg("102", `非現金訂金不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
+              return;
+            }
+            const appliedDepAmt = Math.min(rawDepAmt, remainingDue);
+            if (depositMode === "OCTOPUS") {
+              if (octopusLockCardId) {
+                showLegacyMsg("100", { cardId: octopusLockCardId });
+                return;
+              }
+              const octoCheck = validateOctopusAmountHkd(appliedDepAmt);
+              if (!octoCheck.ok) {
+                showMsg("102", octoCheck.reason);
+                return;
+              }
+            }
             paymentsToPost.push({
               clientIdempotencyKey: `pmt-${Date.now()}-dep`,
               tenderCode: depositMode,
-              amountHkd: Math.min(Number(depAmt.toFixed(2)), remainingDue),
+              amountHkd: appliedDepAmt,
               approvalCode: approvalCode.trim() || undefined,
               cardLast4: cardLast4.length === 4 ? cardLast4 : undefined,
+              octopusCardId: depositMode === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
+              octopusDeviceId: depositMode === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
+              octopusRemainingHkd: depositMode === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
               remarks: "Additional deposit",
             });
           }
         } else if (selectedTender === "OCTOPUS") {
-          if (!octopusApprovedInfo) {
-            showLegacyMsg("101");
+          const entered = entryBuffer.trim() ? Number(entryBuffer) : remainingDue;
+          if (!Number.isFinite(entered) || entered <= 0) {
+            showMsg("102", "請輸入有效的加訂／續付金額");
             return;
           }
-          const entered = entryBuffer.trim() ? Number(entryBuffer) : remainingDue;
-          const payAmt =
-            Number.isFinite(entered) && entered > 0 ? Math.min(Number(entered.toFixed(2)), remainingDue) : remainingDue;
+          const payAmt = Math.min(Number(entered.toFixed(2)), remainingDue);
+          const octoCheck = validateOctopusAmountHkd(payAmt);
+          if (!octoCheck.ok) {
+            showMsg("102", octoCheck.reason);
+            return;
+          }
+          if (!octopusApprovedInfo && entryBuffer.trim() === "" && appliedSplits.length === 0) {
+            const confirmed = window.confirm(
+              `確認以「八達通」收取全數餘額 ${formatHkd(remainingDue)} 並完成此單？\n（如已完成分期加訂、暫不付清餘額，請按「取消」並點擊下方「離開加訂」）`,
+            );
+            if (!confirmed) return;
+          }
           paymentsToPost.push({
             clientIdempotencyKey: `pmt-${Date.now()}-oct`,
             tenderCode: "OCTOPUS",
             amountHkd: payAmt,
-            octopusCardId: octopusApprovedInfo.cardId,
-            octopusDeviceId: octopusApprovedInfo.deviceId,
-            octopusRemainingHkd: octopusApprovedInfo.remainingHkd,
-            remarks: "Additional deposit",
+            octopusCardId: octopusApprovedInfo?.cardId,
+            octopusDeviceId: octopusApprovedInfo?.deviceId,
+            octopusRemainingHkd: octopusApprovedInfo?.remainingHkd,
+            remarks: octopusApprovedInfo ? "Additional deposit" : "Additional deposit (Standalone Octopus)",
           });
         } else {
           const entered = entryBuffer.trim() ? Number(entryBuffer) : remainingDue;
@@ -1527,7 +2277,7 @@ export function PosClassicClient({
           ...prev,
         ]);
         setCart([]);
-        setSelectedSku(null);
+        selectSingleLine(null);
         setTenderMode(false);
         setAppliedSplits([]);
         setDepositTargetInvoice(null);
@@ -1588,28 +2338,51 @@ export function PosClassicClient({
       }
       if (remainingDue > 0.005) {
         if (selectedTender === "UNPAID_INVOICE") {
-          if (depositMode !== "NONE" && Number(depositAmount) > 0) {
+          const depAmt = Number(depositAmount);
+          if (depositMode !== "NONE" && Number.isFinite(depAmt) && depAmt > 0) {
+            const rawDepAmt = Number(depAmt.toFixed(2));
+            if (depositMode !== "CASH" && rawDepAmt > remainingDue + 0.005) {
+              showMsg("102", `非現金訂金不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
+              return;
+            }
+            const appliedDepAmt = Math.min(rawDepAmt, remainingDue);
+            if (depositMode === "OCTOPUS") {
+              if (octopusLockCardId) {
+                showLegacyMsg("100", { cardId: octopusLockCardId });
+                return;
+              }
+              const octoCheck = validateOctopusAmountHkd(appliedDepAmt);
+              if (!octoCheck.ok) {
+                showMsg("102", octoCheck.reason);
+                return;
+              }
+            }
             initialPayments.push({
               clientIdempotencyKey: `pmt-${Date.now()}`,
               tenderCode: depositMode,
-              amountHkd: Number(depositAmount),
+              amountHkd: appliedDepAmt,
               approvalCode: approvalCode.trim() || undefined,
               cardLast4: cardLast4.length === 4 ? cardLast4 : undefined,
+              octopusCardId: depositMode === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
+              octopusDeviceId: depositMode === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
+              octopusRemainingHkd: depositMode === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
               remarks: "Initial invoice deposit",
             });
           }
         } else if (selectedTender === "OCTOPUS") {
-          if (!octopusApprovedInfo) {
-            showLegacyMsg("101");
+          const octoCheck = validateOctopusAmountHkd(remainingDue);
+          if (!octoCheck.ok) {
+            showMsg("102", octoCheck.reason);
             return;
           }
           initialPayments.push({
             clientIdempotencyKey: `pmt-${Date.now()}`,
             tenderCode: "OCTOPUS" as const,
             amountHkd: remainingDue,
-            octopusCardId: octopusApprovedInfo.cardId,
-            octopusDeviceId: octopusApprovedInfo.deviceId,
-            octopusRemainingHkd: octopusApprovedInfo.remainingHkd,
+            octopusCardId: octopusApprovedInfo?.cardId,
+            octopusDeviceId: octopusApprovedInfo?.deviceId,
+            octopusRemainingHkd: octopusApprovedInfo?.remainingHkd,
+            remarks: octopusApprovedInfo ? undefined : "Standalone Octopus terminal",
           });
         } else {
           initialPayments.push({
@@ -1708,8 +2481,9 @@ export function PosClassicClient({
 
       setRecentDocs((prev) => [data, ...prev]);
       setCart([]);
-      setSelectedSku(null);
+      selectSingleLine(null);
       setTenderMode(false);
+      void refreshAvailableHarps();
       setAppliedSplits([]);
       setIsDelivery(false);
       setOctopusApprovedInfo(null);
@@ -1780,6 +2554,8 @@ export function PosClassicClient({
           showPassword ||
           showPrinter ||
           workspaceMode === "inventory" ||
+          showHarpPanel ||
+          harpSnPrompt ||
           showBillQuery ||
           showAbout ||
           showFloatModal ||
@@ -1789,9 +2565,30 @@ export function PosClassicClient({
           editingLineState ||
           showDepositManagerNo ||
           showDeliverySetupModal ||
-          showExitConfirm,
+          showExitConfirm ||
+          catalogModal ||
+          posCatModalOpen ||
+          posTabModalOpen ||
+          posQuickSlotModal ||
+          posConfirmAction,
       );
       if (modalOpen) return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (!inEditable && workspaceMode === "retail") {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && cart.length > 0) {
+          event.preventDefault();
+          setSelectedLineIds(cart.map((c) => c.lineId));
+          setAnchorLineId(cart[0]?.lineId ?? null);
+          setStatusMessage(`已全選 ${cart.length} 項貨品`);
+          return;
+        }
+        if (event.key === "Delete" && selectedLineIds.length > 0) {
+          event.preventDefault();
+          removeSelectedLines();
+          return;
+        }
+      }
       if (event.altKey && event.key === "ArrowUp") {
         event.preventDefault();
         moveCartLineOrder(-1);
@@ -1877,8 +2674,6 @@ export function PosClassicClient({
     "flex flex-1 flex-col items-center justify-center gap-0.5 border-r border-[#aca899] py-1 text-[13px] text-black";
   const panelBtn =
     "w-full border border-[#aca899] bg-[#f0f0f0] px-2 py-1.5 text-left text-[12px] text-black hover:bg-[#e5e1d5] active:bg-[#d4d0c8]";
-
-  const pagedMenus = retailMenus.slice(buttonCatPage * 9, (buttonCatPage + 1) * 9);
 
   function renderSideMenu() {
     if (sideMenu === "info") {
@@ -2059,10 +2854,17 @@ export function PosClassicClient({
           <button
             type="button"
             className={panelBtn}
-            title="維修入口僅供系統行政使用"
-            onClick={() => showMsg("031", "維修模式 — 請聯絡系統行政。")}
+            title="貨品、分類與 POS 按鈕整合管理"
+            onClick={() => setCatalogModal({ tab: "products" })}
           >
-            維修
+            維修 / 貨品管理
+          </button>
+          <button
+            type="button"
+            className={panelBtn}
+            onClick={() => setCatalogModal({ tab: "categories" })}
+          >
+            分類管理
           </button>
           <button type="button" className={panelBtn} onClick={() => setShowPassword(true)}>
             更改密碼
@@ -2189,12 +2991,12 @@ export function PosClassicClient({
       );
     }
 
-    // sideMenu === "buttons" (Screenshots 039-046)
+    // sideMenu === "buttons" (show all categories on one page)
     return (
-      <div className="flex w-[124px] shrink-0 flex-col gap-1 border-l border-[#aca899] bg-[#f0f0f0] p-1">
+      <div className="flex w-[142px] shrink-0 flex-col gap-0.5 border-l border-[#aca899] bg-[#f0f0f0] p-1">
         <button
           type="button"
-          className={panelBtn}
+          className={`${panelBtn} py-1 text-[11px] font-bold`}
           onClick={() => {
             setSideMenu("info");
             setRightPanel("image");
@@ -2202,23 +3004,16 @@ export function PosClassicClient({
         >
           返回
         </button>
-        <button
-          type="button"
-          aria-label="上一頁分類"
-          disabled={buttonCatPage === 0}
-          onClick={() => setButtonCatPage((p) => Math.max(0, p - 1))}
-          className={`${panelBtn} flex items-center justify-between text-[11px] disabled:opacity-40`}
+        <div
+          data-testid="quickpick-category-list"
+          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"
         >
-          <span className="truncate">更多的分…</span>
-          <LegacyIcon name="upArrow" className="h-3.5 w-3.5 shrink-0" />
-        </button>
-        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-          {pagedMenus.map((m) => (
+          {retailMenus.map((m) => (
             <button
               key={m.id}
               type="button"
               onClick={() => selectQuickPickMenu(m)}
-              className={`w-full border px-1.5 py-2 text-left text-[11px] leading-tight ${
+              className={`w-full shrink-0 border px-1.5 py-1 text-left text-[10.5px] leading-tight ${
                 activeQuickMenu?.id === m.id
                   ? "border-[#316ac5] bg-[#316ac5] font-bold text-white"
                   : "border-[#aca899] bg-[#e4e2da] text-black hover:bg-[#fff8dc]"
@@ -2228,16 +3023,63 @@ export function PosClassicClient({
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          aria-label="下一頁分類"
-          disabled={buttonCatPage >= 2}
-          onClick={() => setButtonCatPage((p) => Math.min(2, p + 1))}
-          className={`${panelBtn} flex items-center justify-between text-[11px] disabled:opacity-40`}
-        >
-          <span className="truncate">更多的分…</span>
-          <LegacyIcon name="downArrow" className="h-3.5 w-3.5 shrink-0" />
-        </button>
+        {/* Outside quickpick-category-list to preserve exact category button count */}
+        <div className="mt-1 space-y-0.5 border-t border-[#aca899] pt-1">
+          <div className="grid grid-cols-2 gap-0.5">
+            <button
+              type="button"
+              data-testid="pos-add-menu-cat"
+              title="新增 POS 右面按鈕分類"
+              onClick={() => void openPosAddMenuCatModal()}
+              className="border border-[#15803d] bg-[#dcfce7] py-1 text-[12px] font-bold leading-none text-[#166534] hover:bg-[#bbf7d0]"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              data-testid="pos-remove-menu-cat"
+              title="移除當前 POS 右面按鈕分類"
+              disabled={!activeQuickMenu || posQuickBusy}
+              onClick={() => {
+                if (!activeQuickMenu) return;
+                const target = activeQuickMenu;
+                setPosConfirmAction({
+                  title: "移除 POS 按鈕分類",
+                  message: `確定從 POS 右面按鈕欄移除「${target.titleZh}」？（不會刪除主分類或貨品）`,
+                  onConfirm: async () => {
+                    const res = await postPosQuickCategoryAction({
+                      action: "delete_pos_menu",
+                      menuId: target.id,
+                    });
+                    if (res) {
+                      const remaining = (res.posMenus ?? []).filter((m) => m.code !== "BBG_92");
+                      setActiveMenuId(remaining[0]?.id ?? null);
+                      setActiveFt(getMinFtForMenu(remaining[0]));
+                      setStatusMessage(`已移除按鈕分類：${target.titleZh}`);
+                    }
+                  },
+                });
+              }}
+              className="border border-[#b91c1c] bg-[#fee2e2] py-1 text-[12px] font-bold leading-none text-[#991b1b] hover:bg-[#fecaca] disabled:opacity-40"
+            >
+              −
+            </button>
+          </div>
+          <button
+            type="button"
+            data-testid="pos-open-catalog-mgr"
+            onClick={() =>
+              setCatalogModal({
+                tab: "pos_buttons",
+                initialMenuId: activeQuickMenu?.id ?? null,
+                initialFt: activeFt,
+              })
+            }
+            className="w-full border border-[#7f9db9] bg-white py-0.5 text-[10px] font-bold text-[#0a246a] hover:bg-[#dbeafe]"
+          >
+            貨品/分類管理
+          </button>
+        </div>
       </div>
     );
   }
@@ -2273,6 +3115,24 @@ export function PosClassicClient({
         >
           <LegacyIcon name="stock" className="h-5 w-5" />
           存貨
+        </button>
+        <button
+          type="button"
+          className={toolbarBtn}
+          style={showHarpPanel ? { background: "#fff8dc" } : undefined}
+          onClick={() => setShowHarpPanel(true)}
+          title="豎琴"
+        >
+          <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M6 3 C10 7, 13 11, 16 9 C18 7.5, 20 5, 21 3 C19 10, 17 15, 13 18 C9 20, 6 21, 4 22 C7 17, 10 13, 10 9 C10 6.5, 8 4.5, 5 3.5 Z"
+              fill="#7c4a1e"
+            />
+            <line x1="8" y1="6" x2="8" y2="19" stroke="#d4af37" strokeWidth="1" />
+            <line x1="11" y1="8" x2="11" y2="17" stroke="#d4af37" strokeWidth="1" />
+            <line x1="14" y1="9" x2="14" y2="15" stroke="#d4af37" strokeWidth="1" />
+          </svg>
+          豎琴
         </button>
         <div className="my-1 w-px bg-[#aca899]" aria-hidden="true" />
         <button
@@ -2384,7 +3244,6 @@ export function PosClassicClient({
             setWorkspaceMode("retail");
             setSideMenu("buttons");
             setRightPanel("quickpick");
-            setButtonCatPage(0);
           }}
           title="按鈕"
         >
@@ -2450,7 +3309,6 @@ export function PosClassicClient({
               setWorkspaceMode("retail");
               setSideMenu("buttons");
               setRightPanel("quickpick");
-              setButtonCatPage(0);
             }}
             onAddItemToCart={(p) => {
               addItem(p);
@@ -2578,7 +3436,7 @@ export function PosClassicClient({
                   </button>
                   <button
                     type="button"
-                    disabled={!selectedLine || cart.findIndex((c) => c.item.sku === selectedSku) <= 0}
+                    disabled={!selectedLine || cart.findIndex((c) => c.lineId === primaryLineId) <= 0}
                     onClick={() => moveCartLineOrder(-1)}
                     className="border border-[#aca899] bg-[#f0f0f0] px-1.5 py-1 text-[11px] hover:bg-white disabled:opacity-40"
                     title="上移項目 (Alt+↑)"
@@ -2589,7 +3447,7 @@ export function PosClassicClient({
                     type="button"
                     disabled={
                       !selectedLine ||
-                      cart.findIndex((c) => c.item.sku === selectedSku) >= cart.length - 1
+                      cart.findIndex((c) => c.lineId === primaryLineId) >= cart.length - 1
                     }
                     onClick={() => moveCartLineOrder(1)}
                     className="border border-[#aca899] bg-[#f0f0f0] px-1.5 py-1 text-[11px] hover:bg-white disabled:opacity-40"
@@ -2614,7 +3472,6 @@ export function PosClassicClient({
                       setWorkspaceMode("retail");
                       setSideMenu("buttons");
                       setRightPanel("quickpick");
-                      setButtonCatPage(0);
                     }}
                   >
                     ⌨️
@@ -2693,6 +3550,52 @@ export function PosClassicClient({
                   </div>
                 ) : null}
 
+                {/* Multi-select shortcut banner when 2+ lines selected */}
+                {selectedLineIds.length > 1 ? (
+                  <div
+                    data-testid="multi-select-bar"
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-[#316ac5] bg-[#dbeafe] px-2 py-1 text-[11px] text-[#0a246a]"
+                  >
+                    <span className="font-bold">已選取 {selectedLineIds.length} 項（Ctrl+Click / Shift+Click）</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLineIds(cart.map((c) => c.lineId));
+                          setAnchorLineId(cart[0]?.lineId ?? null);
+                        }}
+                        className="border border-[#7f9db9] bg-white px-2 py-0.5 hover:bg-[#eff6ff]"
+                      >
+                        全選 ({cart.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRightPanel("promo");
+                          setPromoScope("selected");
+                        }}
+                        className="border border-[#0a246a] bg-[#fff8dc] px-2 py-0.5 font-bold hover:bg-[#fef08a]"
+                      >
+                        對已選套用優惠
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedLines()}
+                        className="border border-[#991b1b] bg-[#fee2e2] px-2 py-0.5 font-bold text-[#991b1b] hover:bg-[#fecaca]"
+                      >
+                        刪除已選 ({selectedLineIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectSingleLine(null)}
+                        className="border border-[#7f9db9] bg-white px-2 py-0.5 hover:bg-[#eff6ff]"
+                      >
+                        取消選取
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* item grid — 條碼 | 貨品 | 顏色 | 尺碼 | 數量 | 單價 | % | 價錢 */}
                 <div className="min-h-0 flex-1 overflow-auto bg-[#dfe7f0]">
                   <table className="w-full border-collapse text-[12px]">
@@ -2711,20 +3614,26 @@ export function PosClassicClient({
                     <tbody>
                       {cart.map((line, idx) => {
                         const net = totals.lines[idx]?.netHkd ?? 0;
-                        const active = selectedSku === line.item.sku;
+                        const active = selectedLineSet.has(line.lineId);
                         return (
                           <tr
-                            key={line.item.sku}
+                            key={line.lineId}
+                            data-line-id={line.lineId}
+                            data-selected={active ? "true" : "false"}
                             draggable
-                            onDragStart={() => setDraggedSku(line.item.sku)}
+                            onDragStart={() => setDraggedLineId(line.lineId)}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={() => {
-                              if (draggedSku) reorderCartByDrop(draggedSku, line.item.sku);
-                              setDraggedSku(null);
+                              if (draggedLineId) reorderCartByDrop(draggedLineId, line.lineId);
+                              setDraggedLineId(null);
                             }}
-                            onClick={() => setSelectedSku(active ? null : line.item.sku)}
+                            onMouseDown={(e) => {
+                              if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault();
+                            }}
+                            onClick={(e) => handleCartRowClick(line.lineId, idx, e)}
                             onDoubleClick={() =>
                               setEditingLineState({
+                                lineId: line.lineId,
                                 sku: line.item.sku,
                                 qty: String(line.quantity),
                                 price: String(getLineUnitPrice(line)),
@@ -2733,7 +3642,7 @@ export function PosClassicClient({
                                 serialNo: line.serialNo ?? "",
                               })
                             }
-                            title={`拖曳或按上移/下移調動次序；雙擊修改數量/單價/折扣/備註/序號（條碼: ${line.item.sku}）`}
+                            title={`點選單行；Ctrl+點選多選；Shift+點選連選；拖曳調整次序；雙擊修改（條碼: ${line.item.sku}）`}
                             className={`cursor-pointer ${active ? "bg-[#316ac5] text-white" : idx % 2 ? "bg-[#e9eff6]" : "bg-[#dfe7f0]"}`}
                           >
                             <td className="px-2 py-1 font-mono" title={`條碼: ${line.item.sku}`}>
@@ -2745,7 +3654,20 @@ export function PosClassicClient({
                               ) : null}
                             </td>
                             <td className="px-2 py-1">
-                              <div>{line.item.nameZh || line.item.nameEn}</div>
+                              <div>
+                                {line.item.nameZh || line.item.nameEn}
+                                {line.isCustomerSpecialPrice ? (
+                                  <span
+                                    className={`ml-1 border px-1 text-[9px] font-bold ${
+                                      active
+                                        ? "border-white bg-[#1e40af] text-[#fef08a]"
+                                        : "border-[#b45309] bg-[#fef3c7] text-[#92400e]"
+                                    }`}
+                                  >
+                                    客戶特價
+                                  </span>
+                                ) : null}
+                              </div>
                               {line.serialNo || line.notes ? (
                                 <div className={`text-[10px] ${active ? "text-[#ffe6a0]" : "text-[#444]"}`}>
                                   {line.serialNo ? `S/N:${line.serialNo}` : ""}
@@ -2844,13 +3766,6 @@ export function PosClassicClient({
                           總額 {formatHkd(depositTargetInvoice.netAmountHkd)} ｜ 已付訂金{" "}
                           <strong className="text-[#0a7a2f]">{formatHkd(depositTargetInvoice.alreadyPaidHkd)}</strong>
                         </span>
-                        <button
-                          type="button"
-                          onClick={exitDepositTopUpMode}
-                          className="border border-[#2e7ec2] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-[#dcebff]"
-                        >
-                          離開加訂
-                        </button>
                       </div>
                     ) : null}
                     <div className="flex flex-wrap items-center gap-1.5 pb-1 text-[11px] text-black">
@@ -2918,11 +3833,11 @@ export function PosClassicClient({
 
                 {/* ── 5. function key row directly under LEFT pane ─────── */}
                 <div className="flex border-t border-[#aca899] bg-[#f0f0f0]">
-                  {selectedLine ? (
+                  {selectedLineIds.length > 0 ? (
                     <button
                       type="button"
                       className={fnBtn}
-                      onClick={() => removeLine(selectedLine.item.sku)}
+                      onClick={() => removeSelectedLines()}
                       title="取消項目"
                     >
                       <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
@@ -2933,7 +3848,7 @@ export function PosClassicClient({
                           strokeLinecap="round"
                         />
                       </svg>
-                      取消項目
+                      {selectedLineIds.length > 1 ? `取消項目 (${selectedLineIds.length})` : "取消項目"}
                     </button>
                   ) : (
                     <button
@@ -2951,21 +3866,20 @@ export function PosClassicClient({
                       退售
                     </button>
                   )}
-                  <button type="button" className={fnBtn} onClick={priceEnquiry} title="選價">
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M3 12l8.5-8.5H20v8.5L11.5 20.5 3 12z" fill="#4f9d69" />
-                      <circle cx="16.5" cy="7.5" r="1.5" fill="#fff" />
-                      <rect x="13" y="13" width="8" height="8" rx="1" fill="#fff" stroke="#333" strokeWidth="1.2" />
-                      <path
-                        d="M14.5 17l1.8 1.8 3.2-3.6"
-                        fill="none"
-                        stroke="#2e7d47"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    選價
+                  <button
+                    type="button"
+                    className={fnBtn}
+                    disabled={!depositTargetInvoice}
+                    style={
+                      depositTargetInvoice
+                        ? { background: "#e6f0fa", color: "#0a246a", fontWeight: 700 }
+                        : { opacity: 0.35, cursor: "not-allowed" }
+                    }
+                    onClick={exitDepositTopUpMode}
+                    title="離開加訂"
+                  >
+                    <LegacyIcon name="exit" className="h-5 w-5" />
+                    離開加訂
                   </button>
                   <button type="button" className={fnBtn} onClick={overridePrice} title="改價">
                     <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
@@ -3030,8 +3944,8 @@ export function PosClassicClient({
             <div className="min-h-0 flex-1 overflow-auto bg-white">
               {rightPanel === "quickpick" ? (
                 <div className="p-1.5">
-                  {quickPickTabEntries.length > 0 ? (
-                    <div className="mb-1.5 flex flex-wrap gap-0.5 border-b border-[#aca899] pb-1">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 border-b border-[#aca899] pb-1">
+                    <div className="flex flex-wrap items-center gap-0.5">
                       {quickPickTabEntries.map((tab) => (
                         <button
                           key={tab.ft}
@@ -3046,27 +3960,178 @@ export function PosClassicClient({
                           {tab.label}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        data-testid="pos-add-subtab"
+                        title="新增副分類分頁"
+                        disabled={!activeQuickMenu}
+                        onClick={() => {
+                          setPosTabNewZh("");
+                          setPosTabNewEn("");
+                          setPosTabModalOpen(true);
+                        }}
+                        className="border border-[#15803d] bg-[#dcfce7] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#166534] hover:bg-[#bbf7d0] disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pos-remove-subtab"
+                        title="刪除當前副分類分頁"
+                        disabled={!activeQuickMenu || !quickPickTabEntries.find((t) => t.ft === activeFt)?.id}
+                        onClick={() => {
+                          const targetTab = quickPickTabEntries.find((t) => t.ft === activeFt);
+                          if (!targetTab?.id) return;
+                          setPosConfirmAction({
+                            title: "刪除副分類分頁",
+                            message: `確定刪除分頁「${targetTab.label}」及此分頁下的快捷按鈕？`,
+                            onConfirm: async () => {
+                              const res = await postPosQuickCategoryAction({
+                                action: "delete_subcategory",
+                                id: targetTab.id,
+                              });
+                              if (res) {
+                                const updatedMenu = (res.posMenus ?? []).find((m) => m.id === activeQuickMenu?.id);
+                                setActiveFt(getMinFtForMenu(updatedMenu));
+                                setStatusMessage(`已刪除分頁：${targetTab.label}`);
+                              }
+                            },
+                          });
+                        }}
+                        className="border border-[#b91c1c] bg-[#fee2e2] px-1.5 py-0.5 text-[11px] font-bold leading-none text-[#991b1b] hover:bg-[#fecaca] disabled:opacity-40"
+                      >
+                        −
+                      </button>
                     </div>
-                  ) : null}
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        data-testid="pos-add-quickpick-item"
+                        title="新增貨品到此分頁按鈕"
+                        disabled={!activeQuickMenu}
+                        onClick={() => {
+                          const firstEmpty = quickPickSlots.find((s) => !s.item)?.slot ?? 1;
+                          setPosQuickSlotModal({
+                            slot: firstEmpty,
+                            mode: "existing",
+                            existingQuery: "",
+                            selectedProduct: null,
+                            labelZh: "",
+                            labelEn: "",
+                            colorHex: "",
+                            newSku: "",
+                            newUbc: "",
+                            newNameZh: "",
+                            newPrice: "0",
+                          });
+                        }}
+                        className="border border-[#15803d] bg-[#dcfce7] px-1.5 py-0.5 text-[10px] font-bold text-[#166534] hover:bg-[#bbf7d0] disabled:opacity-40"
+                      >
+                        + 加貨品
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pos-toggle-quickpick-edit"
+                        title="切換按鈕編輯 / 刪除模式"
+                        disabled={!activeQuickMenu}
+                        onClick={() => setQuickPickEditMode((v) => !v)}
+                        className={`border px-1.5 py-0.5 text-[10px] font-bold ${
+                          quickPickEditMode
+                            ? "border-[#991b1b] bg-[#fee2e2] text-[#991b1b]"
+                            : "border-[#aca899] bg-[#f0f0f0] text-black hover:bg-white"
+                        }`}
+                      >
+                        {quickPickEditMode ? "完成編輯" : "− 刪改按鈕"}
+                      </button>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-5 gap-1">
                     {quickPickSlots.map(({ slot, item }) =>
                       item ? (
+                        <div key={`${activeQuickMenu?.id ?? 0}-${activeFt}-${slot}-${item.sku}`} className="relative">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (quickPickEditMode) {
+                                setPosQuickSlotModal({
+                                  slot,
+                                  mode: "existing",
+                                  existingQuery: item.sku,
+                                  selectedProduct: item,
+                                  labelZh: item.buttonLabelZh || item.nameZh,
+                                  labelEn: item.buttonLabelEn || item.nameEn,
+                                  colorHex: item.colorHex ?? "",
+                                  newSku: "",
+                                  newUbc: "",
+                                  newNameZh: "",
+                                  newPrice: "0",
+                                });
+                              } else {
+                                addItem(item);
+                              }
+                            }}
+                            className={`flex h-14 w-full flex-col justify-between overflow-hidden border px-1 py-0.5 text-left text-[10px] leading-tight text-black ${
+                              quickPickEditMode
+                                ? "border-[#b45309] bg-[#fff8dc] hover:bg-[#fef08a]"
+                                : "border-[#aca899] bg-[#e6e4dc] hover:bg-[#fff3c4] active:bg-[#ffe899]"
+                            }`}
+                            style={
+                              item.colorHex && /^#[0-9a-f]{3,8}$/i.test(item.colorHex)
+                                ? { backgroundColor: item.colorHex }
+                                : undefined
+                            }
+                            title={`${item.sku} · ${item.nameZh || item.nameEn} · ${formatHkd(item.unitPriceHkd)}`}
+                          >
+                            <span className="line-clamp-2 font-medium">
+                              {item.buttonLabelZh || item.nameZh || item.nameEn}
+                            </span>
+                            <span className="font-mono text-[9px] text-[#555]">(${item.unitPriceHkd})</span>
+                          </button>
+                          {quickPickEditMode && activeQuickMenu ? (
+                            <button
+                              type="button"
+                              data-testid={`pos-remove-quickpick-slot-${slot}`}
+                              title="移除此快捷按鈕"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void postPosQuickCategoryAction({
+                                  action: "delete_pos_button",
+                                  menuId: activeQuickMenu.id,
+                                  ft: activeFt,
+                                  bli: slot,
+                                }).then((res) => {
+                                  if (res) setStatusMessage(`已移除快捷按鈕 #${slot} (${item.sku})`);
+                                });
+                              }}
+                              className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center border border-[#991b1b] bg-[#fee2e2] text-[11px] font-bold leading-none text-[#991b1b] hover:bg-[#fecaca]"
+                            >
+                              −
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : quickPickEditMode && activeQuickMenu ? (
                         <button
-                          key={`${activeQuickMenu?.id ?? 0}-${activeFt}-${slot}-${item.sku}`}
+                          key={`empty-edit-${slot}`}
                           type="button"
-                          onClick={() => addItem(item)}
-                          className="flex h-14 flex-col justify-between overflow-hidden border border-[#aca899] bg-[#e6e4dc] px-1 py-0.5 text-left text-[10px] leading-tight text-black hover:bg-[#fff3c4] active:bg-[#ffe899]"
-                          style={
-                            item.colorHex && /^#[0-9a-f]{3,8}$/i.test(item.colorHex)
-                              ? { backgroundColor: item.colorHex }
-                              : undefined
+                          onClick={() =>
+                            setPosQuickSlotModal({
+                              slot,
+                              mode: "existing",
+                              existingQuery: "",
+                              selectedProduct: null,
+                              labelZh: "",
+                              labelEn: "",
+                              colorHex: "",
+                              newSku: "",
+                              newUbc: "",
+                              newNameZh: "",
+                              newPrice: "0",
+                            })
                           }
-                          title={`${item.sku} · ${item.nameZh || item.nameEn} · ${formatHkd(item.unitPriceHkd)}`}
+                          className="flex h-14 items-center justify-center border border-dashed border-[#15803d] bg-[#f0fdf4] text-[14px] font-bold text-[#15803d] hover:bg-[#dcfce7]"
+                          title={`新增貨品至位置 #${slot}`}
                         >
-                          <span className="line-clamp-2 font-medium">
-                            {item.buttonLabelZh || item.nameZh || item.nameEn}
-                          </span>
-                          <span className="font-mono text-[9px] text-[#555]">(${item.unitPriceHkd})</span>
+                          +
                         </button>
                       ) : (
                         <div key={`empty-${slot}`} className="h-14" aria-hidden="true" />
@@ -3087,6 +4152,39 @@ export function PosClassicClient({
                   query={productQuery}
                   loading={pickerLoading}
                   getKey={(product) => product.sku}
+                  headerActions={
+                    <>
+                      <button
+                        type="button"
+                        title="新增貨品"
+                        onClick={() => setCatalogModal({ tab: "products", initialCreateNew: true })}
+                        className="border border-[#aca899] bg-[#dcfce7] px-1.5 py-0.5 text-[11px] font-bold text-[#166534] hover:bg-[#bbf7d0]"
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        title="修改貨品"
+                        onClick={() =>
+                          setCatalogModal({
+                            tab: "products",
+                            initialProductSku: selectedLine?.item.sku ?? products[0]?.sku ?? null,
+                          })
+                        }
+                        className="border border-[#aca899] bg-[#f0f0f0] px-1.5 py-0.5 text-[11px] hover:bg-white"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        title="分類及按鈕管理"
+                        onClick={() => setCatalogModal({ tab: "categories" })}
+                        className="border border-[#aca899] bg-[#e6f0fa] px-1.5 py-0.5 text-[10px] font-bold text-[#0a246a] hover:bg-white"
+                      >
+                        分類
+                      </button>
+                    </>
+                  }
                   columns={[
                     { header: "貨碼(*)", render: (product) => product.ubc || product.sku },
                     { header: "貨品", render: (product) => product.nameZh || product.nameEn },
@@ -3234,38 +4332,312 @@ export function PosClassicClient({
                   <div className="border-b border-[#aca899] bg-[#e8eef5] px-2 py-1 text-center font-bold">
                     優惠
                   </div>
-                  <div className="mt-2 space-y-1">
-                    <div>本單賺取積分：+{crm.earnedPoints} 分</div>
-                    <div>本單兌換積分：-{crm.redeemedPoints} 分</div>
-                    <div>
-                      會員：
-                      {selectedCustomer
-                        ? `${selectedCustomer.nameZh || selectedCustomer.nameEn}（結餘 ${selectedCustomer.pointsBalance} 分）`
-                        : "未選擇"}
-                    </div>
-                    <div className="mt-2 border-t border-[#d4d0c8] pt-2">
-                      <div className="mb-1 font-bold">快速折扣原因（DiscountReason）：</div>
-                      <div className="grid grid-cols-2 gap-1">
-                        {(
-                          [
-                            ["VIP 9折 (10%)", 0.1],
-                            ["師生 85折 (15%)", 0.15],
-                            ["生日 8折 (20%)", 0.2],
-                            ["員工 7折 (30%)", 0.3],
-                            ["清除折扣 (0%)", 0],
-                          ] as Array<[string, number]>
-                        ).map(([label, rate]) => (
-                          <button
-                            key={label}
-                            type="button"
-                            onClick={() => applyPresetDiscount(label, rate)}
-                            className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-left text-[11px] text-black hover:bg-[#e5e1d5]"
-                          >
-                            {label}
-                          </button>
-                        ))}
+                  <div className="mt-2 space-y-2">
+                    <div className="space-y-0.5 text-[11px]">
+                      <div>本單賺取積分：+{crm.earnedPoints} 分 ｜ 兌換：-{crm.redeemedPoints} 分</div>
+                      <div>
+                        會員：
+                        <strong>
+                          {selectedCustomer
+                            ? `${selectedCustomer.nameZh || selectedCustomer.nameEn}（結餘 ${selectedCustomer.pointsBalance} 分）`
+                            : "未選擇"}
+                        </strong>
                       </div>
                     </div>
+
+                    {/* Scope selector: Whole bill vs Multi-selected rows */}
+                    <div className="border-t border-[#d4d0c8] pt-2">
+                      <div className="mb-1 flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-bold">套用範圍：</span>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setPromoScope("bill")}
+                            className={`border px-2 py-0.5 ${
+                              promoScope === "bill"
+                                ? "border-[#0a246a] bg-[#316ac5] font-bold text-white"
+                                : "border-[#aca899] bg-[#f0f0f0] text-black"
+                            }`}
+                          >
+                            套用全單
+                          </button>
+                          <button
+                            type="button"
+                            disabled={selectedLineIds.length === 0}
+                            onClick={() => setPromoScope("selected")}
+                            className={`border px-2 py-0.5 disabled:opacity-40 ${
+                              promoScope === "selected" && selectedLineIds.length > 0
+                                ? "border-[#0a246a] bg-[#316ac5] font-bold text-white"
+                                : "border-[#aca899] bg-[#f0f0f0] text-black"
+                            }`}
+                          >
+                            只套用已選 ({selectedLineIds.length} 項)
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedLineIds.length > 0 ? (
+                        <div className="mb-1.5 flex items-center gap-1 border border-[#7f9db9] bg-[#eef4ff] p-1 text-[11px]">
+                          <select
+                            aria-label="已選項目特別優惠類型"
+                            value={selectedCustomOfferMode}
+                            onChange={(e) => setSelectedCustomOfferMode(e.target.value as "PRICE" | "DISCOUNT")}
+                            className="border border-[#7f9db9] bg-white px-1 py-0.5 text-[11px]"
+                          >
+                            <option value="PRICE">特價 HK$</option>
+                            <option value="DISCOUNT">折扣 %</option>
+                          </select>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder={selectedCustomOfferMode === "PRICE" ? "特別單價" : "折扣%"}
+                            value={selectedCustomOfferValue}
+                            onChange={(e) => setSelectedCustomOfferValue(e.target.value)}
+                            className="w-20 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={applyCustomSelectedOffer}
+                            className="border border-[#0a246a] bg-[#fff8dc] px-2 py-0.5 font-bold hover:bg-[#fef08a]"
+                          >
+                            套用至已選
+                          </button>
+                        </div>
+                      ) : null}
+
+                      <div className="mb-1 flex items-center justify-between">
+                        <span className="font-bold">快速折扣原因（DiscountReason）：</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPresets((v) => !v)}
+                          className="border border-[#7f9db9] bg-white px-1.5 py-0.5 text-[10px] text-[#0a246a] hover:bg-[#eef4ff]"
+                        >
+                          {editingPresets ? "收起編輯" : "+ 新增/修改快速優惠"}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1">
+                        {discountPresets.map((preset) => (
+                          <div key={preset.id} className="flex items-stretch gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => applyPresetDiscount(preset.label, preset.rate)}
+                              className="flex-1 border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-left text-[11px] text-black hover:bg-[#e5e1d5]"
+                            >
+                              {preset.label}
+                            </button>
+                            {editingPresets ? (
+                              <button
+                                type="button"
+                                title="刪除此快速優惠"
+                                disabled={specialPriceBusy}
+                                onClick={() => {
+                                  const next = discountPresets.filter((p) => p.id !== preset.id);
+                                  if (next.length > 0) void persistDiscountPresets(next);
+                                }}
+                                className="border border-[#991b1b] bg-[#fee2e2] px-1.5 text-[10px] font-bold text-[#991b1b]"
+                              >
+                                ×
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => applyPresetDiscount("清除折扣 (0%)", 0)}
+                          className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1 text-left text-[11px] text-black hover:bg-[#e5e1d5]"
+                        >
+                          清除折扣 (0%)
+                        </button>
+                      </div>
+
+                      {editingPresets ? (
+                        <div className="mt-1.5 flex items-center gap-1 border border-[#aca899] bg-[#f9f9f6] p-1.5 text-[11px]">
+                          <input
+                            type="text"
+                            placeholder="名稱如：特定VIP 88折"
+                            value={newPresetLabel}
+                            onChange={(e) => setNewPresetLabel(e.target.value)}
+                            className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-1.5 py-0.5"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            placeholder="折%"
+                            value={newPresetPct}
+                            onChange={(e) => setNewPresetPct(e.target.value)}
+                            className="w-14 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={specialPriceBusy}
+                            onClick={() => {
+                              const pct = Number(newPresetPct);
+                              const lbl = newPresetLabel.trim();
+                              if (!lbl || !Number.isFinite(pct) || pct < 0 || pct > 100) return;
+                              const next = [
+                                ...discountPresets,
+                                { id: `custom_${Date.now()}`, label: lbl, rate: Number((pct / 100).toFixed(4)) },
+                              ];
+                              void persistDiscountPresets(next).then((ok) => {
+                                if (ok) {
+                                  setNewPresetLabel("");
+                                  setNewPresetPct("");
+                                }
+                              });
+                            }}
+                            className="border border-[#0a246a] bg-[#316ac5] px-2 py-0.5 font-bold text-white"
+                          >
+                            新增
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Customer-specific special product pricing */}
+                    <div className="border-t border-[#d4d0c8] pt-2">
+                      <div className="mb-1 flex items-center justify-between">
+                        <span className="font-bold text-[#0a246a]">客戶專屬特別價錢：</span>
+                        {selectedCustomer ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowSpecialPriceForm((v) => !v);
+                              if (!showSpecialPriceForm && selectedLine && !custSpecialSku) {
+                                setCustSpecialSku(selectedLine.item.sku);
+                              }
+                            }}
+                            className="border border-[#0a246a] bg-[#fff8dc] px-1.5 py-0.5 text-[10px] font-bold text-[#0a246a] hover:bg-[#fef08a]"
+                          >
+                            {showSpecialPriceForm ? "取消" : "+ 新增/修改客戶特價"}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {!selectedCustomer ? (
+                        <div className="text-[11px] text-[#666]">
+                          請先於「會員」面板選擇客戶，即可設定該客專屬貨品特價或折扣（結帳時自動套用）。
+                        </div>
+                      ) : (
+                        <>
+                          {showSpecialPriceForm ? (
+                            <div className="mb-2 space-y-1 border border-[#7f9db9] bg-[#f8fafc] p-1.5 text-[11px]">
+                              <div className="flex gap-1">
+                                <input
+                                  type="text"
+                                  name="custSpecialSku"
+                                  placeholder="貨碼 SKU (如 HCSPN003)"
+                                  value={custSpecialSku}
+                                  onChange={(e) => setCustSpecialSku(e.target.value)}
+                                  className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono"
+                                />
+                                {selectedLine ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCustSpecialSku(selectedLine.item.sku)}
+                                    className="border border-[#7f9db9] bg-white px-1.5 py-0.5 text-[10px]"
+                                  >
+                                    帶入所選貨品
+                                  </button>
+                                ) : null}
+                              </div>
+                              <div className="flex gap-1">
+                                <select
+                                  name="custSpecialMode"
+                                  aria-label="客戶特價類型"
+                                  value={custSpecialMode}
+                                  onChange={(e) => setCustSpecialMode(e.target.value as "PRICE" | "DISCOUNT")}
+                                  className="border border-[#7f9db9] bg-white px-1.5 py-0.5"
+                                >
+                                  <option value="PRICE">特別單價 (HK$)</option>
+                                  <option value="DISCOUNT">特別折扣 (%)</option>
+                                </select>
+                                <input
+                                  type="number"
+                                  name="custSpecialValue"
+                                  min="0"
+                                  step="0.01"
+                                  placeholder={custSpecialMode === "PRICE" ? "金額 HK$" : "折扣%"}
+                                  value={custSpecialValue}
+                                  onChange={(e) => setCustSpecialValue(e.target.value)}
+                                  className="w-24 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono"
+                                />
+                              </div>
+                              <div className="flex gap-1">
+                                <input
+                                  type="text"
+                                  name="custSpecialRemarks"
+                                  placeholder="備註 (可留空)"
+                                  value={custSpecialRemarks}
+                                  onChange={(e) => setCustSpecialRemarks(e.target.value)}
+                                  className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-1.5 py-0.5"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={specialPriceBusy}
+                                  onClick={() => void saveCustomerSpecialPriceRule()}
+                                  className="border border-[#0a246a] bg-[#316ac5] px-2.5 py-0.5 font-bold text-white"
+                                >
+                                  儲存客戶特價
+                                </button>
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {customerSpecialPrices.length === 0 ? (
+                            <div className="text-[11px] text-[#666]">此會員暫未設定專屬貨品特價</div>
+                          ) : (
+                            <div className="max-h-32 space-y-1 overflow-auto">
+                              {customerSpecialPrices.map((sp) => (
+                                <div
+                                  key={sp.id}
+                                  className="flex items-center justify-between gap-1 border border-[#d4d0c8] bg-[#fffef5] px-1.5 py-1 text-[11px]"
+                                >
+                                  <div className="min-w-0 flex-1 truncate">
+                                    <span className="font-mono font-bold text-[#0a246a]">{sp.sku}</span>{" "}
+                                    <span>{sp.productNameZh || sp.productNameEn}</span>
+                                    <div className="font-mono text-[10px] text-[#92400e]">
+                                      {sp.pricingMode === "PRICE" && sp.specialPriceHkd !== null
+                                        ? `特價 ${formatHkd(sp.specialPriceHkd)}（原價 ${formatHkd(sp.regularPriceHkd)}）`
+                                        : `特別折扣 ${((sp.discountRate ?? 0) * 100).toFixed(1)}%`}
+                                      {sp.remarks ? ` · ${sp.remarks}` : ""}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCustSpecialSku(sp.sku);
+                                      setCustSpecialMode(sp.pricingMode);
+                                      setCustSpecialValue(
+                                        sp.pricingMode === "PRICE"
+                                          ? String(sp.specialPriceHkd ?? "")
+                                          : String(Number(((sp.discountRate ?? 0) * 100).toFixed(2))),
+                                      );
+                                      setCustSpecialRemarks(sp.remarks);
+                                      setShowSpecialPriceForm(true);
+                                    }}
+                                    className="border border-[#7f9db9] bg-white px-1.5 py-0.5 text-[10px]"
+                                  >
+                                    改
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void removeCustomerSpecialPriceRule(sp.id)}
+                                    className="border border-[#991b1b] bg-[#fee2e2] px-1.5 py-0.5 text-[10px] text-[#991b1b]"
+                                  >
+                                    刪
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
                     {promoResult.applied.length > 0 ? (
                       <div className="mt-2 border-t border-[#d4d0c8] pt-1">
                         <div className="font-bold">已套用推廣優惠：</div>
@@ -3332,7 +4704,10 @@ export function PosClassicClient({
           {/* octopus / card / deposit sub-panels sit above keypad when active */}
           {tenderMode && selectedTender === "OCTOPUS" ? (
             <div className="border-t border-[#aca899] bg-[#fff4e5] p-2 text-[12px] text-black">
-              <div className="font-bold">八達通讀卡器（{bridgeUrl}）</div>
+              <div className="font-bold">八達通付款（{bridgeUrl}）</div>
+              <div className="mt-0.5 text-[11px] text-[#555]">
+                如使用獨立八達通機，可直接按「完成」入帳；如有連接讀卡器，可按「拍卡收費」。
+              </div>
               <div className="mt-1">
                 十仙規則：{" "}
                 {octopusValidation.ok ? (
@@ -3654,11 +5029,93 @@ export function PosClassicClient({
         <OfficeTxnPanel
           initialType={officeTxnType}
           products={products}
-          menus={menus}
+          menus={posMenus}
           staffLabel={session ? `${session.legacyId} ${session.displayName}` : "5002 Morris"}
           onSearch={runProductSearch}
-          onClose={() => setOfficeTxnType(null)}
+          onClose={() => {
+            setOfficeTxnType(null);
+            void refreshAvailableHarps();
+          }}
         />
+      ) : null}
+      {showHarpPanel ? (
+        <HarpManagementPanel
+          onClose={() => {
+            setShowHarpPanel(false);
+            void refreshAvailableHarps();
+          }}
+          onSelectHarpForCart={(harp) => {
+            void handleAddHarpFromPanel(harp);
+          }}
+        />
+      ) : null}
+      {harpSnPrompt ? (
+        <div
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/25"
+          role="dialog"
+          aria-modal="true"
+          aria-label="選擇豎琴序號"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.preventDefault();
+          }}
+        >
+          <div className="w-[480px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl">
+            <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">
+              選擇豎琴序號 (S/N) · {harpSnPrompt.item.sku}
+            </div>
+            <div className="space-y-2 p-3">
+              <div className="font-bold">
+                {harpSnPrompt.item.nameZh || harpSnPrompt.item.nameEn}
+                {harpSnPrompt.item.colorName ? ` (${harpSnPrompt.item.colorName})` : ""}
+              </div>
+              <div className="text-[11px] text-[#444]">
+                現時庫存有 {harpSnPrompt.candidates.length} 個可用琴身序號 (S/N)，請點選本次交收／銷售的一台：
+              </div>
+              <div className="max-h-56 space-y-1 overflow-auto border border-[#aca899] bg-white p-1.5">
+                {harpSnPrompt.candidates.map((cand) => (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    onClick={() => {
+                      setCart((prev) =>
+                        prev.map((c) =>
+                          c.lineId === harpSnPrompt.lineId ? { ...c, serialNo: cand.serialNo } : c,
+                        ),
+                      );
+                      setStatusMessage(`已選取 ${harpSnPrompt.item.sku} · S/N: ${cand.serialNo}`);
+                      setHarpSnPrompt(null);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 border border-[#d4d0c8] bg-[#fffef5] px-2.5 py-1.5 text-left hover:border-[#0a246a] hover:bg-[#dbeafe]"
+                  >
+                    <span className="font-mono font-bold text-[#c00000]">S/N: {cand.serialNo}</span>
+                    <span className="text-[11px] text-[#333]">{cand.color || "-"}</span>
+                    <span
+                      className={`border px-1.5 py-0.5 text-[10px] font-bold ${
+                        cand.inventoryStatus === "IN_STOCK"
+                          ? "border-[#c00000] bg-white text-[#c00000]"
+                          : "border-[#1155cc] bg-[#d9ead3] text-[#1155cc]"
+                      }`}
+                    >
+                      {cand.inventoryStatus === "IN_STOCK" ? "現貨可售" : "已訂未到港"}
+                    </span>
+                    <span className="text-[10px] text-[#666]">
+                      {cand.location || cand.poNo || "-"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
+              <button
+                type="button"
+                onClick={() => setHarpSnPrompt(null)}
+                className="border border-[#7f9db9] bg-[#e1dfff] px-4 py-1 hover:bg-[#d0ccff]"
+              >
+                暫不指定 S/N
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
       {activeReport === "hourly" ? <HourlyReport onClose={() => setActiveReport(null)} /> : null}
       {activeReport === "items" ? <ItemReport onClose={() => setActiveReport(null)} /> : null}
@@ -3851,11 +5308,18 @@ export function PosClassicClient({
                     setStatusMessage(`非現金付款不可超過尚欠餘額 ${formatHkd(remainingDue)}`);
                     return;
                   }
-                  if (depTender === "OCTOPUS" && !octopusApprovedInfo) {
-                    showLegacyMsg("101");
-                    return;
-                  }
                   const appliedAmt = Math.min(Number(rawAmt.toFixed(2)), remainingDue);
+                  if (depTender === "OCTOPUS") {
+                    if (octopusLockCardId) {
+                      showLegacyMsg("100", { cardId: octopusLockCardId });
+                      return;
+                    }
+                    const octoCheck = validateOctopusAmountHkd(appliedAmt);
+                    if (!octoCheck.ok) {
+                      showMsg("102", octoCheck.reason);
+                      return;
+                    }
+                  }
                   setAppliedSplits((prev) => [
                     ...prev,
                     {
@@ -3867,6 +5331,7 @@ export function PosClassicClient({
                       octopusCardId: depTender === "OCTOPUS" ? octopusApprovedInfo?.cardId : undefined,
                       octopusDeviceId: depTender === "OCTOPUS" ? octopusApprovedInfo?.deviceId : undefined,
                       octopusRemainingHkd: depTender === "OCTOPUS" ? octopusApprovedInfo?.remainingHkd : undefined,
+                      remarks: depTender === "OCTOPUS" && !octopusApprovedInfo ? "Standalone Octopus terminal" : undefined,
                     },
                   ]);
                   setShowPayMethod2(false);
@@ -3930,9 +5395,17 @@ export function PosClassicClient({
             </div>
             <div className="space-y-2.5 p-4">
               {(() => {
-                const targetItem = cart.find((c) => c.item.sku === editingLineState.sku)?.item;
+                const targetItem = cart.find((c) => c.lineId === editingLineState.lineId)?.item;
                 const priceLocked = Boolean(targetItem?.isFixedPrice);
                 const discLocked = Boolean(targetItem?.isFixedPrice || targetItem?.allowItemDiscount === false);
+                const targetUbcLower = targetItem?.ubc?.trim().toLowerCase() ?? "";
+                const matchingSns = availableHarps.filter(
+                  (h) =>
+                    h.sku.toLowerCase() === editingLineState.sku.toLowerCase() ||
+                    (targetUbcLower !== "" &&
+                      Boolean(h.ubc) &&
+                      h.ubc.toLowerCase() === targetUbcLower),
+                );
                 return (
                   <>
                     <div className="font-bold">
@@ -3980,17 +5453,35 @@ export function PosClassicClient({
                         className="border border-[#7f9db9] bg-white px-2 py-1 font-mono disabled:bg-[#e8e8e8]"
                       />
                     </label>
-                    <label className="grid grid-cols-[100px_1fr] items-center">
-                      序號 (S/N)
-                      <input
-                        name="editSerialNo"
-                        type="text"
-                        maxLength={80}
-                        placeholder="例如：琴身序號 S/N"
-                        value={editingLineState.serialNo}
-                        onChange={(e) => setEditingLineState((s) => (s ? { ...s, serialNo: e.target.value } : s))}
-                        className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
-                      />
+                    <label className="grid grid-cols-[100px_1fr] items-start">
+                      <span className="pt-1">序號 (S/N)</span>
+                      <div>
+                        <input
+                          name="editSerialNo"
+                          type="text"
+                          maxLength={80}
+                          placeholder="例如：琴身序號 S/N"
+                          value={editingLineState.serialNo}
+                          onChange={(e) => setEditingLineState((s) => (s ? { ...s, serialNo: e.target.value } : s))}
+                          className="w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono"
+                        />
+                        {matchingSns.length > 0 ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {matchingSns.slice(0, 8).map((cand) => (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                onClick={() =>
+                                  setEditingLineState((s) => (s ? { ...s, serialNo: cand.serialNo } : s))
+                                }
+                                className="border border-[#c00000] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#c00000] hover:bg-[#fee2e2]"
+                              >
+                                {cand.serialNo}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                     </label>
                     <label className="grid grid-cols-[100px_1fr] items-start">
                       <span className="pt-1">備註</span>
@@ -4144,6 +5635,418 @@ export function PosClassicClient({
             );
           }}
         />
+      ) : null}
+
+      {catalogModal ? (
+        <CatalogManagementPanel
+          initialTab={catalogModal.tab}
+          initialProductSku={catalogModal.initialProductSku ?? null}
+          initialCreateNew={catalogModal.initialCreateNew ?? false}
+          initialMenuId={catalogModal.initialMenuId ?? null}
+          initialFt={catalogModal.initialFt ?? null}
+          onClose={() => setCatalogModal(null)}
+          onCatalogChanged={refreshCatalogAndMenus}
+        />
+      ) : null}
+
+      {posCatModalOpen ? (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/35 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增 POS 右面按鈕分類"
+        >
+          <div className="w-[400px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl">
+            <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">新增 POS 右面按鈕分類</div>
+            <div className="space-y-2.5 p-3">
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPosCatModalMode("existing")}
+                  className={`flex-1 border py-1 font-bold ${
+                    posCatModalMode === "existing" ? "border-[#0a246a] bg-[#316ac5] text-white" : "border-[#aca899] bg-white"
+                  }`}
+                >
+                  選現有主分類
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPosCatModalMode("new")}
+                  className={`flex-1 border py-1 font-bold ${
+                    posCatModalMode === "new" ? "border-[#0a246a] bg-[#316ac5] text-white" : "border-[#aca899] bg-white"
+                  }`}
+                >
+                  建立新分類
+                </button>
+              </div>
+              {posCatModalMode === "existing" ? (
+                <select
+                  aria-label="選擇要加入的主分類"
+                  value={posCatExistingC1}
+                  onChange={(e) => setPosCatExistingC1(e.target.value)}
+                  className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+                >
+                  <option value="">-- 請選擇主分類 --</option>
+                  {allCategoriesMeta
+                    .filter((c) => c.legacyC1 !== 92 && !posMenus.some((m) => m.code === `BBG_${c.legacyC1}`))
+                    .map((c) => (
+                      <option key={c.legacyC1} value={c.legacyC1}>
+                        {c.legacyC1} · {c.nameZh}
+                      </option>
+                    ))}
+                </select>
+              ) : (
+                <div className="space-y-1.5">
+                  <input
+                    name="newPosCatZh"
+                    value={posCatNewZh}
+                    onChange={(e) => setPosCatNewZh(e.target.value)}
+                    placeholder="新分類名稱 (中文)*"
+                    className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+                  />
+                  <input
+                    name="newPosCatEn"
+                    value={posCatNewEn}
+                    onChange={(e) => setPosCatNewEn(e.target.value)}
+                    placeholder="英文名稱 (選填)"
+                    className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+                  />
+                </div>
+              )}
+              {posQuickNeedsPin ? (
+                <input
+                  type="password"
+                  value={posQuickPin}
+                  onChange={(e) => setPosQuickPin(e.target.value)}
+                  placeholder="經理 PIN (L4+)"
+                  className="w-full border border-[#b45309] bg-[#fffbeb] px-2 py-1 font-mono"
+                />
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
+              <button
+                type="button"
+                disabled={posQuickBusy}
+                onClick={() => {
+                  if (posCatModalMode === "existing") {
+                    const cat = allCategoriesMeta.find((c) => String(c.legacyC1) === posCatExistingC1);
+                    if (!cat) return;
+                    void postPosQuickCategoryAction({
+                      action: "upsert_pos_menu",
+                      legacyC1: cat.legacyC1,
+                      titleZh: cat.nameZh,
+                      titleEn: cat.nameEn,
+                    }).then((res) => {
+                      if (res) {
+                        if (res.id) setActiveMenuId(res.id);
+                        setActiveFt(0);
+                        setPosCatModalOpen(false);
+                        setStatusMessage(`已新增 POS 右面按鈕分類：${cat.nameZh}`);
+                      }
+                    });
+                  } else {
+                    if (!posCatNewZh.trim()) return;
+                    void postPosQuickCategoryAction({
+                      action: "upsert_pos_menu",
+                      createNewCategory: true,
+                      titleZh: posCatNewZh.trim(),
+                      titleEn: posCatNewEn.trim() || posCatNewZh.trim(),
+                    }).then((res) => {
+                      if (res) {
+                        if (res.id) setActiveMenuId(res.id);
+                        setActiveFt(0);
+                        setPosCatModalOpen(false);
+                        setStatusMessage(`已建立並加入 POS 按鈕分類：${posCatNewZh.trim()}`);
+                      }
+                    });
+                  }
+                }}
+                className="border border-[#15803d] bg-[#dcfce7] px-4 py-1 font-bold text-[#166534] hover:bg-[#bbf7d0]"
+              >
+                確定加入
+              </button>
+              <button
+                type="button"
+                onClick={() => setPosCatModalOpen(false)}
+                className="border border-[#7f9db9] bg-[#e1dfff] px-4 py-1"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {posTabModalOpen && activeQuickMenu ? (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/35 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增副分類分頁"
+        >
+          <div className="w-[380px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl">
+            <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">
+              新增副分類分頁 · {activeQuickMenu.titleZh}
+            </div>
+            <div className="space-y-2 p-3">
+              <input
+                name="newPosTabZh"
+                value={posTabNewZh}
+                onChange={(e) => setPosTabNewZh(e.target.value)}
+                placeholder="分頁名稱 (中文，如 6th / 特價)*"
+                className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+              />
+              <input
+                name="newPosTabEn"
+                value={posTabNewEn}
+                onChange={(e) => setPosTabNewEn(e.target.value)}
+                placeholder="英文名稱 (選填)"
+                className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+              />
+              {posQuickNeedsPin ? (
+                <input
+                  type="password"
+                  value={posQuickPin}
+                  onChange={(e) => setPosQuickPin(e.target.value)}
+                  placeholder="經理 PIN (L4+)"
+                  className="w-full border border-[#b45309] bg-[#fffbeb] px-2 py-1 font-mono"
+                />
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
+              <button
+                type="button"
+                disabled={posQuickBusy || !posTabNewZh.trim()}
+                onClick={() => {
+                  if (activeQuickMenu.legacyC1 === null || activeQuickMenu.legacyC1 === undefined) return;
+                  void postPosQuickCategoryAction({
+                    action: "upsert_subcategory",
+                    legacyC1: activeQuickMenu.legacyC1,
+                    nameZh: posTabNewZh.trim(),
+                    nameEn: posTabNewEn.trim() || posTabNewZh.trim(),
+                  }).then((res) => {
+                    if (res) {
+                      if (res.legacyC1s1 !== undefined) setActiveFt(res.legacyC1s1);
+                      setPosTabModalOpen(false);
+                      setStatusMessage(`已新增副分類分頁：${posTabNewZh.trim()}`);
+                    }
+                  });
+                }}
+                className="border border-[#15803d] bg-[#dcfce7] px-4 py-1 font-bold text-[#166534] hover:bg-[#bbf7d0]"
+              >
+                確定新增
+              </button>
+              <button
+                type="button"
+                onClick={() => setPosTabModalOpen(false)}
+                className="border border-[#7f9db9] bg-[#e1dfff] px-4 py-1"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {posQuickSlotModal && activeQuickMenu ? (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/35 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增或修改快捷貨品按鈕"
+        >
+          <div className="w-[480px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl">
+            <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">
+              {activeQuickMenu.titleZh} · 快捷貨品按鈕 #{posQuickSlotModal.slot}
+            </div>
+            <div className="space-y-2.5 p-3">
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPosQuickSlotModal((s) => (s ? { ...s, mode: "existing" } : s))}
+                  className={`flex-1 border py-1 font-bold ${
+                    posQuickSlotModal.mode === "existing"
+                      ? "border-[#0a246a] bg-[#316ac5] text-white"
+                      : "border-[#aca899] bg-white"
+                  }`}
+                >
+                  選擇現有貨品
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPosQuickSlotModal((s) => (s ? { ...s, mode: "new_product" } : s))}
+                  className={`flex-1 border py-1 font-bold ${
+                    posQuickSlotModal.mode === "new_product"
+                      ? "border-[#15803d] bg-[#15803d] text-white"
+                      : "border-[#aca899] bg-white"
+                  }`}
+                >
+                  直接新增貨品並加入
+                </button>
+              </div>
+              {posQuickSlotModal.mode === "existing" ? (
+                <div className="space-y-1.5">
+                  <input
+                    value={posQuickSlotModal.existingQuery}
+                    onChange={(e) =>
+                      setPosQuickSlotModal((s) => (s ? { ...s, existingQuery: e.target.value } : s))
+                    }
+                    placeholder="搜尋 SKU / UBC / 貨名..."
+                    className="w-full border border-[#7f9db9] bg-white px-2 py-1"
+                  />
+                  <div className="max-h-36 overflow-auto border border-[#aca899] bg-white">
+                    {posQuickSlotSearchResults.map((p) => (
+                      <button
+                        key={p.sku}
+                        type="button"
+                        onClick={() =>
+                          setPosQuickSlotModal((s) =>
+                            s
+                              ? {
+                                  ...s,
+                                  selectedProduct: p,
+                                  labelZh: s.labelZh || p.shortName || p.nameZh,
+                                  labelEn: s.labelEn || p.shortName || p.nameEn,
+                                }
+                              : s,
+                          )
+                        }
+                        className={`flex w-full items-center justify-between border-b border-[#eee] px-2 py-1 text-left ${
+                          posQuickSlotModal.selectedProduct?.sku === p.sku
+                            ? "bg-[#316ac5] text-white"
+                            : "hover:bg-[#eef4ff]"
+                        }`}
+                      >
+                        <span className="font-mono font-bold">{p.sku}</span>
+                        <span className="mx-2 flex-1 truncate">{p.nameZh || p.nameEn}</span>
+                        <span className="font-mono">{formatHkd(p.unitPriceHkd)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    name="quickNewSku"
+                    value={posQuickSlotModal.newSku}
+                    onChange={(e) => setPosQuickSlotModal((s) => (s ? { ...s, newSku: e.target.value } : s))}
+                    placeholder="新貨品編碼 (SKU)*"
+                    className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
+                  />
+                  <input
+                    name="quickNewUbc"
+                    value={posQuickSlotModal.newUbc}
+                    onChange={(e) => setPosQuickSlotModal((s) => (s ? { ...s, newUbc: e.target.value } : s))}
+                    placeholder="廠方碼 (UBC)"
+                    className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
+                  />
+                  <input
+                    name="quickNewNameZh"
+                    value={posQuickSlotModal.newNameZh}
+                    onChange={(e) =>
+                      setPosQuickSlotModal((s) =>
+                        s ? { ...s, newNameZh: e.target.value, labelZh: s.labelZh || e.target.value } : s,
+                      )
+                    }
+                    placeholder="貨品名稱 (中文)*"
+                    className="border border-[#7f9db9] bg-white px-2 py-1"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    name="quickNewPrice"
+                    value={posQuickSlotModal.newPrice}
+                    onChange={(e) => setPosQuickSlotModal((s) => (s ? { ...s, newPrice: e.target.value } : s))}
+                    placeholder="售價 (HKD)*"
+                    className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
+                  />
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  name="quickLabelZh"
+                  value={posQuickSlotModal.labelZh}
+                  onChange={(e) => setPosQuickSlotModal((s) => (s ? { ...s, labelZh: e.target.value } : s))}
+                  placeholder="按鈕顯示名稱"
+                  className="border border-[#7f9db9] bg-white px-2 py-1"
+                />
+                <select
+                  aria-label="按鈕顏色"
+                  value={posQuickSlotModal.colorHex}
+                  onChange={(e) => setPosQuickSlotModal((s) => (s ? { ...s, colorHex: e.target.value } : s))}
+                  className="border border-[#7f9db9] bg-white px-2 py-1"
+                >
+                  <option value="">預設灰</option>
+                  <option value="#dbeafe">淺藍</option>
+                  <option value="#dcfce7">淺綠</option>
+                  <option value="#fef3c7">淺黃</option>
+                  <option value="#fee2e2">淺紅</option>
+                </select>
+              </div>
+              {posQuickNeedsPin ? (
+                <input
+                  type="password"
+                  value={posQuickPin}
+                  onChange={(e) => setPosQuickPin(e.target.value)}
+                  placeholder="經理 PIN (L4+)"
+                  className="w-full border border-[#b45309] bg-[#fffbeb] px-2 py-1 font-mono"
+                />
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
+              <button
+                type="button"
+                disabled={posQuickBusy}
+                onClick={() => void handleSavePosQuickSlot()}
+                className="border border-[#15803d] bg-[#dcfce7] px-4 py-1 font-bold text-[#166534] hover:bg-[#bbf7d0]"
+              >
+                儲存按鈕
+              </button>
+              <button
+                type="button"
+                onClick={() => setPosQuickSlotModal(null)}
+                className="border border-[#7f9db9] bg-[#e1dfff] px-4 py-1"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {posConfirmAction ? (
+        <div
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/35"
+          role="dialog"
+          aria-modal="true"
+          aria-label={posConfirmAction.title}
+        >
+          <div className="w-[380px] border-2 border-[#0a246a] bg-[#ece9d8] text-xs text-black shadow-2xl">
+            <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">{posConfirmAction.title}</div>
+            <div className="p-4 text-[13px]">{posConfirmAction.message}</div>
+            <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = posConfirmAction.onConfirm;
+                  setPosConfirmAction(null);
+                  void fn();
+                }}
+                className="border border-[#808080] bg-[#fee2e2] px-4 py-1 font-bold text-[#991b1b] hover:bg-[#fecaca]"
+              >
+                確定
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setPosConfirmAction(null)}
+                className="border border-[#808080] bg-[#e1dfff] px-4 py-1 font-bold hover:bg-white"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {showExitConfirm ? (

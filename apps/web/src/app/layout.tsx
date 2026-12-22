@@ -19,7 +19,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body className="min-h-screen antialiased">
         <WindowCloseGuard />
         <TopNav session={session} authRequired={authRequired} />
-        <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+        <main className="mx-auto max-w-7xl px-4 py-6 print:max-w-none print:p-0">{children}</main>
       </body>
     </html>
   );

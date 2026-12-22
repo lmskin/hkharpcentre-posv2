@@ -9,6 +9,7 @@ import {
   index,
 } from "drizzle-orm/mysql-core";
 import { sql } from "drizzle-orm";
+import { products } from "./catalog";
 
 export const customerGrades = mysqlTable(
   "customer_grades",
@@ -97,4 +98,27 @@ export const suppliers = mysqlTable(
     active: boolean("active").notNull().default(true),
   },
   (t) => [uniqueIndex("uq_suppliers_legacy_id").on(t.legacyId)],
+);
+
+export const customerSpecialPrices = mysqlTable(
+  "customer_special_prices",
+  {
+    id: int("id").primaryKey().autoincrement(),
+    customerId: int("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    productId: int("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    sku: varchar("sku", { length: 40 }).notNull(),
+    pricingMode: varchar("pricing_mode", { length: 16 }).notNull().default("PRICE"),
+    specialPrice: decimal("special_price", { precision: 18, scale: 4 }),
+    discountRate: decimal("discount_rate", { precision: 6, scale: 4 }),
+    remarks: varchar("remarks", { length: 200 }).notNull().default(""),
+    updatedAt: datetime("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (t) => [
+    uniqueIndex("uq_cust_special_price").on(t.customerId, t.productId),
+    index("idx_cust_special_sku").on(t.customerId, t.sku),
+  ],
 );
