@@ -346,6 +346,7 @@ export async function listCatalogProducts(limit = 60) {
       nameEn: products.nameEn,
       shortName: products.shortName,
       remarks: products.remarks,
+      shelfLocation: products.shelfLocation,
       brand: products.brand,
       minStock: products.minStock,
       colorName: products.colorName,
@@ -359,6 +360,8 @@ export async function listCatalogProducts(limit = 60) {
       unitId: products.unitId,
       sellPrice: products.sellPrice,
       fixedPrice: products.fixedPrice,
+      scheduledPrice: products.scheduledPrice,
+      scheduledPriceDate: products.scheduledPriceDate,
       lastPurchaseCost: products.lastPurchaseCost,
       avgCost: products.avgCost,
       allowItemDiscount: products.allowItemDiscount,
@@ -379,6 +382,7 @@ export async function listCatalogProducts(limit = 60) {
     nameEn: r.nameEn || r.nameZh,
     shortName: r.shortName,
     remarks: r.remarks,
+    shelfLocation: r.shelfLocation ?? "",
     brand: r.brand,
     minStock: r.minStock,
     colorName: r.colorName,
@@ -393,6 +397,8 @@ export async function listCatalogProducts(limit = 60) {
     unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    scheduledPriceHkd: r.scheduledPrice !== null ? Number(r.scheduledPrice) : null,
+    scheduledPriceDate: r.scheduledPriceDate ?? null,
     lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
@@ -459,6 +465,7 @@ export async function searchProducts(params: {
       nameEn: products.nameEn,
       shortName: products.shortName,
       remarks: products.remarks,
+      shelfLocation: products.shelfLocation,
       brand: products.brand,
       minStock: products.minStock,
       colorName: products.colorName,
@@ -472,6 +479,8 @@ export async function searchProducts(params: {
       unitId: products.unitId,
       sellPrice: products.sellPrice,
       fixedPrice: products.fixedPrice,
+      scheduledPrice: products.scheduledPrice,
+      scheduledPriceDate: products.scheduledPriceDate,
       lastPurchaseCost: products.lastPurchaseCost,
       avgCost: products.avgCost,
       allowItemDiscount: products.allowItemDiscount,
@@ -493,6 +502,7 @@ export async function searchProducts(params: {
     nameEn: r.nameEn || r.nameZh,
     shortName: r.shortName,
     remarks: r.remarks,
+    shelfLocation: r.shelfLocation ?? "",
     brand: r.brand,
     minStock: r.minStock,
     colorName: r.colorName,
@@ -507,6 +517,8 @@ export async function searchProducts(params: {
     unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    scheduledPriceHkd: r.scheduledPrice !== null ? Number(r.scheduledPrice) : null,
+    scheduledPriceDate: r.scheduledPriceDate ?? null,
     lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
@@ -577,6 +589,7 @@ export async function findExactProductByCode(code: string) {
     nameEn: products.nameEn,
     shortName: products.shortName,
     remarks: products.remarks,
+    shelfLocation: products.shelfLocation,
     brand: products.brand,
     minStock: products.minStock,
     colorName: products.colorName,
@@ -588,6 +601,8 @@ export async function findExactProductByCode(code: string) {
     unitId: products.unitId,
     sellPrice: products.sellPrice,
     fixedPrice: products.fixedPrice,
+    scheduledPrice: products.scheduledPrice,
+    scheduledPriceDate: products.scheduledPriceDate,
     lastPurchaseCost: products.lastPurchaseCost,
     avgCost: products.avgCost,
     allowItemDiscount: products.allowItemDiscount,
@@ -608,6 +623,7 @@ export async function findExactProductByCode(code: string) {
     nameEn: r.nameEn || r.nameZh,
     shortName: r.shortName,
     remarks: r.remarks,
+    shelfLocation: r.shelfLocation ?? "",
     brand: r.brand,
     minStock: r.minStock,
     colorName: r.colorName,
@@ -619,6 +635,8 @@ export async function findExactProductByCode(code: string) {
     unitId: r.unitId,
     unitPriceHkd: Number(r.sellPrice),
     fixedPriceHkd: r.fixedPrice !== null ? Number(r.fixedPrice) : null,
+    scheduledPriceHkd: r.scheduledPrice !== null ? Number(r.scheduledPrice) : null,
+    scheduledPriceDate: r.scheduledPriceDate ?? null,
     lastPurchaseCostHkd: Number(r.lastPurchaseCost),
     avgCostHkd: Number(r.avgCost),
     allowItemDiscount: r.allowItemDiscount,
@@ -661,6 +679,7 @@ export async function upsertProductRecord(input: {
   nameEn: string;
   shortName?: string;
   remarks?: string;
+  shelfLocation?: string;
   brand?: string;
   minStock?: number;
   colorName?: string;
@@ -672,6 +691,8 @@ export async function upsertProductRecord(input: {
   unitId?: number | null;
   sellPriceHkd: number;
   fixedPriceHkd?: number | null;
+  scheduledPriceHkd?: number | null;
+  scheduledPriceDate?: string | null;
   lastPurchaseCostHkd?: number;
   avgCostHkd?: number;
   allowItemDiscount?: boolean;
@@ -708,6 +729,7 @@ export async function upsertProductRecord(input: {
         nameEn: input.nameEn,
         shortName: input.shortName !== undefined ? input.shortName : current.shortName,
         remarks: input.remarks !== undefined ? input.remarks : current.remarks,
+        shelfLocation: input.shelfLocation !== undefined ? input.shelfLocation : current.shelfLocation,
         brand: input.brand !== undefined ? input.brand : current.brand,
         minStock: input.minStock !== undefined ? Math.max(0, Math.round(input.minStock)) : current.minStock,
         colorName: input.colorName !== undefined ? input.colorName : current.colorName,
@@ -725,6 +747,14 @@ export async function upsertProductRecord(input: {
               ? input.fixedPriceHkd.toFixed(4)
               : null
             : current.fixedPrice,
+        scheduledPrice:
+          input.scheduledPriceHkd !== undefined
+            ? input.scheduledPriceHkd !== null
+              ? input.scheduledPriceHkd.toFixed(4)
+              : null
+            : current.scheduledPrice,
+        scheduledPriceDate:
+          input.scheduledPriceDate !== undefined ? input.scheduledPriceDate || null : current.scheduledPriceDate,
         lastPurchaseCost:
           input.lastPurchaseCostHkd !== undefined ? input.lastPurchaseCostHkd.toFixed(4) : current.lastPurchaseCost,
         avgCost: input.avgCostHkd !== undefined ? input.avgCostHkd.toFixed(4) : current.avgCost,
@@ -745,6 +775,7 @@ export async function upsertProductRecord(input: {
     nameEn: input.nameEn,
     shortName: input.shortName ?? "",
     remarks: input.remarks ?? "",
+    shelfLocation: input.shelfLocation ?? "",
     brand: input.brand ?? "",
     minStock: input.minStock !== undefined ? Math.max(0, Math.round(input.minStock)) : 0,
     colorName: input.colorName ?? "",
@@ -758,6 +789,11 @@ export async function upsertProductRecord(input: {
     sellPrice: input.sellPriceHkd.toFixed(4),
     fixedPrice:
       input.fixedPriceHkd !== undefined && input.fixedPriceHkd !== null ? input.fixedPriceHkd.toFixed(4) : null,
+    scheduledPrice:
+      input.scheduledPriceHkd !== undefined && input.scheduledPriceHkd !== null
+        ? input.scheduledPriceHkd.toFixed(4)
+        : null,
+    scheduledPriceDate: input.scheduledPriceDate || null,
     lastPurchaseCost: (input.lastPurchaseCostHkd ?? 0).toFixed(4),
     avgCost: (input.avgCostHkd ?? 0).toFixed(4),
     allowItemDiscount: input.allowItemDiscount ?? true,
@@ -973,8 +1009,13 @@ export async function searchCustomers(params: {
       nameZh: customers.nameZh,
       nameEn: customers.nameEn,
       phone: customers.phone,
+      phone2: customers.phone2,
+      contactName: customers.contactName,
       email: customers.email,
       address: customers.address,
+      districtCode: customers.districtCode,
+      remarks: customers.remarks,
+      demographics: customers.demographics,
       pointsBalance: customers.pointsBalance,
       active: customers.active,
       cardNo: sql<string | null>`(SELECT mc.card_no FROM member_cards mc WHERE mc.customer_id = ${customers.id} AND mc.active = 1 ORDER BY mc.id LIMIT 1)`,
@@ -988,7 +1029,12 @@ export async function searchCustomers(params: {
 
   return rows.map((r) => ({
     ...r,
+    phone2: r.phone2 ?? "",
+    contactName: r.contactName ?? "",
     address: r.address ?? "",
+    districtCode: r.districtCode ?? 0,
+    remarks: r.remarks ?? "",
+    demographics: (r.demographics ?? null) as Record<string, unknown> | null,
     gradeName: r.gradeNameZh || r.gradeNameEn || "",
     cardNo: r.cardNo ?? "",
   }));
@@ -1088,8 +1134,13 @@ export async function upsertCustomerRecord(input: {
   nameZh: string;
   nameEn?: string;
   phone?: string;
+  phone2?: string;
+  contactName?: string;
   email?: string;
   address?: string;
+  districtCode?: number;
+  remarks?: string;
+  demographics?: Record<string, unknown> | null;
 }) {
   const conn = requireSharedDb();
   if (input.id) {
@@ -1102,8 +1153,13 @@ export async function upsertCustomerRecord(input: {
           nameZh: input.nameZh,
           nameEn: input.nameEn ?? existingById[0]!.nameEn,
           phone: input.phone ?? existingById[0]!.phone,
+          phone2: input.phone2 !== undefined ? input.phone2 : existingById[0]!.phone2,
+          contactName: input.contactName !== undefined ? input.contactName : existingById[0]!.contactName,
           email: input.email ?? existingById[0]!.email,
           address: input.address !== undefined ? input.address : existingById[0]!.address,
+          districtCode: input.districtCode !== undefined ? input.districtCode : existingById[0]!.districtCode,
+          remarks: input.remarks !== undefined ? input.remarks : existingById[0]!.remarks,
+          demographics: input.demographics !== undefined ? input.demographics : existingById[0]!.demographics,
         })
         .where(eq(customers.id, existingById[0]!.id));
       await syncCustomerCardNo(conn.db, existingById[0]!.id, input.cardNo);
@@ -1120,8 +1176,13 @@ export async function upsertCustomerRecord(input: {
         nameZh: input.nameZh,
         nameEn: input.nameEn ?? existing[0]!.nameEn,
         phone: input.phone ?? existing[0]!.phone,
+        phone2: input.phone2 !== undefined ? input.phone2 : existing[0]!.phone2,
+        contactName: input.contactName !== undefined ? input.contactName : existing[0]!.contactName,
         email: input.email ?? existing[0]!.email,
         address: input.address !== undefined ? input.address : existing[0]!.address,
+        districtCode: input.districtCode !== undefined ? input.districtCode : existing[0]!.districtCode,
+        remarks: input.remarks !== undefined ? input.remarks : existing[0]!.remarks,
+        demographics: input.demographics !== undefined ? input.demographics : existing[0]!.demographics,
       })
       .where(eq(customers.id, existing[0]!.id));
     await syncCustomerCardNo(conn.db, existing[0]!.id, input.cardNo);
@@ -1133,8 +1194,13 @@ export async function upsertCustomerRecord(input: {
     nameZh: input.nameZh,
     nameEn: input.nameEn ?? "",
     phone: input.phone ?? "",
+    phone2: input.phone2 ?? "",
+    contactName: input.contactName ?? "",
     email: input.email ?? "",
     address: input.address ?? "",
+    districtCode: input.districtCode ?? 0,
+    remarks: input.remarks ?? "",
+    demographics: input.demographics ?? null,
     pointsBalance: 0,
     active: true,
   });
@@ -1152,6 +1218,8 @@ function buildSupplierFilter(q?: string) {
     like(suppliers.nameZh, pattern),
     like(suppliers.nameEn, pattern),
     like(suppliers.phone, pattern),
+    like(suppliers.phone2, pattern),
+    like(suppliers.contactName, pattern),
   );
 }
 
@@ -1183,6 +1251,11 @@ export async function upsertSupplierRecord(input: {
   nameZh: string;
   nameEn?: string;
   phone?: string;
+  phone2?: string;
+  contactName?: string;
+  email?: string;
+  address?: string;
+  remarks?: string;
   active?: boolean;
 }) {
   const conn = requireSharedDb();
@@ -1198,6 +1271,11 @@ export async function upsertSupplierRecord(input: {
           nameZh: input.nameZh,
           nameEn: input.nameEn ?? existingById[0]!.nameEn,
           phone: input.phone ?? existingById[0]!.phone,
+          phone2: input.phone2 !== undefined ? input.phone2 : existingById[0]!.phone2,
+          contactName: input.contactName !== undefined ? input.contactName : existingById[0]!.contactName,
+          email: input.email !== undefined ? input.email : existingById[0]!.email,
+          address: input.address !== undefined ? input.address : existingById[0]!.address,
+          remarks: input.remarks !== undefined ? input.remarks : existingById[0]!.remarks,
           active: input.active ?? existingById[0]!.active,
         })
         .where(eq(suppliers.id, existingById[0]!.id));
@@ -1214,6 +1292,11 @@ export async function upsertSupplierRecord(input: {
         nameZh: input.nameZh,
         nameEn: input.nameEn ?? existing[0]!.nameEn,
         phone: input.phone ?? existing[0]!.phone,
+        phone2: input.phone2 !== undefined ? input.phone2 : existing[0]!.phone2,
+        contactName: input.contactName !== undefined ? input.contactName : existing[0]!.contactName,
+        email: input.email !== undefined ? input.email : existing[0]!.email,
+        address: input.address !== undefined ? input.address : existing[0]!.address,
+        remarks: input.remarks !== undefined ? input.remarks : existing[0]!.remarks,
         active: input.active ?? existing[0]!.active,
       })
       .where(eq(suppliers.id, existing[0]!.id));
@@ -1225,6 +1308,11 @@ export async function upsertSupplierRecord(input: {
     nameZh: input.nameZh,
     nameEn: input.nameEn ?? "",
     phone: input.phone ?? "",
+    phone2: input.phone2 ?? "",
+    contactName: input.contactName ?? "",
+    email: input.email ?? "",
+    address: input.address ?? "",
+    remarks: input.remarks ?? "",
     active: input.active ?? true,
   });
   return { ok: true, id: Number(res[0].insertId), legacyId: idKey };

@@ -391,8 +391,19 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
   const [dateBucket, setDateBucket] = useState("none");
   const [scope, setScope] = useState("all");
   const [data, setData] = useState<AllStatData | null>(null);
+  const [favorites, setFavorites] = useState<Array<{ id: string; name: string; groupBy: string; dateBucket: string; scope: string }>>([]);
+  const [favMsg, setFavMsg] = useState("");
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    fetch("/api/erun-maint?section=config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { customFavorites?: Array<{ id: string; name: string; groupBy: string; dateBucket: string; scope: string }> } | null) => {
+        if (Array.isArray(d?.customFavorites)) setFavorites(d.customFavorites);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (fromDate > toDate) return;
@@ -453,8 +464,12 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           統計維度
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={`${reportInput} ml-1`}>
             <option value="category">主分類 (Cat1)</option>
+            <option value="c2">作曲家 (Cat2)</option>
+            <option value="c3">出版社 (Cat3)</option>
             <option value="product">貨品 (Product)</option>
             <option value="customer">客戶 / 會員 (Customer)</option>
+            <option value="district">客戶地區 (District)</option>
+            <option value="shop">分店 (Shop)</option>
             <option value="staff">職員 (Staff)</option>
             <option value="supplier">供應商入退貨 (Supplier)</option>
             <option value="tender">付款方法 (PayMethod)</option>
@@ -479,6 +494,34 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           </select>
         </label>
         <div className="ml-auto flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const label = `${groupBy}/${dateBucket}/${scope}`;
+              void fetch("/api/erun-maint", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "save_allstat_favorite",
+                  name: label,
+                  groupBy,
+                  dateBucket,
+                  scope,
+                }),
+              }).then(async (res) => {
+                const body = (await res.json()) as { customFavorites?: typeof favorites; error?: string };
+                if (res.ok && body.customFavorites) {
+                  setFavorites(body.customFavorites);
+                  setFavMsg(`已儲存至我的最愛：${label}`);
+                } else {
+                  setFavMsg(body.error ?? "儲存最愛失敗");
+                }
+              });
+            }}
+            className="border border-[#c08000] bg-[#fff4d6] px-2.5 py-1 text-[11px] font-bold text-[#7a4f00] hover:bg-[#ffe7ad]"
+          >
+            儲存至我的最愛
+          </button>
           <button type="button" onClick={() => setTick((n) => n + 1)} className={reportBtn}>
             執行查詢
           </button>
@@ -490,6 +533,43 @@ export function AllPurposeStatView({ shopLabel = "Central(1)" }: { shopLabel?: s
           </button>
         </div>
       </div>
+      {favorites.length > 0 || favMsg ? (
+        <div className="print-hide flex flex-wrap items-center gap-1.5 border-b border-[#d4d0c8] bg-[#fafcff] px-2 py-1 text-[11px]">
+          <span className="font-bold text-[#1d3f72]">我的最愛：</span>
+          {favorites.map((fav) => (
+            <span key={fav.id} className="inline-flex items-center gap-1 rounded border border-[#7f9db9] bg-white px-2 py-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupBy(fav.groupBy);
+                  setDateBucket(fav.dateBucket);
+                  setScope(fav.scope);
+                }}
+                className="font-mono hover:underline"
+              >
+                {fav.name}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void fetch("/api/erun-maint", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "delete_allstat_favorite", id: fav.id }),
+                  }).then(async (res) => {
+                    const body = (await res.json()) as { customFavorites?: typeof favorites };
+                    if (res.ok && body.customFavorites) setFavorites(body.customFavorites);
+                  });
+                }}
+                className="text-[#c00000]"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {favMsg ? <span className="ml-auto text-[#0a7a2f]">{favMsg}</span> : null}
+        </div>
+      ) : null}
       {error ? <div className="print-hide bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">營運通訊息 - 053：{error}</div> : null}
       <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
         <ReportPaper

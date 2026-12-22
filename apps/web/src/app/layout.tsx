@@ -7,6 +7,9 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Hong Kong Harp Centre POS v2",
   description: "On-prem POS, Octopus RWL Bridge, and Issue-Invoice -> Bank Transfer AR System",
+  icons: {
+    icon: "/images/logo_square.png",
+  },
 };
 
 export const dynamic = "force-dynamic";

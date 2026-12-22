@@ -94,7 +94,19 @@ export async function GET(request: Request) {
   }
 
   if (view === "allstat") {
-    const allowedGroup: AllStatGroupBy[] = ["category", "product", "customer", "staff", "supplier", "tender", "doctype"];
+    const allowedGroup: AllStatGroupBy[] = [
+      "category",
+      "product",
+      "customer",
+      "staff",
+      "supplier",
+      "tender",
+      "doctype",
+      "c2",
+      "c3",
+      "shop",
+      "district",
+    ];
     const allowedBucket: AllStatDateBucket[] = ["none", "day", "month", "year"];
     const allowedScope: AllStatScope[] = ["all", "retail", "invoice"];
     const groupBy = allowedGroup.includes(sp.get("groupBy") as AllStatGroupBy)

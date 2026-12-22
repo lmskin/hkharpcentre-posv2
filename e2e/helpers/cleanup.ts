@@ -152,7 +152,12 @@ export interface DbSnapshot {
     nameZh: string;
     nameEn: string;
     phone: string;
+    phone2: string;
+    contactName: string;
     email: string;
+    districtCode: number;
+    remarks: string;
+    demographics: string | null;
     pointsBalance: number;
   }>;
   memberCards: Array<{
@@ -167,6 +172,11 @@ export interface DbSnapshot {
     nameZh: string;
     nameEn: string;
     phone: string;
+    phone2: string;
+    contactName: string;
+    email: string;
+    address: string;
+    remarks: string;
     active: number;
   }>;
   products: Array<{
@@ -177,6 +187,7 @@ export interface DbSnapshot {
     nameEn: string;
     shortName: string;
     remarks: string;
+    shelfLocation: string;
     brand: string;
     minStock: number;
     colorName: string;
@@ -188,6 +199,8 @@ export interface DbSnapshot {
     legacyC3: number;
     sellPrice: string;
     fixedPrice: string | null;
+    scheduledPrice: string | null;
+    scheduledPriceDate: string | null;
     lastPurchaseCost: string;
     avgCost: string;
     allowItemDiscount: number;
@@ -294,16 +307,16 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
     "SELECT id, CAST(setting_value AS CHAR) AS setting_value FROM app_settings",
   );
   const [custRows] = await conn.query(
-    "SELECT id, grade_id, name_zh, name_en, phone, email, points_balance FROM customers",
+    "SELECT id, grade_id, name_zh, name_en, phone, phone2, contact_name, email, district_code, remarks, CAST(demographics AS CHAR) AS demographics, points_balance FROM customers",
   );
   const [cardRows] = await conn.query(
     "SELECT id, customer_id, card_no, active FROM member_cards",
   );
   const [supRows] = await conn.query(
-    "SELECT id, legacy_id, name_zh, name_en, phone, active FROM suppliers",
+    "SELECT id, legacy_id, name_zh, name_en, phone, phone2, contact_name, email, address, remarks, active FROM suppliers",
   );
   const [prodRows] = await conn.query(
-    "SELECT id, barcode, ubc, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active FROM products",
+    "SELECT id, barcode, ubc, name_zh, name_en, short_name, remarks, shelf_location, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, sell_price, fixed_price, scheduled_price, scheduled_price_date, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active FROM products",
   );
   const [balRows] = await conn.query("SELECT id, on_hand_qty, moving_avg_cost FROM stock_balances");
   const [harpInvRows] = await conn.query(
@@ -629,7 +642,12 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
         name_zh: string;
         name_en: string;
         phone: string;
+        phone2: string;
+        contact_name: string;
         email: string;
+        district_code: number;
+        remarks: string;
+        demographics: string | null;
         points_balance: number;
       }>
     ).map((r) => ({
@@ -638,7 +656,12 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       nameZh: r.name_zh,
       nameEn: r.name_en,
       phone: r.phone,
+      phone2: r.phone2 ?? "",
+      contactName: r.contact_name ?? "",
       email: r.email,
+      districtCode: Number(r.district_code ?? 0),
+      remarks: r.remarks ?? "",
+      demographics: r.demographics ?? null,
       pointsBalance: r.points_balance,
     })),
     memberCards: (
@@ -661,6 +684,11 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
         name_zh: string;
         name_en: string;
         phone: string;
+        phone2: string;
+        contact_name: string;
+        email: string;
+        address: string;
+        remarks: string;
         active: number;
       }>
     ).map((r) => ({
@@ -669,6 +697,11 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       nameZh: r.name_zh,
       nameEn: r.name_en,
       phone: r.phone,
+      phone2: r.phone2 ?? "",
+      contactName: r.contact_name ?? "",
+      email: r.email ?? "",
+      address: r.address ?? "",
+      remarks: r.remarks ?? "",
       active: Number(r.active),
     })),
     products: (
@@ -680,6 +713,7 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
         name_en: string;
         short_name: string;
         remarks: string;
+        shelf_location: string;
         brand: string;
         min_stock: number;
         color_name: string;
@@ -691,6 +725,8 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
         legacy_c3: number;
         sell_price: string;
         fixed_price: string | null;
+        scheduled_price: string | null;
+        scheduled_price_date: string | null;
         last_purchase_cost: string;
         avg_cost: string;
         allow_item_discount: number;
@@ -705,6 +741,7 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       nameEn: r.name_en,
       shortName: r.short_name,
       remarks: r.remarks,
+      shelfLocation: r.shelf_location ?? "",
       brand: r.brand,
       minStock: Number(r.min_stock),
       colorName: r.color_name,
@@ -716,6 +753,8 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       legacyC3: Number(r.legacy_c3 ?? 0),
       sellPrice: r.sell_price,
       fixedPrice: r.fixed_price,
+      scheduledPrice: r.scheduled_price ?? null,
+      scheduledPriceDate: r.scheduled_price_date ?? null,
       lastPurchaseCost: r.last_purchase_cost,
       avgCost: r.avg_cost,
       allowItemDiscount: Number(r.allow_item_discount),
@@ -851,7 +890,7 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
 
   // Restore any modified existing products, customers, member_cards, suppliers, or stock balances
   const [curProd] = await conn.query(
-    "SELECT id, barcode, ubc, sell_price, fixed_price, last_purchase_cost, avg_cost, name_zh, name_en, short_name, remarks, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, allow_item_discount, exclude_from_crm_bonus, active FROM products WHERE id <= ?",
+    "SELECT id, barcode, ubc, sell_price, fixed_price, scheduled_price, scheduled_price_date, last_purchase_cost, avg_cost, name_zh, name_en, short_name, remarks, shelf_location, brand, min_stock, color_name, size_name, unit_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, allow_item_discount, exclude_from_crm_bonus, active FROM products WHERE id <= ?",
     [m.products],
   );
   const snapProdMap = new Map(snap.products.map((p) => [p.id, p]));
@@ -861,12 +900,15 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
     ubc: string;
     sell_price: string;
     fixed_price: string | null;
+    scheduled_price: string | null;
+    scheduled_price_date: string | null;
     last_purchase_cost: string;
     avg_cost: string;
     name_zh: string;
     name_en: string;
     short_name: string;
     remarks: string;
+    shelf_location: string;
     brand: string;
     min_stock: number;
     color_name: string;
@@ -887,12 +929,15 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
         orig.ubc !== row.ubc ||
         orig.sellPrice !== row.sell_price ||
         orig.fixedPrice !== row.fixed_price ||
+        orig.scheduledPrice !== row.scheduled_price ||
+        orig.scheduledPriceDate !== row.scheduled_price_date ||
         orig.lastPurchaseCost !== row.last_purchase_cost ||
         orig.avgCost !== row.avg_cost ||
         orig.nameZh !== row.name_zh ||
         orig.nameEn !== row.name_en ||
         orig.shortName !== row.short_name ||
         orig.remarks !== row.remarks ||
+        orig.shelfLocation !== (row.shelf_location ?? "") ||
         orig.brand !== row.brand ||
         orig.minStock !== Number(row.min_stock) ||
         orig.colorName !== row.color_name ||
@@ -907,18 +952,21 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
         orig.active !== Number(row.active))
     ) {
       await conn.query(
-        "UPDATE products SET barcode=?, ubc=?, sell_price=?, fixed_price=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, short_name=?, remarks=?, brand=?, min_stock=?, color_name=?, size_name=?, unit_id=?, legacy_c1=?, legacy_c1s1=?, legacy_c2=?, legacy_c3=?, allow_item_discount=?, exclude_from_crm_bonus=?, active=? WHERE id=?",
+        "UPDATE products SET barcode=?, ubc=?, sell_price=?, fixed_price=?, scheduled_price=?, scheduled_price_date=?, last_purchase_cost=?, avg_cost=?, name_zh=?, name_en=?, short_name=?, remarks=?, shelf_location=?, brand=?, min_stock=?, color_name=?, size_name=?, unit_id=?, legacy_c1=?, legacy_c1s1=?, legacy_c2=?, legacy_c3=?, allow_item_discount=?, exclude_from_crm_bonus=?, active=? WHERE id=?",
         [
           orig.barcode,
           orig.ubc,
           orig.sellPrice,
           orig.fixedPrice,
+          orig.scheduledPrice,
+          orig.scheduledPriceDate,
           orig.lastPurchaseCost,
           orig.avgCost,
           orig.nameZh,
           orig.nameEn,
           orig.shortName,
           orig.remarks,
+          orig.shelfLocation,
           orig.brand,
           orig.minStock,
           orig.colorName,
@@ -1070,11 +1118,23 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
   }
 
   const [curSup] = await conn.query(
-    "SELECT id, legacy_id, name_zh, name_en, phone, active FROM suppliers WHERE id <= ?",
+    "SELECT id, legacy_id, name_zh, name_en, phone, phone2, contact_name, email, address, remarks, active FROM suppliers WHERE id <= ?",
     [m.suppliers],
   );
   const snapSupMap = new Map(snap.suppliers.map((s) => [s.id, s]));
-  for (const row of curSup as Array<{ id: number; legacy_id: string; name_zh: string; name_en: string; phone: string; active: number }>) {
+  for (const row of curSup as Array<{
+    id: number;
+    legacy_id: string;
+    name_zh: string;
+    name_en: string;
+    phone: string;
+    phone2: string;
+    contact_name: string;
+    email: string;
+    address: string;
+    remarks: string;
+    active: number;
+  }>) {
     const orig = snapSupMap.get(row.id);
     if (
       orig &&
@@ -1082,21 +1142,34 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
         orig.nameZh !== row.name_zh ||
         orig.nameEn !== row.name_en ||
         orig.phone !== row.phone ||
+        orig.phone2 !== (row.phone2 ?? "") ||
+        orig.contactName !== (row.contact_name ?? "") ||
+        orig.email !== (row.email ?? "") ||
+        orig.address !== (row.address ?? "") ||
+        orig.remarks !== (row.remarks ?? "") ||
         orig.active !== Number(row.active))
     ) {
-      await conn.query("UPDATE suppliers SET legacy_id=?, name_zh=?, name_en=?, phone=?, active=? WHERE id=?", [
-        orig.legacyId,
-        orig.nameZh,
-        orig.nameEn,
-        orig.phone,
-        orig.active,
-        orig.id,
-      ]);
+      await conn.query(
+        "UPDATE suppliers SET legacy_id=?, name_zh=?, name_en=?, phone=?, phone2=?, contact_name=?, email=?, address=?, remarks=?, active=? WHERE id=?",
+        [
+          orig.legacyId,
+          orig.nameZh,
+          orig.nameEn,
+          orig.phone,
+          orig.phone2,
+          orig.contactName,
+          orig.email,
+          orig.address,
+          orig.remarks,
+          orig.active,
+          orig.id,
+        ],
+      );
     }
   }
 
   const [curCust] = await conn.query(
-    "SELECT id, grade_id, name_zh, name_en, phone, email, points_balance FROM customers WHERE id <= ?",
+    "SELECT id, grade_id, name_zh, name_en, phone, phone2, contact_name, email, district_code, remarks, CAST(demographics AS CHAR) AS demographics, points_balance FROM customers WHERE id <= ?",
     [m.customers],
   );
   const snapCustMap = new Map(snap.customers.map((c) => [c.id, c]));
@@ -1106,7 +1179,12 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
     name_zh: string;
     name_en: string;
     phone: string;
+    phone2: string;
+    contact_name: string;
     email: string;
+    district_code: number;
+    remarks: string;
+    demographics: string | null;
     points_balance: number;
   }>) {
     const orig = snapCustMap.get(row.id);
@@ -1117,11 +1195,29 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
         orig.nameZh !== row.name_zh ||
         orig.nameEn !== row.name_en ||
         orig.phone !== row.phone ||
-        orig.email !== row.email)
+        orig.phone2 !== (row.phone2 ?? "") ||
+        orig.contactName !== (row.contact_name ?? "") ||
+        orig.email !== row.email ||
+        orig.districtCode !== Number(row.district_code ?? 0) ||
+        orig.remarks !== (row.remarks ?? "") ||
+        orig.demographics !== (row.demographics ?? null))
     ) {
       await conn.query(
-        "UPDATE customers SET grade_id=?, name_zh=?, name_en=?, phone=?, email=?, points_balance=? WHERE id=?",
-        [orig.gradeId, orig.nameZh, orig.nameEn, orig.phone, orig.email, orig.pointsBalance, orig.id],
+        "UPDATE customers SET grade_id=?, name_zh=?, name_en=?, phone=?, phone2=?, contact_name=?, email=?, district_code=?, remarks=?, demographics=CAST(? AS JSON), points_balance=? WHERE id=?",
+        [
+          orig.gradeId,
+          orig.nameZh,
+          orig.nameEn,
+          orig.phone,
+          orig.phone2,
+          orig.contactName,
+          orig.email,
+          orig.districtCode,
+          orig.remarks,
+          orig.demographics,
+          orig.pointsBalance,
+          orig.id,
+        ],
       );
     }
   }

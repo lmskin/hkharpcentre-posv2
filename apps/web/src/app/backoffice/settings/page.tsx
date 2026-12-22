@@ -3,7 +3,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AutoSuggestInput, AutoSuggestTextarea } from "@/components/AutoSuggestInput";
 
-type SettingsTab = "receipt" | "shops" | "permissions" | "lookups";
+type SettingsTab = "receipt" | "shops" | "permissions" | "lookups" | "pos_params" | "technical";
+
+interface ErunPosParamsState {
+  billItemRound: string;
+  billTotalRound: string;
+  allowNegStockSelling: boolean;
+  maxChgPriceAmt: number;
+  allowZeroDeposit: boolean;
+  cancelReasonMandatory: boolean;
+  discReasonMandatory: boolean;
+  messageToCustomerZh: string;
+  messageToCustomerEn: string;
+  defaultDeliveryDays: number;
+  defaultDeliveryMode: "deliver" | "pickup";
+  dePrintItemBill: boolean;
+  dePrintShopBills: boolean;
+  retentionDays: number;
+  authorityThresholds: {
+    showCost: number;
+    cancelLine: number;
+    issueInvoice: number;
+    holdBill: number;
+    vdaShowAmt: number;
+    vdaShowCost: number;
+  };
+  discountReasons: Array<{ code: number; labelZh: string; labelEn: string; ratePct: number }>;
+}
+
+interface TechnicalInfoState {
+  tableCount: number;
+  systemTables: Array<{ tableName: string; estRows: number; sizeMb: number }>;
+  transactionTables: Array<{ tableName: string; estRows: number; sizeMb: number }>;
+  totalSizeMb: number;
+  archiveRange: { minDate: string; maxDate: string; totalBills: number };
+  recentLogs: Array<{ id: number; action: string; entityType: string; entityId: string; createdAtIso: string }>;
+  backups: Array<{ name: string; sizeBytes: number; mtimeIso: string }>;
+}
 
 interface ShopItem {
   id: number;
@@ -165,6 +201,13 @@ export default function SettingsBackOfficePage() {
     active: true,
   });
 
+  // Tab 5: eRunMaint POS Params (fmSetup)
+  const [posParams, setPosParams] = useState<ErunPosParamsState | null>(null);
+  const [discReasonsText, setDiscReasonsText] = useState("");
+  // Tab 6: Technical & DB Maintenance
+  const [techInfo, setTechInfo] = useState<TechnicalInfoState | null>(null);
+  const [techBusy, setTechBusy] = useState(false);
+
   const flashAdmin = (text: string, isErr = false) => {
     setAdminMsg(text);
     setAdminErr(isErr);
@@ -252,11 +295,30 @@ export default function SettingsBackOfficePage() {
     if (data.presets) setPresets(data.presets);
   }, []);
 
+  const loadPosParams = useCallback(async () => {
+    const res = await fetch("/api/erun-maint?section=config");
+    const data = (await res.json()) as { posParams?: ErunPosParamsState; error?: string };
+    if (!res.ok || !data.posParams) return flashAdmin(data.error ?? "未能讀取收銀機參數", true);
+    setPosParams(data.posParams);
+    setDiscReasonsText(
+      data.posParams.discountReasons.map((r) => `${r.code}, ${r.labelZh}, ${r.ratePct}`).join("\n"),
+    );
+  }, []);
+
+  const loadTechnical = useCallback(async () => {
+    const res = await fetch("/api/erun-maint?section=technical");
+    const data = (await res.json()) as TechnicalInfoState & { error?: string };
+    if (!res.ok) return flashAdmin(data.error ?? "未能讀取資料庫維護資訊", true);
+    setTechInfo(data);
+  }, []);
+
   useEffect(() => {
     if (tab === "shops") void loadShops();
     if (tab === "permissions") void loadPermissions();
     if (tab === "lookups") void loadLookups();
-  }, [tab, loadShops, loadPermissions, loadLookups]);
+    if (tab === "pos_params") void loadPosParams();
+    if (tab === "technical") void loadTechnical();
+  }, [tab, loadShops, loadPermissions, loadLookups, loadPosParams, loadTechnical]);
 
   async function saveBankInstructions(e: React.FormEvent) {
     e.preventDefault();
@@ -357,6 +419,8 @@ export default function SettingsBackOfficePage() {
               ["shops", "2. 分店與終端 (10802)"],
               ["permissions", "3. 權限矩陣 (12001/12005)"],
               ["lookups", "4. 主檔與 CRM 規則 (12006)"],
+              ["pos_params", "5. 收銀機參數 (fmSetup)"],
+              ["technical", "6. 技術與維護 (Technical)"],
             ] as Array<[SettingsTab, string]>
           ).map(([k, lbl]) => (
             <button
@@ -975,6 +1039,275 @@ export default function SettingsBackOfficePage() {
               ))}
             </div>
           </section>
+        </div>
+      ) : null}
+
+      {/* Tab 5: eRunMaint POS Parameters (fmSetup) */}
+      {tab === "pos_params" && posParams ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const parsedReasons = discReasonsText
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, idx) => {
+                const parts = line.split(",").map((s) => s.trim());
+                const code = Number(parts[0]);
+                const labelZh = parts[1] || parts[0] || `Reason ${idx + 1}`;
+                const ratePct = Math.min(100, Math.max(0, Number(parts[2] ?? 0) || 0));
+                return { code: Number.isFinite(code) ? code : idx, labelZh, labelEn: labelZh, ratePct };
+              });
+            void fetch("/api/erun-maint", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "save_pos_params",
+                posParams: { ...posParams, discountReasons: parsedReasons },
+              }),
+            }).then(async (res) => {
+              const data = (await res.json()) as { error?: string };
+              if (!res.ok) return flashAdmin(data.error ?? "儲存參數失敗 (需 L5 Admin)", true);
+              flashAdmin("已儲存收銀機參數與折扣原因預設 (eRunMaint fmSetup)");
+              await loadPosParams();
+            });
+          }}
+          className="grid gap-5 lg:grid-cols-12 text-xs"
+        >
+          <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-6">
+            <h2 className="text-sm font-bold text-slate-900">收銀機運作參數 (CustomerData / LocalData)</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="font-medium text-slate-600">單項湊整 (BillItemRound)</span>
+                <input value={posParams.billItemRound} onChange={(e) => setPosParams((p) => (p ? { ...p, billItemRound: e.target.value } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">總額湊整 (BillTotalRound)</span>
+                <input value={posParams.billTotalRound} onChange={(e) => setPosParams((p) => (p ? { ...p, billTotalRound: e.target.value } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">最大改價上限 HK$ (MaxChgPriceAmt)</span>
+                <input type="number" value={posParams.maxChgPriceAmt} onChange={(e) => setPosParams((p) => (p ? { ...p, maxChgPriceAmt: Number(e.target.value || 0) } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">資料保留天數 (RetentionDays)</span>
+                <input type="number" min={7} value={posParams.retentionDays} onChange={(e) => setPosParams((p) => (p ? { ...p, retentionDays: Number(e.target.value || 120) } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">預設送貨日數 (DeliveryDefault)</span>
+                <input type="number" min={0} value={posParams.defaultDeliveryDays} onChange={(e) => setPosParams((p) => (p ? { ...p, defaultDeliveryDays: Number(e.target.value || 0) } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">預設取貨方式</span>
+                <select value={posParams.defaultDeliveryMode} onChange={(e) => setPosParams((p) => (p ? { ...p, defaultDeliveryMode: e.target.value as "deliver" | "pickup" } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5">
+                  <option value="deliver">送貨 (Deliver)</option>
+                  <option value="pickup">門市自取 (Pickup)</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.allowNegStockSelling} onChange={(e) => setPosParams((p) => (p ? { ...p, allowNegStockSelling: e.target.checked } : p))} />允許負庫存銷售</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.allowZeroDeposit} onChange={(e) => setPosParams((p) => (p ? { ...p, allowZeroDeposit: e.target.checked } : p))} />允許零訂金落單</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.cancelReasonMandatory} onChange={(e) => setPosParams((p) => (p ? { ...p, cancelReasonMandatory: e.target.checked } : p))} />取消單必須填寫原因</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.discReasonMandatory} onChange={(e) => setPosParams((p) => (p ? { ...p, discReasonMandatory: e.target.checked } : p))} />折扣必須填寫原因</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.dePrintItemBill} onChange={(e) => setPosParams((p) => (p ? { ...p, dePrintItemBill: e.target.checked } : p))} />日結自動印項飛</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={posParams.dePrintShopBills} onChange={(e) => setPosParams((p) => (p ? { ...p, dePrintShopBills: e.target.checked } : p))} />日結自動印全舖報表</label>
+            </div>
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <label className="block">
+                <span className="font-medium text-slate-600">收據底部訊息 (中文 MessageToCustomer)</span>
+                <input value={posParams.messageToCustomerZh} onChange={(e) => setPosParams((p) => (p ? { ...p, messageToCustomerZh: e.target.value } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5" />
+              </label>
+              <label className="block">
+                <span className="font-medium text-slate-600">Receipt Footer Message (EN)</span>
+                <input value={posParams.messageToCustomerEn} onChange={(e) => setPosParams((p) => (p ? { ...p, messageToCustomerEn: e.target.value } : p))} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5" />
+              </label>
+            </div>
+          </section>
+
+          <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-6">
+            <h2 className="text-sm font-bold text-slate-900">權限門檻 (AuthoritySetup) &amp; 折扣原因 (DiscountReason)</h2>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  ["showCost", "查看成本 (L)"],
+                  ["cancelLine", "取消項目 (L)"],
+                  ["issueInvoice", "開立發票 (L)"],
+                  ["holdBill", "暫停/留單 (L)"],
+                  ["vdaShowAmt", "統計金額 (L)"],
+                  ["vdaShowCost", "統計成本 (L)"],
+                ] as Array<[keyof ErunPosParamsState["authorityThresholds"], string]>
+              ).map(([k, lbl]) => (
+                <label key={k} className="block">
+                  <span className="text-[11px] font-medium text-slate-600">{lbl}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={posParams.authorityThresholds[k]}
+                    onChange={(e) => {
+                      const val = Math.min(5, Math.max(1, Number(e.target.value || 1)));
+                      setPosParams((p) =>
+                        p ? { ...p, authorityThresholds: { ...p.authorityThresholds, [k]: val } } : p,
+                      );
+                    }}
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 font-mono"
+                  />
+                </label>
+              ))}
+            </div>
+            <div>
+              <label className="block font-medium text-slate-600">
+                折扣原因預設清單 (每行格式：編號, 標籤, 折扣%)
+              </label>
+              <textarea
+                rows={7}
+                value={discReasonsText}
+                onChange={(e) => setDiscReasonsText(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+              />
+            </div>
+            <button type="submit" className="w-full rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800">
+              儲存收銀機參數 (L5 Admin)
+            </button>
+          </section>
+        </form>
+      ) : null}
+
+      {/* Tab 6: Technical & DB Maintenance (KY=29, KY=80, KY=83, fmmaintenance) */}
+      {tab === "technical" ? (
+        <div className="space-y-4 text-xs">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">技術與資料庫維護 (eRunMaint Technical / fmmaintenance)</h2>
+              {techInfo ? (
+                <p className="mt-0.5 text-slate-500">
+                  共 {techInfo.tableCount} 個資料表 · 總容量 {techInfo.totalSizeMb} MB · 歷史單據範圍：{techInfo.archiveRange.minDate || "-"} 至 {techInfo.archiveRange.maxDate || "-"} ({techInfo.archiveRange.totalBills.toLocaleString()} 筆單據)
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={techBusy}
+                onClick={() => {
+                  setTechBusy(true);
+                  void fetch("/api/erun-maint", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "recalculate_costs" }),
+                  })
+                    .then(async (r) => {
+                      const d = (await r.json()) as { scannedProducts?: number; updatedProducts?: number; error?: string };
+                      if (!r.ok) return flashAdmin(d.error ?? "運算平均成本失敗 (需 L5 Admin)", true);
+                      flashAdmin(`已完成運算平均成本 (KY=83)：掃描 ${d.scannedProducts ?? 0} 項，更新 ${d.updatedProducts ?? 0} 項`);
+                      await loadTechnical();
+                    })
+                    .finally(() => setTechBusy(false));
+                }}
+                className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+              >
+                運算平均成本 (KY=83)
+              </button>
+              <button
+                type="button"
+                disabled={techBusy}
+                onClick={() => {
+                  setTechBusy(true);
+                  void fetch("/api/erun-maint", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "reload_interim_tables" }),
+                  })
+                    .then(async (r) => {
+                      const d = (await r.json()) as { hourlyRowsSynced?: number; stockBalancesEnsured?: number; error?: string };
+                      if (!r.ok) return flashAdmin(d.error ?? "更新中間檔失敗 (需 L5 Admin)", true);
+                      flashAdmin(`已更新中間檔 (KY=80)：同步時報 ${d.hourlyRowsSynced ?? 0} 列，補齊庫存檔 ${d.stockBalancesEnsured ?? 0} 項`);
+                      await loadTechnical();
+                    })
+                    .finally(() => setTechBusy(false));
+                }}
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40"
+              >
+                更新中間檔 (KY=80)
+              </button>
+              <button
+                type="button"
+                disabled={techBusy}
+                onClick={() => {
+                  setTechBusy(true);
+                  void fetch("/api/erun-maint", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "trigger_backup" }),
+                  })
+                    .then(async (r) => {
+                      const d = (await r.json()) as { output?: string; error?: string };
+                      if (!r.ok) return flashAdmin(d.error ?? "備份失敗 (需 L5 Admin)", true);
+                      flashAdmin(`備份完成 (KY=29)：${d.output ?? "OK"}`);
+                      await loadTechnical();
+                    })
+                    .finally(() => setTechBusy(false));
+                }}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+              >
+                立即執行資料庫備份 (KY=29)
+              </button>
+            </div>
+          </section>
+
+          {techInfo ? (
+            <div className="grid gap-5 lg:grid-cols-12">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4">
+                <h3 className="mb-2 text-sm font-bold text-slate-900">系統資料表 (GS · {techInfo.systemTables.length})</h3>
+                <div className="max-h-72 overflow-auto">
+                  <table className="w-full text-left">
+                    <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1">Table</th><th className="py-1 text-right">Rows</th><th className="py-1 text-right">MB</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                      {techInfo.systemTables.map((t) => (
+                        <tr key={t.tableName}><td className="py-1">{t.tableName}</td><td className="py-1 text-right">{t.estRows.toLocaleString()}</td><td className="py-1 text-right">{t.sizeMb.toFixed(3)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4">
+                <h3 className="mb-2 text-sm font-bold text-slate-900">交易資料表 (GX · {techInfo.transactionTables.length})</h3>
+                <div className="max-h-72 overflow-auto">
+                  <table className="w-full text-left">
+                    <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1">Table</th><th className="py-1 text-right">Rows</th><th className="py-1 text-right">MB</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                      {techInfo.transactionTables.map((t) => (
+                        <tr key={t.tableName}><td className="py-1">{t.tableName}</td><td className="py-1 text-right">{t.estRows.toLocaleString()}</td><td className="py-1 text-right">{t.sizeMb.toFixed(3)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4">
+                <h3 className="mb-2 text-sm font-bold text-slate-900">最近備份檔案 (`C:\eRun\Support\mysql`)</h3>
+                <div className="max-h-40 overflow-auto">
+                  <table className="w-full text-left">
+                    <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                      {techInfo.backups.map((b) => (
+                        <tr key={b.name}><td className="truncate py-1 pr-2">{b.name}</td><td className="whitespace-nowrap py-1 text-right">{(b.sizeBytes / 1024 / 1024).toFixed(2)} MB</td></tr>
+                      ))}
+                      {techInfo.backups.length === 0 ? <tr><td className="py-4 text-center text-slate-400">尚未找到備份檔</td></tr> : null}
+                    </tbody>
+                  </table>
+                </div>
+                <h3 className="mt-3 mb-1 text-sm font-bold text-slate-900">最近操作日誌 (`audit_logs`)</h3>
+                <div className="max-h-32 overflow-auto space-y-1 text-[11px]">
+                  {techInfo.recentLogs.map((l) => (
+                    <div key={l.id} className="flex justify-between border-b border-slate-100 pb-0.5 font-mono">
+                      <span className="truncate">{l.action} · {l.entityType}({l.entityId})</span>
+                      <span className="ml-2 shrink-0 text-slate-400">{l.createdAtIso.slice(5, 16).replace("T", " ")}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

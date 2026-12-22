@@ -2153,4 +2153,59 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByRole("button", { name: "未盤點設為 0" })).toBeVisible();
     await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
   });
+
+  test("UI eRunMaint full parity: promotions, products bulk/scheduled, suppliers, customers CRM, settings tabs 5-6 & allstat favorites", async ({ page }) => {
+    // 1. /backoffice/promotions
+    await page.goto("/backoffice/promotions");
+    await expect(page.getByText(/折扣公式 & 優惠券管理/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+    await page.getByRole("button", { name: /2\. 優惠券管理/ }).click();
+    await expect(page.getByText(/優惠券清單/)).toBeVisible();
+
+    // 2. /backoffice/products eRunMaint fields & Excel actions
+    await page.goto("/backoffice/products");
+    await expect(page.getByText("貨架位置 (LOC)")).toBeVisible();
+    await expect(page.getByText("預設新售價 (NSEP)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "設為明日" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "匯出全部貨品 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "下載貨品範本 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "匯入貨品 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "套用已到期新售價" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "分類批量調價 (新價明日生效)" })).toBeVisible();
+
+    // 3. /backoffice/suppliers extended columns & Excel actions
+    await page.goto("/backoffice/suppliers");
+    await expect(page.getByRole("button", { name: "匯出供應商 Excel" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "匯入供應商 Excel" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: /Contact \(MC\)/ })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: /Tel 2 \/ Fax/ })).toBeVisible();
+
+    // 4. /backoffice/customers extended fields, SCPartyDetail & RWCards
+    await page.goto("/backoffice/customers");
+    await expect(page.getByRole("button", { name: "匯出會員 Excel" })).toBeVisible();
+    await expect(page.getByLabel("District")).toBeVisible();
+    await page.locator("tbody tr").first().click();
+    await expect(page.getByText("消費統計摘要 (SCPartyDetail)")).toBeVisible();
+    await expect(page.getByText("會員多卡管理 (RWCards)")).toBeVisible();
+
+    // 5. /backoffice/settings Tabs 5 & 6
+    await page.goto("/backoffice/settings");
+    await expect(page.locator('form[data-loaded="true"]')).toBeVisible();
+    await page.getByRole("button", { name: /5\. 收銀機參數/ }).click();
+    await expect(page.getByText(/快速折扣原因|收銀機參數/)).toBeVisible();
+    await page.getByRole("button", { name: /6\. 技術與維護/ }).click();
+    await expect(page.getByRole("button", { name: "運算平均成本 (KY=83)" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "更新中間檔 (KY=80)" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "立即執行資料庫備份 (KY=29)" })).toBeVisible();
+
+    // 6. /backoffice/reports 萬用銷售統計 new dimensions & zero CSV buttons
+    await page.goto("/backoffice/reports");
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+    await page.getByRole("button", { name: /萬用銷售統計/ }).click();
+    await expect(page.getByRole("button", { name: "儲存至我的最愛" })).toBeVisible();
+    const grpSelect = page.locator("select").filter({ hasText: "作曲家" }).first();
+    await expect(grpSelect).toBeVisible();
+    await grpSelect.selectOption("c2");
+    await expect(page.getByRole("button", { name: /CSV/i })).toHaveCount(0);
+  });
 });

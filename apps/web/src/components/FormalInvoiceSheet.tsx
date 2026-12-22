@@ -4,6 +4,7 @@ import {
   type InvoiceCurrency,
   type ReceiptDetail,
 } from "@/components/ReceiptPreview";
+import { resolveReceiptTemplate } from "@/lib/receipt-template";
 
 const TENDER_LABELS_EN: Record<string, string> = {
   CASH: "Cash",
@@ -74,6 +75,7 @@ export function FormalInvoiceSheet({
   showCustomerAddress?: boolean;
 }) {
   const { bill, lines, payments } = detail;
+  const tpl = resolveReceiptTemplate(detail.settings);
   const curMeta = INVOICE_CURRENCY_META[currency];
   const isA5 = paperSize === "a5";
 
@@ -158,13 +160,9 @@ export function FormalInvoiceSheet({
         <div className="flex items-start justify-between gap-4">
           <HarpCentreLogo variant="invoice" />
           <div className={`text-right leading-[1.35] text-black ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
-            {(() => {
-              const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
-              const addrLines = rt.addressLines
-                ? rt.addressLines.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-                : ["2016,2/F", "United Center", "95 Queensway, Admiralty", "Hong Kong"];
-              return addrLines.map((line, i) => <div key={i}>{line}</div>);
-            })()}
+            {tpl.addressLines.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
           </div>
         </div>
 
@@ -414,73 +412,49 @@ export function FormalInvoiceSheet({
           </div>
         </div>
 
-        {(() => {
-          const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
-          const bankName = rt.bankName?.trim() || "Hang Seng Bank LTD";
-          const bankAddress = rt.bankAddress?.trim() || "Head Office. 83 Des Voeux RoadCentral. H.K.";
-          const swiftCode = rt.swiftCode?.trim() || "HASE HKHH";
-          const bankCode = rt.bankCode?.trim() || "024";
-          const beneficiaryName = rt.beneficiaryName?.trim() || "Hong Kong Harp Centre Ltd.";
-          const beneficiaryAcct = rt.beneficiaryAcct?.trim() || "395-417017-883";
-          const termsLines = rt.termsLines
-            ? rt.termsLines.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-            : [
-                "In case of disputes, Hong Kong Harp Centre reserves the right to make the final decision.",
-                "All payment non-refundable",
-                "Full payment must settled before delivery",
-              ];
-          const website = rt.website?.trim() || "www.hkHarpCentre.com";
-          const email = rt.email?.trim() || "HongKongHarpCentre@gmail.com";
-          const tel = rt.tel?.trim() || "25293039";
-          const whatsapp = rt.whatsapp?.trim() || "9438 9605";
-          return (
-            <>
-              {/* Bank Details */}
-              <div
-                className={`mt-7 space-y-1 text-black ${
-                  isA5 ? "text-[7.5pt] leading-[1.3]" : "text-[8.5pt] leading-[1.35]"
-                }`}
-              >
-                <div>Bank Name: {bankName}</div>
-                <div>Bank Address: {bankAddress}</div>
-                <div>Swift Code: {swiftCode}</div>
-                <div>Bank Code: {bankCode}</div>
-                <div>Beneficiary A/C Name: {beneficiaryName}</div>
-                <div>Beneficiary A/C No.: {beneficiaryAcct}</div>
-              </div>
+        {/* Bank Details */}
+        <div
+          className={`mt-7 space-y-1 text-black ${
+            isA5 ? "text-[7.5pt] leading-[1.3]" : "text-[8.5pt] leading-[1.35]"
+          }`}
+        >
+          <div>Bank Name: {tpl.bankName}</div>
+          <div>Bank Address: {tpl.bankAddress}</div>
+          <div>Swift Code: {tpl.swiftCode}</div>
+          <div>Bank Code: {tpl.bankCode}</div>
+          <div>Beneficiary A/C Name: {tpl.beneficiaryName}</div>
+          <div>Beneficiary A/C No.: {tpl.beneficiaryAcct}</div>
+        </div>
 
-              {/* Terms & Staff */}
-              <div
-                className={`mt-3 flex items-start justify-between gap-4 text-black ${
-                  isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
-                }`}
-              >
-                <div>
-                  {termsLines.map((line, i) => (
-                    <div key={i} className={i === 0 ? "" : "pl-11"}>
-                      {i === 0 ? `Terms: ${line}` : line}
-                    </div>
-                  ))}
-                </div>
-                <div className="flex shrink-0 items-baseline gap-8 whitespace-nowrap pt-2">
-                  <span>Staff:</span>
-                  <span className="min-w-[60px] text-left">{staffName}</span>
-                </div>
+        {/* Terms & Staff */}
+        <div
+          className={`mt-3 flex items-start justify-between gap-4 text-black ${
+            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+          }`}
+        >
+          <div>
+            {tpl.termsLines.map((line, i) => (
+              <div key={i} className={i === 0 ? "" : "pl-11"}>
+                {i === 0 ? `Terms: ${line}` : line}
               </div>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-baseline gap-8 whitespace-nowrap pt-2">
+            <span>Staff:</span>
+            <span className="min-w-[60px] text-left">{staffName}</span>
+          </div>
+        </div>
 
-              {/* Centered Contact Footer */}
-              <div
-                className={`mt-3 text-center text-black ${
-                  isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
-                }`}
-              >
-                <div>{website}</div>
-                <div>{email}</div>
-                <div>Tel: {tel}&nbsp;&nbsp;&nbsp;Whatsapp: {whatsapp}</div>
-              </div>
-            </>
-          );
-        })()}
+        {/* Centered Contact Footer */}
+        <div
+          className={`mt-3 text-center text-black ${
+            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+          }`}
+        >
+          <div>{tpl.website}</div>
+          <div>{tpl.email}</div>
+          <div>Tel: {tpl.tel}&nbsp;&nbsp;&nbsp;Whatsapp: {tpl.whatsapp}</div>
+        </div>
       </div>
     </div>
   );

@@ -4,90 +4,46 @@
  * LegacyIcons — faithful SVG icons & brand graphics recreating eRun POSGV3.3 (POS330G.exe).
  */
 
+export const OFFICIAL_LOGO_SRC = "/images/logo_square.png";
+
 export function HarpCentreLogo({
   compact = false,
   showHotline = false,
   variant,
+  testId,
 }: {
   compact?: boolean;
   showHotline?: boolean;
   variant?: "default" | "compact" | "invoice";
+  testId?: string;
 }) {
   if (variant === "invoice") {
+    const resolvedTestId = testId === undefined ? "invoice-harp-logo" : testId || undefined;
     return (
       <div
-        data-testid="invoice-harp-logo"
-        className="relative flex shrink-0 items-center overflow-hidden select-none text-black"
+        data-testid={resolvedTestId}
+        className="relative flex shrink-0 items-center justify-center overflow-hidden select-none bg-white"
         style={{ width: "5cm", height: "3cm" }}
       >
-        <svg
-          className="h-full w-auto shrink-0"
-          viewBox="0 0 92 120"
-          aria-hidden="true"
-          style={{ height: "3cm", width: "2.3cm" }}
-        >
-          {/* Calligraphic Y-harp outer loop and sweeping stem */}
-          <path
-            d="M12 12 C20 6, 30 14, 34 28 C37 39, 39 50, 41 60 C52 44, 64 26, 77 10 C82 4, 86 6, 84 12 C74 34, 59 57, 44 76 C35 90, 26 104, 15 115 C22 100, 30 85, 34 70 C36 58, 33 44, 28 31 C24 21, 18 17, 13 21 C9 24, 10 31, 13 36 C7 31, 5 18, 12 12 Z"
-            fill="#222"
-          />
-          {/* Inner hairline ribbon loop */}
-          <path
-            d="M16 15 C23 14, 29 24, 32 37 C35 49, 37 60, 36 70 C32 84, 24 98, 16 112"
-            fill="none"
-            stroke="#555"
-            strokeWidth="1.2"
-          />
-          <path
-            d="M20 19 C26 23, 30 34, 33 46"
-            fill="none"
-            stroke="#666"
-            strokeWidth="0.9"
-          />
-          <path
-            d="M80 11 C67 31, 54 52, 41 72"
-            fill="none"
-            stroke="#fff"
-            strokeWidth="1.1"
-            opacity="0.7"
-          />
-        </svg>
-        <div
-          className="-ml-[0.55cm] mt-[0.55cm] flex flex-col justify-center text-left leading-none"
-          style={{ fontFamily: "'Times New Roman', Georgia, serif" }}
-        >
-          <div className="text-[7pt] tracking-[0.06em] text-[#444]">HONG KONG</div>
-          <div className="mt-0.5 whitespace-nowrap text-[#222]">
-            <span className="text-[12.5pt] font-normal tracking-[0.01em]">H</span>
-            <span className="text-[9.5pt] font-normal tracking-[0.02em]">ARP </span>
-            <span className="text-[12.5pt] font-normal tracking-[0.01em]">C</span>
-            <span className="text-[9.5pt] font-normal tracking-[0.02em]">ENTRE</span>
-          </div>
-        </div>
+        <img
+          src={OFFICIAL_LOGO_SRC}
+          alt="Hong Kong Harp Centre"
+          className="shrink-0 object-contain"
+          style={{ width: "6cm", height: "6cm", maxWidth: "none" }}
+        />
       </div>
     );
   }
 
   if (variant === "compact" || compact) {
     return (
-      <div className="flex flex-col items-center justify-center text-black">
-        <div className="flex items-center gap-1">
-          <svg className="h-9 w-9" viewBox="0 0 80 100" aria-hidden="true">
-            <path
-              d="M22 10 C32 22, 42 36, 48 34 C54 32, 60 20, 62 12 C60 30, 56 44, 48 52 C38 62, 26 76, 14 90 C24 72, 34 56, 36 42 C38 28, 28 18, 16 12 Z"
-              fill="#111"
-            />
-            <path
-              d="M24 14 C34 26, 42 40, 40 52 C37 64, 24 78, 12 92"
-              fill="none"
-              stroke="#111"
-              strokeWidth="2.5"
-            />
-          </svg>
-          <div className="text-left leading-none">
-            <div className="text-[7px] tracking-[0.22em] text-[#555]">HONG KONG</div>
-            <div className="font-serif text-[10px] tracking-[0.1em] text-[#444]">HARP CENTRE</div>
-          </div>
+      <div className="flex flex-col items-center justify-center">
+        <div className="flex h-[58px] w-[140px] items-center justify-center overflow-hidden bg-white">
+          <img
+            src={OFFICIAL_LOGO_SRC}
+            alt="Hong Kong Harp Centre"
+            className="h-[118px] w-[118px] max-w-none shrink-0 object-contain"
+          />
         </div>
       </div>
     );
@@ -95,31 +51,12 @@ export function HarpCentreLogo({
 
   return (
     <div className="flex flex-col items-center justify-center select-none text-black">
-      <div className="flex items-center gap-3">
-        <svg className="h-36 w-28 shrink-0" viewBox="0 0 110 140" aria-hidden="true">
-          <path
-            d="M20 12 C34 28, 48 48, 60 44 C72 40, 84 22, 92 10 C86 38, 76 62, 60 76 C44 90, 26 112, 12 130 C28 104, 42 82, 44 60 C46 40, 32 24, 14 14 Z"
-            fill="#141414"
-          />
-          <path
-            d="M26 18 C38 34, 48 52, 46 68 C43 86, 26 106, 10 128"
-            fill="none"
-            stroke="#141414"
-            strokeWidth="3.2"
-          />
-          <path
-            d="M34 26 C44 40, 52 54, 52 68"
-            fill="none"
-            stroke="#141414"
-            strokeWidth="1.6"
-          />
-        </svg>
-        <div className="text-left">
-          <div className="text-[14px] tracking-[0.22em] text-[#222]">HONG KONG</div>
-          <div className="font-serif text-[26px] tracking-[0.14em] text-[#111] leading-tight">
-            HARP CENTRE
-          </div>
-        </div>
+      <div className="flex h-[150px] w-[280px] items-center justify-center overflow-hidden bg-white">
+        <img
+          src={OFFICIAL_LOGO_SRC}
+          alt="Hong Kong Harp Centre"
+          className="h-[290px] w-[290px] max-w-none shrink-0 object-contain"
+        />
       </div>
       {showHotline ? (
         <div className="mt-4 text-center text-[#111]">

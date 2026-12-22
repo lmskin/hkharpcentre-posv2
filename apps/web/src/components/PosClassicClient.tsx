@@ -2869,6 +2869,9 @@ export function PosClassicClient({
           <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/staff")}>
             職員管理
           </button>
+          <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/promotions")}>
+            折扣公式 / 優惠券
+          </button>
           <button type="button" className={panelBtn} onClick={() => router.push("/backoffice/work")}>
             BOS 工作
           </button>

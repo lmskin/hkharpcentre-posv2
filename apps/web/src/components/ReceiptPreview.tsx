@@ -1,5 +1,6 @@
 import { formatHkd } from "@hkharp/domain/money";
 import { HarpCentreLogo } from "@/components/LegacyIcons";
+import { resolveReceiptTemplate } from "@/lib/receipt-template";
 
 export const INVOICE_CURRENCIES = ["HK", "RMB", "USD"] as const;
 export type InvoiceCurrency = (typeof INVOICE_CURRENCIES)[number];
@@ -149,6 +150,7 @@ export function ReceiptPreview({
   printPaperSize?: "auto" | "a4" | "a5" | "thermal80";
 }) {
   const { bill } = detail;
+  const tpl = resolveReceiptTemplate(detail.settings);
   const isEn = lang === "EN";
   const curMeta = INVOICE_CURRENCY_META[currency];
   const formatCurSub = (amount: number) =>
@@ -190,8 +192,13 @@ export function ReceiptPreview({
       style={{ fontFamily: "'Times New Roman', 'PMingLiU', serif" }}
     >
       <div className="pos-print-header">
-        <div className="flex flex-col items-start">
-          <HarpCentreLogo compact={!fluid} />
+        <div className="flex items-start justify-between gap-2">
+          <HarpCentreLogo variant={fluid ? "invoice" : "compact"} testId="" />
+          <div className={`text-right leading-tight text-black ${fluid ? "text-[10px]" : "text-[8.5px]"}`}>
+            {tpl.addressLines.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
         </div>
         <div className={`pos-print-title mt-1 text-right font-serif leading-none ${fluid ? "text-[26px]" : "text-[20px]"}`}>
           {deliveryNoteMode ? "Delivery Note" : docTitle}
@@ -377,40 +384,35 @@ export function ReceiptPreview({
       ) : null}
 
       <div className="my-2 border-t border-black" />
-      {(() => {
-        const rt = (detail.settings?.receipt_template ?? {}) as Record<string, string | undefined>;
-        const bankName = rt.bankName?.trim() || "Hang Seng Bank LTD";
-        const bankAddress = rt.bankAddress?.trim() || "Head Office. 83 Des Voeux RoadCentral. H.K.";
-        const swiftCode = rt.swiftCode?.trim() || "HASE HKHH";
-        const bankCode = rt.bankCode?.trim() || "024";
-        const beneficiaryName = rt.beneficiaryName?.trim() || "Hong Kong Harp Centre Ltd.";
-        const beneficiaryAcct = rt.beneficiaryAcct?.trim() || "395-417017-883";
-        const tel = rt.tel?.trim() || "25293039";
-        const whatsapp = rt.whatsapp?.trim() || "9438 9605";
-        return (
-          <div className="text-[9.5px] leading-snug">
-            <div>Bank Name: {bankName}</div>
-            <div>Bank Address: {bankAddress}</div>
-            <div>Swift Code: {swiftCode}</div>
-            <div>Bank Code: {bankCode}</div>
-            <div>Beneficiary A/C Name: {beneficiaryName}</div>
-            <div>Beneficiary A/C No.: {beneficiaryAcct}</div>
-            <div className="mt-1 text-center text-[9.5px]">
-              Tel: {tel} · Whatsapp: {whatsapp}
-            </div>
-            <div className="mt-0.5 text-center text-[10px]">
-              {isEn ? "Thank you for your purchase" : "歡迎再次光臨 · Thank you for your purchase"}
-            </div>
-            <div
-              className="pos-print-barcode mt-2 h-10 w-full"
-              style={{
-                background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
-              }}
-            />
-            <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+      <div className="text-[9.5px] leading-snug">
+        <div>Bank Name: {tpl.bankName}</div>
+        <div>Bank Address: {tpl.bankAddress}</div>
+        <div>Swift Code: {tpl.swiftCode}</div>
+        <div>Bank Code: {tpl.bankCode}</div>
+        <div>Beneficiary A/C Name: {tpl.beneficiaryName}</div>
+        <div>Beneficiary A/C No.: {tpl.beneficiaryAcct}</div>
+        {tpl.termsLines.length > 0 ? (
+          <div className="mt-1 space-y-0.5 text-[8.5px] leading-tight">
+            {tpl.termsLines.map((line, i) => (
+              <div key={i}>{i === 0 ? `Terms: ${line}` : line}</div>
+            ))}
           </div>
-        );
-      })()}
+        ) : null}
+        <div className="mt-1 text-center text-[9px] leading-tight">
+          <div>{tpl.website} · {tpl.email}</div>
+          <div>Tel: {tpl.tel} · Whatsapp: {tpl.whatsapp}</div>
+        </div>
+        <div className="mt-0.5 text-center text-[10px]">
+          {isEn ? tpl.messageToCustomerEn : `${tpl.messageToCustomerZh} · ${tpl.messageToCustomerEn}`}
+        </div>
+        <div
+          className="pos-print-barcode mt-2 h-10 w-full"
+          style={{
+            background: "repeating-linear-gradient(90deg,#000 0,#000 2px,#fff 2px,#fff 4px,#000 4px,#000 5px,#fff 5px,#fff 8px)",
+          }}
+        />
+        <div className="mt-1 text-center font-mono tracking-[0.22em]">{bill.invoiceNo}</div>
+      </div>
       </div>
     </div>
   );

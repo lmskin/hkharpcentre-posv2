@@ -104,6 +104,25 @@ async function main() {
       },
       {
         shopId: 0,
+        key: "receipt_template",
+        value: {
+          bankName: "Hang Seng Bank LTD",
+          bankAddress: "Head Office. 83 Des Voeux RoadCentral. H.K.",
+          swiftCode: "HASE HKHH",
+          bankCode: "024",
+          beneficiaryName: "Hong Kong Harp Centre Ltd.",
+          beneficiaryAcct: "395-417017-883",
+          tel: "25293039",
+          whatsapp: "9438 9605",
+          addressLines: "2016,2/F\nUnited Center\n95 Queensway, Admiralty\nHong Kong",
+          termsLines:
+            "In case of disputes, Hong Kong Harp Centre reserves the right to make the final decision.\nAll payment non-refundable\nFull payment must settled before delivery",
+          website: "www.hkHarpCentre.com",
+          email: "HongKongHarpCentre@gmail.com",
+        },
+      },
+      {
+        shopId: 0,
         key: "invoice_payment_instructions",
         value: {
           payeeName: "Hong Kong Harp Centre Limited",

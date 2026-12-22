@@ -9,6 +9,11 @@ const UpsertSupplierSchema = z.object({
   nameZh: z.string().trim().min(1).max(160),
   nameEn: z.string().trim().max(160).optional(),
   phone: z.string().trim().max(40).optional(),
+  phone2: z.string().trim().max(40).optional(),
+  contactName: z.string().trim().max(120).optional(),
+  email: z.string().trim().max(160).optional(),
+  address: z.string().trim().max(300).optional(),
+  remarks: z.string().trim().max(300).optional(),
   active: z.boolean().optional(),
 });
 

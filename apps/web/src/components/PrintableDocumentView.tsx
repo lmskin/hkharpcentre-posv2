@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { FormalInvoiceSheet } from "@/components/FormalInvoiceSheet";
+import { HarpCentreLogo } from "@/components/LegacyIcons";
 import {
   INVOICE_CURRENCIES,
   ReceiptPreview,
@@ -12,6 +13,7 @@ import {
   type ReceiptDetail,
 } from "@/components/ReceiptPreview";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
+import { resolveReceiptTemplate } from "@/lib/receipt-template";
 
 const INVOICE_TITLES = [
   "Invoice",
@@ -30,6 +32,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
   const [showCustomerAddress, setShowCustomerAddress] = useState(false);
   const [showDeliveryDlg, setShowDeliveryDlg] = useState(false);
   const { bill, lines } = detail;
+  const tpl = resolveReceiptTemplate(detail.settings);
   const dlyDate = bill.delivery?.scheduledDate || bill.businessDate;
   const dlyPhone = bill.delivery?.recipientPhone || bill.customer?.phone || "";
   const dlyAddress = bill.delivery?.deliveryAddress || bill.customer?.address || "";
@@ -163,8 +166,16 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           className="mx-auto flex w-[148mm] min-h-[210mm] flex-col border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:min-h-[191mm] print:w-full print:max-w-none print:border-0 print:p-0"
           style={{ fontFamily: "'Times New Roman', serif" }}
         >
-          <div className="text-center text-[24pt] font-normal leading-tight">Delivery Note</div>
-          <div className="mt-4 flex justify-end text-[10pt]">
+          <div className="flex items-start justify-between gap-4">
+            <HarpCentreLogo variant="invoice" testId="delivery-harp-logo" />
+            <div className="text-right text-[8pt] leading-[1.35] text-black">
+              {tpl.addressLines.map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          </div>
+          <div className="mt-1 text-center text-[22pt] font-normal leading-tight">Delivery Note</div>
+          <div className="mt-3 flex justify-end text-[10pt]">
             <div className="space-y-0.5">
               <div><span className="inline-block w-20 font-bold">Bill No.:</span>{bill.invoiceNo}</div>
               <div><span className="inline-block w-20 font-bold">Date:</span>{bill.issuedAtIso.slice(0, 10).replaceAll("-", "/")}</div>
@@ -226,10 +237,14 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             </div>
           </div>
 
-          <div className="mt-12 border-t border-black pt-3 text-[9.5pt]">
+          <div className="mt-10 border-t border-black pt-3 text-[9.5pt]">
             <div className="flex justify-between">
               <span>Customer Signature / 客戶簽收：________________________</span>
               <span>Date / 日期：____________</span>
+            </div>
+            <div className="mt-3 text-center text-[7.5pt] leading-[1.35] text-black">
+              <div>{tpl.website} · {tpl.email}</div>
+              <div>Tel: {tpl.tel}&nbsp;&nbsp;&nbsp;Whatsapp: {tpl.whatsapp}</div>
             </div>
           </div>
         </div>

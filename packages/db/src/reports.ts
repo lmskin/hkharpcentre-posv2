@@ -820,7 +820,18 @@ export async function getHistoricalSalesReport(
   };
 }
 
-export type AllStatGroupBy = "category" | "product" | "customer" | "staff" | "supplier" | "tender" | "doctype";
+export type AllStatGroupBy =
+  | "category"
+  | "product"
+  | "customer"
+  | "staff"
+  | "supplier"
+  | "tender"
+  | "doctype"
+  | "c2"
+  | "c3"
+  | "shop"
+  | "district";
 export type AllStatDateBucket = "none" | "day" | "month" | "year";
 export type AllStatScope = "all" | "retail" | "invoice";
 
@@ -1071,6 +1082,183 @@ export async function getAllPurposeStatReport(params: {
         costAvHkd: round2(num(l?.cost_av)),
       };
     });
+  } else if (params.groupBy === "shop") {
+    const [hdrRows, lineRows] = await Promise.all([
+      pool.query<SqlRow[]>(
+        `SELECT
+          CONCAT(s.code, '(', s.legacy_sn, ')') AS grp_code,
+          MAX(COALESCE(NULLIF(s.name_zh, ''), s.name_en, s.code)) AS grp_name,
+          ${pExpr} AS period_label,
+          COUNT(*) AS bill_count,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END), 0) AS gross_sales,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END), 0) AS net_sales
+        FROM bills b
+        INNER JOIN shops s ON s.id = b.shop_id
+        WHERE b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+        GROUP BY CONCAT(s.code, '(', s.legacy_sn, ')'), ${pExpr}
+        ORDER BY net_sales DESC, grp_code ASC`,
+        [params.fromDate, params.toDate],
+      ),
+      pool.query<SqlRow[]>(
+        `SELECT
+          CONCAT(s.code, '(', s.legacy_sn, ')') AS grp_code,
+          ${pExpr} AS period_label,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+          COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+        FROM bill_lines bl
+        INNER JOIN bills b ON b.id = bl.bill_id
+        INNER JOIN shops s ON s.id = b.shop_id
+        LEFT JOIN products p ON p.id = bl.product_id
+        LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+        WHERE b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+          AND bl.cancelled = 0
+          AND bl.legacy_dk > 0
+        GROUP BY CONCAT(s.code, '(', s.legacy_sn, ')'), ${pExpr}`,
+        [params.fromDate, params.toDate],
+      ),
+    ]);
+    const lineMap = new Map(lineRows[0].map((r) => [`${str(r.grp_code)}|${str(r.period_label)}`, r]));
+    rawRows = hdrRows[0].map((r) => {
+      const code = str(r.grp_code);
+      const pKey = str(r.period_label);
+      const l = lineMap.get(`${code}|${pKey}`);
+      return {
+        groupCode: code,
+        groupName: str(r.grp_name),
+        periodLabel: params.dateBucket === "none" ? "合計期間" : pKey,
+        billCount: num(r.bill_count),
+        quantity: round2(num(l?.qty)),
+        grossHkd: round2(num(r.gross_sales)),
+        netSalesHkd: round2(num(r.net_sales)),
+        costAvHkd: round2(num(l?.cost_av)),
+      };
+    });
+  } else if (params.groupBy === "district") {
+    const HK_DISTRICT_NAMES: Readonly<Record<number, string>> = {
+      0: "未填寫地區",
+      1: "中西區 Central & Western",
+      2: "東區 Eastern",
+      3: "南區 Southern",
+      4: "灣仔區 Wan Chai",
+      5: "九龍城區 Kowloon City",
+      6: "觀塘區 Kwun Tong",
+      7: "深水埗區 Sham Shui Po",
+      8: "黃大仙區 Wong Tai Sin",
+      9: "油尖旺區 Yau Tsim Mong",
+      10: "離島區 Islands",
+      11: "葵青區 Kwai Tsing",
+      12: "北區 North",
+      13: "西貢區 Sai Kung",
+      14: "沙田區 Sha Tin",
+      15: "大埔區 Tai Po",
+      16: "荃灣區 Tsuen Wan",
+      17: "屯門區 Tuen Mun",
+      18: "元朗區 Yuen Long",
+    };
+    const [hdrRows, lineRows] = await Promise.all([
+      pool.query<SqlRow[]>(
+        `SELECT
+          COALESCE(c.district_code, 0) AS grp_code,
+          ${pExpr} AS period_label,
+          COUNT(*) AS bill_count,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END), 0) AS gross_sales,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END), 0) AS net_sales
+        FROM bills b
+        LEFT JOIN customers c ON c.id = b.customer_id
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+        GROUP BY COALESCE(c.district_code, 0), ${pExpr}
+        ORDER BY net_sales DESC`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+      pool.query<SqlRow[]>(
+        `SELECT
+          COALESCE(c.district_code, 0) AS grp_code,
+          ${pExpr} AS period_label,
+          COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+          COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+        FROM bill_lines bl
+        INNER JOIN bills b ON b.id = bl.bill_id
+        LEFT JOIN customers c ON c.id = b.customer_id
+        LEFT JOIN products p ON p.id = bl.product_id
+        LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+        WHERE b.shop_id = ?
+          AND b.business_date >= ?
+          AND b.business_date <= ?
+          AND b.status NOT IN ('cancelled', 'held')
+          AND b.doc_type IN (${docFilterSql})
+          AND bl.cancelled = 0
+          AND bl.legacy_dk > 0
+        GROUP BY COALESCE(c.district_code, 0), ${pExpr}`,
+        [params.shopId, params.fromDate, params.toDate],
+      ),
+    ]);
+    const lineMap = new Map(lineRows[0].map((r) => [`${str(r.grp_code)}|${str(r.period_label)}`, r]));
+    rawRows = hdrRows[0].map((r) => {
+      const codeNum = num(r.grp_code);
+      const code = String(codeNum);
+      const pKey = str(r.period_label);
+      const l = lineMap.get(`${code}|${pKey}`);
+      return {
+        groupCode: code,
+        groupName: HK_DISTRICT_NAMES[codeNum] ?? `地區 ${code}`,
+        periodLabel: params.dateBucket === "none" ? "合計期間" : pKey,
+        billCount: num(r.bill_count),
+        quantity: round2(num(l?.qty)),
+        grossHkd: round2(num(r.gross_sales)),
+        netSalesHkd: round2(num(r.net_sales)),
+        costAvHkd: round2(num(l?.cost_av)),
+      };
+    });
+  } else if (params.groupBy === "c2" || params.groupBy === "c3") {
+    const kind = params.groupBy === "c2" ? "C2" : "C3";
+    const col = params.groupBy === "c2" ? "COALESCE(p.legacy_c2, 0)" : "COALESCE(p.legacy_c3, 0)";
+    const fallbackName = params.groupBy === "c2" ? "未指定作曲家" : "未指定出版社";
+    const [rows] = await pool.query<SqlRow[]>(
+      `SELECT
+        CAST(${col} AS CHAR) AS grp_code,
+        MAX(COALESCE(NULLIF(sc.name_zh, ''), NULLIF(sc.name_en, ''), '${fallbackName}')) AS grp_name,
+        ${pExpr} AS period_label,
+        COUNT(DISTINCT b.id) AS bill_count,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END), 0) AS qty,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -(bl.quantity * bl.unit_price) ELSE (bl.quantity * bl.unit_price) END), 0) AS gross_sales,
+        COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.line_total ELSE bl.line_total END), 0) AS net_sales,
+        COALESCE(SUM((CASE WHEN b.doc_type = 'SALES_RETURN' THEN -bl.quantity ELSE bl.quantity END) * COALESCE(sb.moving_avg_cost, p.avg_cost, 0)), 0) AS cost_av
+      FROM bill_lines bl
+      INNER JOIN bills b ON b.id = bl.bill_id
+      LEFT JOIN products p ON p.id = bl.product_id
+      LEFT JOIN secondary_categories sc ON sc.kind = '${kind}' AND sc.legacy_key = ${col}
+      LEFT JOIN stock_balances sb ON sb.product_id = bl.product_id AND sb.shop_id = b.shop_id
+      WHERE b.shop_id = ?
+        AND b.business_date >= ?
+        AND b.business_date <= ?
+        AND b.status NOT IN ('cancelled', 'held')
+        AND b.doc_type IN (${docFilterSql})
+        AND bl.cancelled = 0
+        AND bl.legacy_dk > 0
+      GROUP BY ${col}, ${pExpr}
+      ORDER BY net_sales DESC, grp_code ASC`,
+      [params.shopId, params.fromDate, params.toDate],
+    );
+    rawRows = rows.map((r) => ({
+      groupCode: str(r.grp_code),
+      groupName: str(r.grp_name),
+      periodLabel: params.dateBucket === "none" ? "合計期間" : str(r.period_label),
+      billCount: num(r.bill_count),
+      quantity: round2(num(r.qty)),
+      grossHkd: round2(num(r.gross_sales)),
+      netSalesHkd: round2(num(r.net_sales)),
+      costAvHkd: round2(num(r.cost_av)),
+    }));
   } else {
     // category | product
     const isCat = params.groupBy === "category";

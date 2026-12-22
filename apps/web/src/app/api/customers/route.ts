@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   adjustCustomerPointsTx,
   countCustomers,
+  getCustomerCrmDetail,
   getCustomerPointLedger,
   getNextCustomerLegacyId,
   listCustomerGrades,
@@ -28,8 +29,13 @@ const UpsertCustomerSchema = z.object({
   nameZh: z.string().trim().min(1).max(160),
   nameEn: z.string().trim().max(160).optional(),
   phone: z.string().trim().max(40).optional(),
+  phone2: z.string().trim().max(40).optional(),
+  contactName: z.string().trim().max(120).optional(),
   email: z.string().trim().max(160).optional(),
   address: z.string().trim().max(300).optional(),
+  districtCode: z.number().int().min(0).max(99).optional(),
+  remarks: z.string().trim().max(300).optional(),
+  demographics: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
 export async function GET(request: Request) {
@@ -42,8 +48,12 @@ export async function GET(request: Request) {
   }
   const customerIdRaw = url.searchParams.get("customerId");
   if (customerIdRaw) {
-    const ledger = await getCustomerPointLedger(Number(customerIdRaw));
-    return NextResponse.json({ ledger });
+    const cid = Number(customerIdRaw);
+    const [ledger, crmDetail] = await Promise.all([
+      getCustomerPointLedger(cid),
+      getCustomerCrmDetail(cid),
+    ]);
+    return NextResponse.json({ ledger, crmDetail });
   }
   const q = url.searchParams.get("q") ?? undefined;
   const searchFieldRaw = url.searchParams.get("searchField") ?? "all";

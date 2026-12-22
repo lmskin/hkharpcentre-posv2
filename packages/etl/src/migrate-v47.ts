@@ -365,33 +365,41 @@ async function main() {
       N2L: string | null;
       NN: string | null;
       TL1: string | null;
+      TL2: string | null;
+      MC: string | null;
       EM: string | null;
       AD1L1: string | null;
       AD1L2: string | null;
       AD1L3: string | null;
+      RC2: number | null;
+      RE1L: string | null;
       BPT1: number | null;
       EX: boolean;
     }>(
       legacy.server,
       legacy.gsDatabase,
-      "SELECT RTRIM(S.ID) AS ID, S.SGR, S.N1L, S.N2L, S.NN, S.TL1, S.EM, S.AD1L1, S.AD1L2, S.AD1L3, S.BPT1, CAST(S.EX AS BIT) AS EX FROM dbo.StaffCounterparty S WHERE RTRIM(S.TP) = '2'",
+      "SELECT RTRIM(S.ID) AS ID, S.SGR, S.N1L, S.N2L, S.NN, S.TL1, S.TL2, S.MC, S.EM, S.AD1L1, S.AD1L2, S.AD1L3, ISNULL(S.RC2, 0) AS RC2, S.RE1L, S.BPT1, CAST(S.EX AS BIT) AS EX FROM dbo.StaffCounterparty S WHERE RTRIM(S.TP) = '2'",
     );
     await execBatchUpsert(
       conn,
-      "INSERT INTO customers (legacy_id, grade_id, name_zh, name_en, phone, email, address, points_balance, active) VALUES",
-      9,
+      "INSERT INTO customers (legacy_id, grade_id, name_zh, name_en, phone, phone2, contact_name, email, address, district_code, remarks, points_balance, active) VALUES",
+      13,
       custRows.map((c) => [
         clampStr(c.ID, 32),
         c.SGR !== null ? (gradeIdByCode.get(Number(c.SGR)) ?? null) : null,
         clampStr(c.N1L || c.NN || c.ID, 160),
         clampStr(c.N2L || "", 160),
         clampStr(c.TL1 || "", 40),
+        clampStr(c.TL2 || "", 40),
+        clampStr(c.MC || "", 120),
         clampStr(c.EM || "", 160),
         clampStr([c.AD1L1, c.AD1L2, c.AD1L3].map((x) => (x ?? "").trim()).filter(Boolean).join(", "), 300),
+        Math.max(0, Number(c.RC2 ?? 0)),
+        clampStr(c.RE1L || "", 300),
         Math.round(Number(c.BPT1 ?? 0)),
         c.EX ? 0 : 1,
       ]),
-      "ON DUPLICATE KEY UPDATE grade_id = VALUES(grade_id), name_zh = VALUES(name_zh), name_en = VALUES(name_en), phone = VALUES(phone), email = VALUES(email), address = VALUES(address), points_balance = VALUES(points_balance), active = VALUES(active)",
+      "ON DUPLICATE KEY UPDATE grade_id = VALUES(grade_id), name_zh = VALUES(name_zh), name_en = VALUES(name_en), phone = VALUES(phone), phone2 = VALUES(phone2), contact_name = VALUES(contact_name), email = VALUES(email), address = VALUES(address), district_code = VALUES(district_code), remarks = VALUES(remarks), points_balance = VALUES(points_balance), active = VALUES(active)",
     );
     const [custDbRows] = await conn.query("SELECT id, legacy_id FROM customers");
     const customerIdByLegacyId = new Map<string, number>();
@@ -440,23 +448,41 @@ async function main() {
       "ON DUPLICATE KEY UPDATE rule_name = VALUES(rule_name), enabled = VALUES(enabled)",
     );
 
-    const supRows = await querySqlcmdJson<{ ID: string; N1L: string | null; N2L: string | null; TL1: string | null; EX: boolean }>(
+    const supRows = await querySqlcmdJson<{
+      ID: string;
+      N1L: string | null;
+      N2L: string | null;
+      TL1: string | null;
+      TL2: string | null;
+      MC: string | null;
+      EM: string | null;
+      AD1L1: string | null;
+      AD1L2: string | null;
+      AD1L3: string | null;
+      RE1L: string | null;
+      EX: boolean;
+    }>(
       legacy.server,
       legacy.gsDatabase,
-      "SELECT RTRIM(ID) AS ID, N1L, N2L, TL1, CAST(EX AS BIT) AS EX FROM dbo.StaffCounterparty WHERE RTRIM(TP) = '1'",
+      "SELECT RTRIM(ID) AS ID, N1L, N2L, TL1, TL2, MC, EM, AD1L1, AD1L2, AD1L3, RE1L, CAST(EX AS BIT) AS EX FROM dbo.StaffCounterparty WHERE RTRIM(TP) = '1'",
     );
     await execBatchUpsert(
       conn,
-      "INSERT INTO suppliers (legacy_id, name_zh, name_en, phone, active) VALUES",
-      5,
+      "INSERT INTO suppliers (legacy_id, name_zh, name_en, phone, phone2, contact_name, email, address, remarks, active) VALUES",
+      10,
       supRows.map((s) => [
         clampStr(s.ID, 32),
         clampStr(s.N1L || s.ID, 160),
         clampStr(s.N2L || "", 160),
         clampStr(s.TL1 || "", 40),
+        clampStr(s.TL2 || "", 40),
+        clampStr(s.MC || "", 120),
+        clampStr(s.EM || "", 160),
+        clampStr([s.AD1L1, s.AD1L2, s.AD1L3].map((x) => (x ?? "").trim()).filter(Boolean).join(", "), 300),
+        clampStr(s.RE1L || "", 300),
         s.EX ? 0 : 1,
       ]),
-      "ON DUPLICATE KEY UPDATE name_zh = VALUES(name_zh), active = VALUES(active)",
+      "ON DUPLICATE KEY UPDATE name_zh = VALUES(name_zh), name_en = VALUES(name_en), phone = VALUES(phone), phone2 = VALUES(phone2), contact_name = VALUES(contact_name), email = VALUES(email), address = VALUES(address), remarks = VALUES(remarks), active = VALUES(active)",
     );
 
     // 6. Products (1,983) + Stock Balances (1,948)
@@ -475,6 +501,7 @@ async function main() {
       PN2L: string | null;
       SN1L: string | null;
       RE: string | null;
+      LOC: string | null;
       COLR: string | null;
       SIZ: string | null;
       ROL: number | null;
@@ -491,12 +518,12 @@ async function main() {
     }>(
       legacy.server,
       legacy.gsDatabase,
-      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(SN1L,'')) AS SN1L, RTRIM(ISNULL(RE,'')) AS RE, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, ISNULL(ROL, 0) AS ROL, C1, ISNULL(C1S1, 0) AS C1S1, ISNULL(C2, 0) AS C2, ISNULL(C3, 0) AS C3, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
+      "SELECT SN, RTRIM(BC) AS BC, RTRIM(ISNULL(UBC,'')) AS UBC, PN1L, PN2L, RTRIM(ISNULL(SN1L,'')) AS SN1L, RTRIM(ISNULL(RE,'')) AS RE, RTRIM(ISNULL(LOC,'')) AS LOC, RTRIM(ISNULL(COLR,'')) AS COLR, RTRIM(ISNULL(SIZ,'')) AS SIZ, ISNULL(ROL, 0) AS ROL, C1, ISNULL(C1S1, 0) AS C1S1, ISNULL(C2, 0) AS C2, ISNULL(C3, 0) AS C3, UN, SEP, CAST(FP AS BIT) AS FP, LP, AVPP, ED FROM dbo.ProductOnSale",
     );
     await execBatchUpsert(
       conn,
-      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, short_name, remarks, min_stock, color_name, size_name, category_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
-      23,
+      "INSERT INTO products (shop_id, barcode, ubc, name_zh, name_en, short_name, remarks, shelf_location, min_stock, color_name, size_name, category_id, legacy_c1, legacy_c1s1, legacy_c2, legacy_c3, unit_id, sell_price, fixed_price, last_purchase_cost, avg_cost, allow_item_discount, exclude_from_crm_bonus, active) VALUES",
+      24,
       prodRows.map((p) => {
         const sep = toDec4(p.SEP);
         return [
@@ -507,6 +534,7 @@ async function main() {
           clampStr(p.PN2L || "", 200),
           clampStr(p.SN1L || "", 120),
           clampStr(p.RE || "", 500),
+          clampStr(p.LOC || "", 80),
           Math.max(0, Math.round(Number(p.ROL ?? 0))),
           clampStr(p.COLR || "", 80),
           clampStr(p.SIZ || "", 80),
@@ -525,7 +553,7 @@ async function main() {
           1,
         ];
       }),
-      "ON DUPLICATE KEY UPDATE ubc = VALUES(ubc), name_zh = VALUES(name_zh), name_en = VALUES(name_en), short_name = VALUES(short_name), remarks = VALUES(remarks), min_stock = VALUES(min_stock), color_name = VALUES(color_name), size_name = VALUES(size_name), legacy_c1s1 = VALUES(legacy_c1s1), legacy_c2 = VALUES(legacy_c2), legacy_c3 = VALUES(legacy_c3), sell_price = VALUES(sell_price), fixed_price = VALUES(fixed_price), last_purchase_cost = VALUES(last_purchase_cost), avg_cost = VALUES(avg_cost), exclude_from_crm_bonus = VALUES(exclude_from_crm_bonus)",
+      "ON DUPLICATE KEY UPDATE ubc = VALUES(ubc), name_zh = VALUES(name_zh), name_en = VALUES(name_en), short_name = VALUES(short_name), remarks = VALUES(remarks), shelf_location = VALUES(shelf_location), min_stock = VALUES(min_stock), color_name = VALUES(color_name), size_name = VALUES(size_name), legacy_c1s1 = VALUES(legacy_c1s1), legacy_c2 = VALUES(legacy_c2), legacy_c3 = VALUES(legacy_c3), sell_price = VALUES(sell_price), fixed_price = VALUES(fixed_price), last_purchase_cost = VALUES(last_purchase_cost), avg_cost = VALUES(avg_cost), exclude_from_crm_bonus = VALUES(exclude_from_crm_bonus)",
     );
 
     const [prodDbRows] = await conn.query("SELECT id, barcode FROM products");

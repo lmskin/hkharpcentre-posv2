@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import type { PosMenuGroup, PosProduct } from "@/components/PosRegisterClient";
+import { downloadExcelFile } from "@/components/reports/ReportShell";
+import { parseExcelXlsxBytes } from "@/lib/excel-export";
 
 type CatalogTab = "products" | "categories" | "pos_buttons" | "batch_labels";
 
@@ -70,6 +72,7 @@ interface ProductRow {
   nameEn: string;
   shortName: string;
   remarks: string;
+  shelfLocation?: string;
   brand: string;
   minStock: number;
   colorName: string;
@@ -82,6 +85,8 @@ interface ProductRow {
   unitId: number | null;
   unitPriceHkd: number;
   fixedPriceHkd: number | null;
+  scheduledPriceHkd?: number | null;
+  scheduledPriceDate?: string | null;
   lastPurchaseCostHkd: number;
   avgCostHkd: number;
   allowItemDiscount: boolean;
@@ -169,6 +174,18 @@ export function CatalogManagementPanel({
   const [sizeName, setSizeName] = useState("");
   const [minStock, setMinStock] = useState("0");
   const [remarks, setRemarks] = useState("");
+  const [shelfLocation, setShelfLocation] = useState("");
+  const [scheduledPrice, setScheduledPrice] = useState("");
+  const [scheduledPriceDate, setScheduledPriceDate] = useState("");
+  const [batchAdjustOpen, setBatchAdjustOpen] = useState(false);
+  const [batchAdjustC1, setBatchAdjustC1] = useState("");
+  const [batchAdjustMode, setBatchAdjustMode] = useState<"schedule_percent" | "percent" | "amount">("schedule_percent");
+  const [batchAdjustValue, setBatchAdjustValue] = useState("5");
+  const [batchAdjustDate, setBatchAdjustDate] = useState(() => {
+    const d = new Date(Date.now() + 8 * 3600_000 + 86_400_000);
+    return d.toISOString().slice(0, 10);
+  });
+  const importProductFileRef = useRef<HTMLInputElement>(null);
   const [c1, setC1] = useState("1");
   const [c1s1, setC1s1] = useState("0");
   const [c2, setC2] = useState("0");
@@ -251,6 +268,9 @@ export function CatalogManagementPanel({
     setSizeName("");
     setMinStock("0");
     setRemarks("");
+    setShelfLocation("");
+    setScheduledPrice("");
+    setScheduledPriceDate("");
     setC1(defaultC1);
     setC1s1("0");
     setC2("0");
@@ -278,6 +298,9 @@ export function CatalogManagementPanel({
     setSizeName(p.sizeName ?? "");
     setMinStock(String(p.minStock ?? 0));
     setRemarks(p.remarks ?? "");
+    setShelfLocation(p.shelfLocation ?? "");
+    setScheduledPrice(p.scheduledPriceHkd !== null && p.scheduledPriceHkd !== undefined ? String(p.scheduledPriceHkd) : "");
+    setScheduledPriceDate(p.scheduledPriceDate ?? "");
     setC1(String(p.categoryC1));
     setC1s1(String(p.categoryC1s1 ?? 0));
     setC2(String(p.categoryC2 ?? 0));
@@ -531,6 +554,7 @@ export function CatalogManagementPanel({
           sizeName: sizeName.trim(),
           minStock: Math.max(0, Math.round(Number(minStock || 0))),
           remarks: remarks.trim(),
+          shelfLocation: shelfLocation.trim(),
           legacyC1: Number(c1),
           legacyC1s1: Number(c1s1 || 0),
           legacyC2: Number(c2 || 0),
@@ -538,6 +562,8 @@ export function CatalogManagementPanel({
           unitId: unitId !== "" ? Number(unitId) : null,
           sellPriceHkd: Number(price || 0),
           fixedPriceHkd: parsedFixed,
+          scheduledPriceHkd: scheduledPrice.trim() === "" ? null : Number(scheduledPrice),
+          scheduledPriceDate: scheduledPriceDate.trim() === "" ? null : scheduledPriceDate.trim(),
           lastPurchaseCostHkd: Number(lastPurchaseCost || 0),
           avgCostHkd: Number(avgCost || 0),
           allowItemDiscount,
@@ -801,6 +827,164 @@ export function CatalogManagementPanel({
 
   const labelPrice = fixedPrice.trim() !== "" ? Number(fixedPrice) : Number(price || 0);
 
+  function getTomorrowHktIso() {
+    const d = new Date(Date.now() + 8 * 3600_000 + 86_400_000);
+    return d.toISOString().slice(0, 10);
+  }
+
+  async function handleExportProductsExcel() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/erun-maint?section=products_export");
+      const data = (await res.json()) as { items?: Array<Record<string, unknown>>; error?: string };
+      if (!res.ok || !Array.isArray(data.items)) {
+        showToast(data.error ?? "匯出貨品失敗 (需要 L4+ 權限)", true);
+        return;
+      }
+      downloadExcelFile("products-master.xlsx", [
+        ["Barcode", "UBC", "NameZh", "NameEn", "C1", "C1S1", "C2", "C3", "SellPrice", "ShelfLocation", "ScheduledPrice", "ScheduledDate", "Brand", "Color", "Size", "Remarks"],
+        ...data.items.map((it) => [
+          String(it.barcode ?? ""),
+          String(it.ubc ?? ""),
+          String(it.nameZh ?? ""),
+          String(it.nameEn ?? ""),
+          Number(it.legacyC1 ?? 0),
+          Number(it.legacyC1s1 ?? 0),
+          Number(it.legacyC2 ?? 0),
+          Number(it.legacyC3 ?? 0),
+          Number(it.sellPrice ?? 0),
+          String(it.shelfLocation ?? ""),
+          it.scheduledPrice !== null && it.scheduledPrice !== undefined ? Number(it.scheduledPrice) : "",
+          String(it.scheduledPriceDate ?? ""),
+          String(it.brand ?? ""),
+          String(it.colorName ?? ""),
+          String(it.sizeName ?? ""),
+          String(it.remarks ?? ""),
+        ]),
+      ]);
+      showToast(`已匯出 ${data.items.length} 項貨品至 Excel`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleDownloadProductTemplate() {
+    downloadExcelFile("products-import-template.xlsx", [
+      ["Barcode", "UBC", "NameZh", "NameEn", "C1", "C1S1", "C2", "C3", "SellPrice", "ShelfLocation", "ScheduledPrice", "ScheduledDate", "Brand", "Color", "Size", "Remarks"],
+      ["SAMPLE-SKU-01", "SAMPLE-UBC-01", "範例豎琴配件", "Sample Harp Accessory", 1, 0, 0, 0, 180, "A1-02", 195, getTomorrowHktIso(), "Bow Brand", "Gold", "M", "匯入範例列"],
+    ]);
+    showToast("已下載貨品匯入範本 Excel");
+  }
+
+  async function handleImportProductsExcel(file: File | null) {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const rows = await parseExcelXlsxBytes(buf);
+      if (rows.length < 2) {
+        showToast("Excel 檔案資料不足", true);
+        return;
+      }
+      const payloadRows = rows
+        .slice(1)
+        .map((r) => {
+          const spRaw = (r[10] ?? "").trim();
+          const sdRaw = (r[11] ?? "").trim();
+          return {
+            barcode: (r[0] ?? "").trim(),
+            ubc: (r[1] ?? "").trim() || undefined,
+            nameZh: (r[2] ?? "").trim(),
+            nameEn: (r[3] ?? "").trim() || undefined,
+            legacyC1: r[4] !== undefined && r[4] !== "" ? Number(r[4]) : undefined,
+            legacyC1s1: r[5] !== undefined && r[5] !== "" ? Number(r[5]) : undefined,
+            legacyC2: r[6] !== undefined && r[6] !== "" ? Number(r[6]) : undefined,
+            legacyC3: r[7] !== undefined && r[7] !== "" ? Number(r[7]) : undefined,
+            sellPriceHkd: r[8] !== undefined && r[8] !== "" ? Number(r[8]) : undefined,
+            shelfLocation: (r[9] ?? "").trim() || undefined,
+            scheduledPriceHkd: spRaw !== "" && Number.isFinite(Number(spRaw)) ? Number(spRaw) : undefined,
+            scheduledPriceDate: sdRaw || undefined,
+            brand: (r[12] ?? "").trim() || undefined,
+            colorName: (r[13] ?? "").trim() || undefined,
+            sizeName: (r[14] ?? "").trim() || undefined,
+            remarks: (r[15] ?? "").trim() || undefined,
+          };
+        })
+        .filter((r) => r.barcode && r.nameZh);
+      if (payloadRows.length === 0) {
+        showToast("沒有可匯入的有效貨品列 (需要 Barcode 及 NameZh)", true);
+        return;
+      }
+      const res = await fetch("/api/erun-maint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "bulk_import_products", rows: payloadRows }),
+      });
+      const data = (await res.json()) as { created?: number; updated?: number; skipped?: number; error?: string };
+      if (!res.ok) {
+        showToast(data.error ?? "匯入貨品失敗 (需要 L4+ 權限)", true);
+        return;
+      }
+      showToast(`已匯入貨品 Excel：新增 ${data.created ?? 0} 筆，更新 ${data.updated ?? 0} 筆，略過 ${data.skipped ?? 0} 筆`);
+      await loadProducts(q, filterC1, filterC1s1, filterActive, page);
+    } finally {
+      setBusy(false);
+      if (importProductFileRef.current) importProductFileRef.current.value = "";
+    }
+  }
+
+  async function handleApplyScheduledPrices() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/erun-maint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "apply_scheduled_prices" }),
+      });
+      const data = (await res.json()) as { appliedCount?: number; error?: string };
+      if (!res.ok) {
+        showToast(data.error ?? "套用已到期新售價失敗 (需要 L4+ 權限)", true);
+        return;
+      }
+      showToast(`已套用到期新售價：共更新 ${data.appliedCount ?? 0} 項貨品`);
+      await loadProducts(q, filterC1, filterC1s1, filterActive, page);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBulkAdjustPrices() {
+    const val = Number(batchAdjustValue);
+    if (!Number.isFinite(val)) {
+      showToast("請輸入有效調價數值", true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/erun-maint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "bulk_adjust_prices",
+          categoryC1: batchAdjustC1 !== "" ? Number(batchAdjustC1) : undefined,
+          mode: batchAdjustMode,
+          value: val,
+          effectiveDate: batchAdjustMode === "schedule_percent" ? batchAdjustDate : undefined,
+        }),
+      });
+      const data = (await res.json()) as { affectedRows?: number; error?: string };
+      if (!res.ok) {
+        showToast(data.error ?? "分類批量調價失敗 (需要 L4+ 權限)", true);
+        return;
+      }
+      showToast(`已完成分類批量調價：共影響 ${data.affectedRows ?? 0} 項貨品`);
+      setBatchAdjustOpen(false);
+      await loadProducts(q, filterC1, filterC1s1, filterActive, page);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const shell = (
     <div
       className={
@@ -998,6 +1182,116 @@ export function CatalogManagementPanel({
                     />
                   </div>
                 </div>
+
+                {/* eRunMaint Bulk Excel & Scheduled Price Action Bar (KY=59) */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 text-xs">
+                  <input
+                    ref={importProductFileRef}
+                    type="file"
+                    accept=".xlsx,.txt,.tsv"
+                    className="hidden"
+                    onChange={(e) => void handleImportProductsExcel(e.target.files?.[0] ?? null)}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleExportProductsExcel()}
+                    className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                  >
+                    匯出全部貨品 Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadProductTemplate}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    下載貨品範本 Excel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => importProductFileRef.current?.click()}
+                    className="rounded border border-indigo-300 bg-indigo-50 px-2 py-1 font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
+                  >
+                    匯入貨品 Excel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleApplyScheduledPrices()}
+                    className="rounded border border-amber-300 bg-amber-50 px-2 py-1 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+                  >
+                    套用已到期新售價
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchAdjustOpen((v) => !v)}
+                    className="rounded border border-purple-300 bg-purple-50 px-2 py-1 font-semibold text-purple-800 hover:bg-purple-100"
+                  >
+                    分類批量調價 (新價明日生效)
+                  </button>
+                </div>
+
+                {batchAdjustOpen ? (
+                  <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-purple-200 bg-purple-50/70 p-2.5 text-xs">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-purple-900">主分類 C1</label>
+                      <select
+                        value={batchAdjustC1}
+                        onChange={(e) => setBatchAdjustC1(e.target.value)}
+                        className="mt-0.5 rounded border border-purple-300 bg-white px-2 py-1"
+                      >
+                        <option value="">全部分類</option>
+                        {categories.map((cat) => (
+                          <option key={cat.legacyC1} value={String(cat.legacyC1)}>
+                            {cat.legacyC1} · {cat.nameZh || cat.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-purple-900">調價模式</label>
+                      <select
+                        value={batchAdjustMode}
+                        onChange={(e) => setBatchAdjustMode(e.target.value as "schedule_percent" | "percent" | "amount")}
+                        className="mt-0.5 rounded border border-purple-300 bg-white px-2 py-1"
+                      >
+                        <option value="schedule_percent">預約新價百分比 (%)</option>
+                        <option value="percent">即時調整百分比 (%)</option>
+                        <option value="amount">即時固定加減 (HK$)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-purple-900">數值 (+/-)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={batchAdjustValue}
+                        onChange={(e) => setBatchAdjustValue(e.target.value)}
+                        className="mt-0.5 w-20 rounded border border-purple-300 bg-white px-2 py-1 font-mono"
+                      />
+                    </div>
+                    {batchAdjustMode === "schedule_percent" ? (
+                      <div>
+                        <label className="block text-[10px] font-semibold text-purple-900">生效日期</label>
+                        <input
+                          type="date"
+                          value={batchAdjustDate}
+                          onChange={(e) => setBatchAdjustDate(e.target.value)}
+                          className="mt-0.5 rounded border border-purple-300 bg-white px-2 py-1 font-mono"
+                        />
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleBulkAdjustPrices()}
+                      className="rounded bg-purple-700 px-3 py-1 font-semibold text-white hover:bg-purple-800 disabled:opacity-40"
+                    >
+                      執行調價
+                    </button>
+                  </div>
+                ) : null}
 
                 <div className="mt-3 max-h-[540px] overflow-auto">
                   <table className="w-full text-left text-xs">
@@ -1331,6 +1625,51 @@ export function CatalogManagementPanel({
                         name="productAvgCost"
                         value={avgCost}
                         onChange={(e) => setAvgCost(e.target.value)}
+                        className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block font-medium text-slate-600">貨架位置 (LOC)</label>
+                      <input
+                        name="productShelfLocation"
+                        value={shelfLocation}
+                        onChange={(e) => setShelfLocation(e.target.value)}
+                        placeholder="e.g. A1-02"
+                        className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-slate-600">預設新售價 (NSEP)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        name="productScheduledPrice"
+                        value={scheduledPrice}
+                        onChange={(e) => setScheduledPrice(e.target.value)}
+                        placeholder="選填"
+                        className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between font-medium text-slate-600">
+                        <label htmlFor="productScheduledPriceDate">生效日期</label>
+                        <button
+                          type="button"
+                          onClick={() => setScheduledPriceDate(getTomorrowHktIso())}
+                          className="text-[10px] font-semibold text-indigo-600 hover:underline"
+                        >
+                          設為明日
+                        </button>
+                      </div>
+                      <input
+                        id="productScheduledPriceDate"
+                        type="date"
+                        name="productScheduledPriceDate"
+                        value={scheduledPriceDate}
+                        onChange={(e) => setScheduledPriceDate(e.target.value)}
                         className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5 font-mono"
                       />
                     </div>

@@ -1241,4 +1241,127 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
       expect(bytes.length).toBeGreaterThan(100);
     }
   });
+
+  test("eRunMaint full parity APIs: backfill fields, promos/coupons, bulk import/repricing, CRM detail, allstat C2/C3 & technical", async ({ request }) => {
+    // 1. Backfilled suppliers extended fields (TL2 / MC)
+    const supRes = await request.get("/api/suppliers?limit=100");
+    expect(supRes.status()).toBe(200);
+    const supJson = (await supRes.json()) as {
+      suppliers: Array<{ phone2?: string; contactName?: string }>;
+    };
+    const withPhone2 = supJson.suppliers.filter((s) => (s.phone2 ?? "").trim() !== "").length;
+    const withContact = supJson.suppliers.filter((s) => (s.contactName ?? "").trim() !== "").length;
+    expect(withPhone2).toBeGreaterThanOrEqual(30);
+    expect(withContact).toBeGreaterThanOrEqual(30);
+
+    // 2. Config endpoint (fmSetup params, HK 18 districts, SCINFO schema, discount reasons)
+    const cfgRes = await request.get("/api/erun-maint?section=config");
+    expect(cfgRes.status()).toBe(200);
+    const cfg = (await cfgRes.json()) as {
+      posParams: { discountReasons: unknown[] };
+      crmSchema: { districts: unknown[]; scInfoFields: unknown[] };
+    };
+    expect(cfg.crmSchema.districts.length).toBeGreaterThanOrEqual(18);
+    expect(cfg.posParams.discountReasons.length).toBeGreaterThanOrEqual(6);
+
+    // 3. Promotion rules (frmMixMatch)
+    const promoRes = await request.post("/api/erun-maint", {
+      data: {
+        action: "save_promotion_rules",
+        rules: [
+          {
+            id: 901,
+            code: "E2E-MM",
+            name: "E2E Mix Match 2 for 180",
+            priority: 1,
+            stackable: false,
+            targetSkus: ["210810"],
+            action: { type: "MIX_MATCH", requiredQuantity: 2, bundlePriceHkd: 180 },
+          },
+        ],
+      },
+    });
+    expect(promoRes.status()).toBe(200);
+    const promoBody = (await promoRes.json()) as { ok: boolean; count: number };
+    expect(promoBody.ok).toBe(true);
+    expect(promoBody.count).toBe(1);
+
+    // 4. Coupons (frmCoupon) batch generate + status update
+    const genRes = await request.post("/api/erun-maint", {
+      data: {
+        action: "generate_coupons",
+        prefix: "E2ECPN",
+        count: 2,
+        title: "E2E Coupon",
+        faceValueHkd: 50,
+        minSpendHkd: 200,
+        expiryDate: "2027-12-31",
+      },
+    });
+    expect(genRes.status()).toBe(200);
+    const genJson = (await genRes.json()) as { generated: Array<{ code: string }> };
+    expect(genJson.generated).toHaveLength(2);
+    const updRes = await request.post("/api/erun-maint", {
+      data: { action: "update_coupon_status", code: genJson.generated[0]!.code, status: "redeemed" },
+    });
+    expect(updRes.status()).toBe(200);
+
+    // 5. Bulk import products & apply scheduled prices (KY=59)
+    const bulkRes = await request.post("/api/erun-maint", {
+      data: {
+        action: "bulk_import_products",
+        rows: [
+          {
+            barcode: "E2E-BULK-01",
+            nameZh: "E2E 批量匯入貨品",
+            legacyC1: 1,
+            sellPriceHkd: 100,
+            shelfLocation: "A9-01",
+            scheduledPriceHkd: 125,
+            scheduledPriceDate: "2020-01-01",
+          },
+        ],
+      },
+    });
+    expect(bulkRes.status()).toBe(200);
+    const bulkJson = (await bulkRes.json()) as { created: number; updated: number; skipped: number };
+    expect(bulkJson.created + bulkJson.updated).toBe(1);
+
+    const applyRes = await request.post("/api/erun-maint", {
+      data: { action: "apply_scheduled_prices", asOfDate: "2026-12-22" },
+    });
+    expect(applyRes.status()).toBe(200);
+    const applyJson = (await applyRes.json()) as { appliedCount: number };
+    expect(applyJson.appliedCount).toBeGreaterThanOrEqual(1);
+    const checkProd = await (await request.get("/api/products?exactCode=E2E-BULK-01")).json();
+    expect(checkProd.item.unitPriceHkd).toBe(125);
+    expect(checkProd.item.shelfLocation).toBe("A9-01");
+
+    // 6. Customer CRM detail (SCPartyDetail + RWCards)
+    const custList = await (await request.get("/api/customers?q=2261&pageSize=1")).json();
+    const cid = custList.customers[0].id as number;
+    const crmRes = await request.get(`/api/erun-maint?section=customer_crm&customerId=${cid}`);
+    expect(crmRes.status()).toBe(200);
+    const crmJson = (await crmRes.json()) as { salesCount: number; last4Bills: unknown[]; cards: unknown[] };
+    expect(typeof crmJson.salesCount).toBe("number");
+    expect(Array.isArray(crmJson.last4Bills)).toBe(true);
+    expect(Array.isArray(crmJson.cards)).toBe(true);
+
+    // 7. All-purpose stat new dimensions (c2, c3, shop, district)
+    for (const grp of ["c2", "c3", "shop", "district"] as const) {
+      const statRes = await request.get(`/api/reports?view=allstat&groupBy=${grp}&from=2025-01-01&to=2025-12-31`);
+      expect(statRes.status(), `allstat groupBy=${grp}`).toBe(200);
+    }
+
+    // 8. Technical maintenance endpoints (KY=83 recalc avg cost, KY=80 reload interim tables, technical info)
+    const recalcRes = await request.post("/api/erun-maint", { data: { action: "recalculate_costs" } });
+    expect(recalcRes.status()).toBe(200);
+    const reloadRes = await request.post("/api/erun-maint", { data: { action: "reload_interim_tables" } });
+    expect(reloadRes.status()).toBe(200);
+    const techRes = await request.get("/api/erun-maint?section=technical");
+    expect(techRes.status()).toBe(200);
+    const techJson = (await techRes.json()) as { tableCount: number; backups: unknown[] };
+    expect(techJson.tableCount).toBe(42);
+    expect(Array.isArray(techJson.backups)).toBe(true);
+  });
 });

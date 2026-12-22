@@ -12,6 +12,7 @@ const NAV_LINKS = [
   { href: "/backoffice/work", label: "BOS Work" },
   { href: "/backoffice/products", label: "Products" },
   { href: "/backoffice/categories", label: "Categories" },
+  { href: "/backoffice/promotions", label: "Promotions" },
   { href: "/backoffice/harps", label: "Harps & Rental" },
   { href: "/backoffice/customers", label: "Customers" },
   { href: "/backoffice/suppliers", label: "Suppliers" },
@@ -50,9 +51,16 @@ export function TopNav({ session, authRequired = false }: { session: SessionPayl
           <Link
             href="/"
             onClick={(e) => handleNavClick(e, "/")}
-            className="text-base font-bold tracking-tight text-slate-900"
+            className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900"
           >
-            HK Harp Centre · POS v2
+            <span className="flex h-8 w-[54px] shrink-0 items-center justify-center overflow-hidden bg-white">
+              <img
+                src="/images/logo_square.png"
+                alt="Hong Kong Harp Centre"
+                className="h-16 w-16 max-w-none shrink-0 object-contain"
+              />
+            </span>
+            <span>HK Harp Centre · POS v2</span>
           </Link>
           <nav className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-700">
             {NAV_LINKS.map((item) => {
