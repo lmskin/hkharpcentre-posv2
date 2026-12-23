@@ -526,6 +526,7 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       terminalId: input.terminalId,
       docType: input.docType,
       prefix,
+      businessDate,
     });
 
     if (input.supersedeInvoiceNo) {
@@ -1063,6 +1064,7 @@ export async function settleInvoiceArTx(
         paymentStatus: updatedState.paymentStatus,
         paidAmount: updatedState.paidAmountHkd.toFixed(4),
         balanceDue: updatedState.balanceDueHkd.toFixed(4),
+        updatedAt: new Date(),
         paidAt: updatedState.paymentStatus === "paid" ? paidDate : row.paidAt,
         isDepositOrder: nextIsDepositOrder,
         fulfilledBusinessDate: nextFulfilledDate,
@@ -1463,6 +1465,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         staffId: input.staffId,
         customerId: input.customerId ?? null,
         docType: input.docType,
+        updatedAt: new Date(),
         legacyXc: xc,
         legacyXt: xt,
         legacySd: sd,
@@ -1705,6 +1708,7 @@ async function recalculateBillPaymentTotalsInTx(
       paymentStatus,
       paidAmount: paidAmountHkd.toFixed(4),
       balanceDue: balanceDueHkd.toFixed(4),
+      updatedAt: new Date(),
       paidAt: paymentStatus === "paid" ? bill.paidAt ?? now : null,
       isDepositOrder: nextIsDepositOrder,
       fulfilledBusinessDate: nextFulfilledDate,
@@ -1911,7 +1915,7 @@ async function voidLockedBillInsideTx(
   const wasHeld = bill.status === "held";
   await tx
     .update(bills)
-    .set({ status: "cancelled", paymentStatus: "voided", balanceDue: "0.0000" })
+    .set({ status: "cancelled", paymentStatus: "voided", balanceDue: "0.0000", updatedAt: new Date() })
     .where(eq(bills.id, bill.id));
 
   if (!wasHeld) {

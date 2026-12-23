@@ -149,6 +149,14 @@ export default function SettingsBackOfficePage() {
   const [fxUsd, setFxUsd] = useState("0.1285");
   const [fxMsg, setFxMsg] = useState("");
 
+  const [gcEnabled, setGcEnabled] = useState(true);
+  const [gcAccountEmail, setGcAccountEmail] = useState("hk.harpcentre@gmail.com");
+  const [gcClientId, setGcClientId] = useState("");
+  const [gcClientSecret, setGcClientSecret] = useState("");
+  const [gcRefreshToken, setGcRefreshToken] = useState("");
+  const [gcConfigured, setGcConfigured] = useState(false);
+  const [gcMsg, setGcMsg] = useState("");
+
   const [loaded, setLoaded] = useState(false);
   const dirtyRef = useRef(false);
   const [msg, setMsg] = useState("");
@@ -254,6 +262,11 @@ export default function SettingsBackOfficePage() {
         const usdNum = Number(fx.USD);
         if (Number.isFinite(rmbNum) && rmbNum > 0) setFxRmb(String(rmbNum));
         if (Number.isFinite(usdNum) && usdNum > 0) setFxUsd(String(usdNum));
+        const gc = (data.settings?.google_contacts ?? {}) as Record<string, unknown>;
+        if (typeof gc.enabled === "boolean") setGcEnabled(gc.enabled);
+        if (typeof gc.accountEmail === "string" && gc.accountEmail) setGcAccountEmail(gc.accountEmail);
+        if (typeof gc.clientId === "string") setGcClientId(gc.clientId);
+        if (typeof gc.configured === "boolean") setGcConfigured(gc.configured);
         setLoaded(true);
       })
       .catch(() => {
@@ -739,6 +752,113 @@ export default function SettingsBackOfficePage() {
               </div>
             </div>
             {fxMsg ? <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-800">{fxMsg}</div> : null}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-12">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Google Contacts 新會員自動同步 (hk.harpcentre@gmail.com)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  新加會員時自動透過 Google People API 新增聯絡人至指定 Google 帳號（亦可於 `.env` 設定 `GOOGLE_CONTACTS_CLIENT_ID` / `GOOGLE_CONTACTS_CLIENT_SECRET` / `GOOGLE_CONTACTS_REFRESH_TOKEN`）。
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  gcConfigured && gcEnabled
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-amber-50 text-amber-700"
+                }`}
+              >
+                {gcConfigured ? (gcEnabled ? "OAuth 已設定 · 自動同步開啟" : "已停用") : "待設定 Google OAuth 憑證"}
+              </span>
+            </div>
+            <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <label className="block font-medium text-slate-600">
+                Google 帳號
+                <input
+                  value={gcAccountEmail}
+                  onChange={(e) => setGcAccountEmail(e.target.value)}
+                  placeholder="hk.harpcentre@gmail.com"
+                  className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </label>
+              <label className="block font-medium text-slate-600">
+                OAuth Client ID
+                <input
+                  value={gcClientId}
+                  onChange={(e) => setGcClientId(e.target.value)}
+                  placeholder="xxx.apps.googleusercontent.com"
+                  className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </label>
+              <label className="block font-medium text-slate-600">
+                OAuth Client Secret
+                <input
+                  type="password"
+                  value={gcClientSecret}
+                  onChange={(e) => setGcClientSecret(e.target.value)}
+                  placeholder={gcConfigured ? "已儲存（留空保持不變）" : "GOCSPX-..."}
+                  className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </label>
+              <label className="block font-medium text-slate-600">
+                OAuth Refresh Token (contacts scope)
+                <input
+                  type="password"
+                  value={gcRefreshToken}
+                  onChange={(e) => setGcRefreshToken(e.target.value)}
+                  placeholder={gcConfigured ? "已儲存（留空保持不變）" : "1//0..."}
+                  className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                />
+              </label>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <label className="inline-flex items-center gap-2 font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={gcEnabled}
+                  onChange={(e) => setGcEnabled(e.target.checked)}
+                />
+                啟用新加會員自動同步至 Google Contacts
+              </label>
+              <button
+                type="button"
+                onClick={async () => {
+                  setGcMsg("儲存中...");
+                  const res = await fetch("/api/settings", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      key: "google_contacts",
+                      shopId: 0,
+                      value: {
+                        enabled: gcEnabled,
+                        accountEmail: gcAccountEmail.trim() || "hk.harpcentre@gmail.com",
+                        clientId: gcClientId.trim(),
+                        clientSecret: gcClientSecret.trim(),
+                        refreshToken: gcRefreshToken.trim(),
+                      },
+                    }),
+                  });
+                  if (res.ok) {
+                    const hasAll = Boolean(gcClientId.trim() && (gcConfigured || (gcClientSecret.trim() && gcRefreshToken.trim())));
+                    setGcConfigured(hasAll);
+                    setGcClientSecret("");
+                    setGcRefreshToken("");
+                    setGcMsg("已儲存 Google Contacts 自動同步設定");
+                  } else {
+                    const d = (await res.json().catch(() => ({}))) as { error?: string };
+                    setGcMsg(d.error ?? "儲存失敗");
+                  }
+                }}
+                className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
+              >
+                儲存 Google Contacts 設定
+              </button>
+            </div>
+            {gcMsg ? <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-800">{gcMsg}</div> : null}
           </div>
         </div>
       ) : null}

@@ -13,7 +13,33 @@ export async function GET() {
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const rawSettings = await getAppSettings(auth.session.shopId);
-  const { erun_coupons: _redactedCoupons, ...settings } = rawSettings;
+  const { erun_coupons: _redactedCoupons, google_contacts: rawGc, ...rest } = rawSettings;
+  const gcObj = (rawGc ?? {}) as Record<string, unknown>;
+  const hasEnvCreds = Boolean(
+    process.env.GOOGLE_CONTACTS_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_CONTACTS_CLIENT_SECRET?.trim() &&
+      process.env.GOOGLE_CONTACTS_REFRESH_TOKEN?.trim(),
+  );
+  const hasDbSecret = typeof gcObj.clientSecret === "string" && gcObj.clientSecret.trim().length > 0;
+  const hasDbRefresh = typeof gcObj.refreshToken === "string" && gcObj.refreshToken.trim().length > 0;
+  const clientId =
+    (typeof gcObj.clientId === "string" && gcObj.clientId.trim()) ||
+    process.env.GOOGLE_CONTACTS_CLIENT_ID?.trim() ||
+    "";
+  const settings = {
+    ...rest,
+    google_contacts: {
+      enabled: gcObj.enabled !== false,
+      accountEmail:
+        (typeof gcObj.accountEmail === "string" && gcObj.accountEmail.trim()) ||
+        process.env.GOOGLE_CONTACTS_ACCOUNT?.trim() ||
+        "hk.harpcentre@gmail.com",
+      clientId,
+      hasClientSecret: hasDbSecret || Boolean(process.env.GOOGLE_CONTACTS_CLIENT_SECRET?.trim()),
+      hasRefreshToken: hasDbRefresh || Boolean(process.env.GOOGLE_CONTACTS_REFRESH_TOKEN?.trim()),
+      configured: Boolean((clientId && hasDbSecret && hasDbRefresh) || hasEnvCreds),
+    },
+  };
   return NextResponse.json({ settings });
 }
 
@@ -40,6 +66,27 @@ export async function POST(request: Request) {
     }
   }
 
-  const res = await upsertAppSetting(parsed.data.key, parsed.data.value, parsed.data.shopId);
+  let nextValue = parsed.data.value;
+  if (parsed.data.key === "google_contacts") {
+    const existing = ((await getAppSettings(parsed.data.shopId)).google_contacts ?? {}) as Record<string, unknown>;
+    nextValue = {
+      enabled: nextValue.enabled !== false,
+      accountEmail:
+        typeof nextValue.accountEmail === "string" && nextValue.accountEmail.trim()
+          ? nextValue.accountEmail.trim()
+          : "hk.harpcentre@gmail.com",
+      clientId: typeof nextValue.clientId === "string" ? nextValue.clientId.trim() : String(existing.clientId ?? ""),
+      clientSecret:
+        typeof nextValue.clientSecret === "string" && nextValue.clientSecret.trim()
+          ? nextValue.clientSecret.trim()
+          : String(existing.clientSecret ?? ""),
+      refreshToken:
+        typeof nextValue.refreshToken === "string" && nextValue.refreshToken.trim()
+          ? nextValue.refreshToken.trim()
+          : String(existing.refreshToken ?? ""),
+    };
+  }
+
+  const res = await upsertAppSetting(parsed.data.key, nextValue, parsed.data.shopId);
   return NextResponse.json(res);
 }

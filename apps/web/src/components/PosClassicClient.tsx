@@ -1739,6 +1739,28 @@ export function PosClassicClient({
     );
   }
 
+  /** 全單9折: one-click 10% discount across all discountable items in cart. */
+  function applyWholeBillTenPercentOff() {
+    if (cart.length === 0) {
+      showLegacyMsg("022");
+      return;
+    }
+    const eligible = cart.filter((c) => !c.item.isFixedPrice && c.item.allowItemDiscount !== false);
+    if (eligible.length === 0) {
+      showLegacyMsg("026");
+      return;
+    }
+    setCart((prev) =>
+      prev.map((line) =>
+        !line.item.isFixedPrice && line.item.allowItemDiscount !== false
+          ? { ...line, discountRate: 0.1 }
+          : line,
+      ),
+    );
+    setEntryBuffer("");
+    setStatusMessage("全單9折 (10%) 已套用可折貨品");
+  }
+
   /** 單折: apply numeric entryBuffer % if entered, else cycle one discount rate across discountable lines. */
   function applyBillDiscount() {
     if (cart.length === 0) {
@@ -5806,7 +5828,15 @@ export function PosClassicClient({
                 >
                   C
                 </button>
-                <div className="border border-[#d4d0c8] bg-[#e6e4dc]" aria-hidden="true" />
+                <button
+                  type="button"
+                  title="全單9折"
+                  onClick={applyWholeBillTenPercentOff}
+                  className="flex flex-col items-center justify-center border border-[#c99e00] bg-[#fff3c4] py-1 text-[11px] font-bold leading-tight text-[#7c2d12] hover:bg-[#ffe899] active:bg-[#fde047]"
+                >
+                  <span>全單9折</span>
+                  <span className="text-[9px] font-normal">-10%</span>
+                </button>
                 <div className="border border-[#d4d0c8] bg-[#e6e4dc]" aria-hidden="true" />
               </div>
             </div>

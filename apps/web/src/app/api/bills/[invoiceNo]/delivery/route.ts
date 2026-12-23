@@ -152,6 +152,10 @@ export async function POST(
           .set({ inventoryStatus: "SOLD_PENDING_DELIVERY", updatedAt: new Date() })
           .where(eq(harpInventory.hInvoiceNo, bill.invoiceNo));
       }
+      await tx
+        .update(bills)
+        .set({ updatedAt: new Date() })
+        .where(eq(bills.id, bill.id));
       await tx.insert(auditLogs).values({
         shopId: bill.shopId,
         staffId: auth.session.staffId,

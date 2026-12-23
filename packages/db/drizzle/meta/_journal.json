@@ -57,6 +57,20 @@
       "when": 1797500000000,
       "tag": "0007_erun_maint_parity",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1798016000000,
+      "tag": "0008_bills_updated_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1798017000000,
+      "tag": "0009_normalize_legacy_invoice_no",
+      "breakpoints": true
     }
   ]
 }

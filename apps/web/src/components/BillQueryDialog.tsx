@@ -56,6 +56,7 @@ interface InvoiceRow {
   paidAmountHkd: number;
   balanceDueHkd: number;
   issuedAtIso: string;
+  updatedAtIso?: string;
   deliveryStatus: string | null;
   legacyOrl: string | null;
   deliveryRemarks: string | null;
@@ -1449,7 +1450,23 @@ export function BillQueryDialog({
                               {isSel ? "▸" : ""}
                             </td>
                             <td className="px-1.5 py-1 font-mono whitespace-nowrap">
-                              {r.businessDate} {formatShortTime(r.issuedAtIso)}
+                              {(() => {
+                                const ts = r.updatedAtIso || r.issuedAtIso;
+                                const d = new Date(ts);
+                                if (Number.isNaN(d.getTime())) return `${r.businessDate} ${formatShortTime(r.issuedAtIso)}`;
+                                const p = new Intl.DateTimeFormat("en-CA", {
+                                  timeZone: "Asia/Hong_Kong",
+                                  year: "numeric",
+                                  month: "2-digit",
+                                  day: "2-digit",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  hour12: false,
+                                }).formatToParts(d);
+                                const g = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? "";
+                                const hr = g("hour") === "24" ? "00" : g("hour");
+                                return `${g("year")}-${g("month")}-${g("day")} ${hr}:${g("minute")}`;
+                              })()}
                             </td>
                             <td className="px-1.5 py-1 font-mono font-bold whitespace-nowrap">
                               {r.invoiceNo}

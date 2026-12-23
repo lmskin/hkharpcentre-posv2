@@ -1400,7 +1400,7 @@ export async function listInvoices(params: {
     .from(bills)
     .leftJoin(customers, eq(bills.customerId, customers.id))
     .where(filters.length > 0 ? and(...filters) : undefined)
-    .orderBy(desc(bills.issuedAt), desc(bills.id))
+    .orderBy(desc(bills.updatedAt), desc(bills.id))
     .limit(limit);
 
   if (rows.length === 0) return [];
@@ -1474,10 +1474,11 @@ function buildBillHeaderSearchFilter(q: string, searchField: BillQuerySearchFiel
     case "customer_name":
       return or(like(customers.nameZh, p), like(customers.nameEn, p))!;
     case "invoice_no":
-      return like(bills.invoiceNo, p);
+      return or(like(bills.invoiceNo, p), like(bills.legacyRl, p))!;
     case "search_code":
       return or(
         like(bills.invoiceNo, p),
+        like(bills.legacyRl, p),
         like(bills.legacySc, p),
         like(customers.legacyId, p),
         like(bills.notes, p),
@@ -1514,6 +1515,7 @@ function buildBillHeaderSearchFilter(q: string, searchField: BillQuerySearchFiel
     default:
       return or(
         like(bills.invoiceNo, p),
+        like(bills.legacyRl, p),
         like(bills.legacySc, p),
         like(bills.notes, p),
         like(customers.legacyId, p),
@@ -1605,6 +1607,7 @@ export async function listBillQuery(
       paidAmount: bills.paidAmount,
       balanceDue: bills.balanceDue,
       issuedAt: bills.issuedAt,
+      updatedAt: bills.updatedAt,
       legacySc: bills.legacySc,
       customerLegacyId: customers.legacyId,
       customerNameZh: customers.nameZh,
@@ -1618,7 +1621,7 @@ export async function listBillQuery(
     .leftJoin(customers, eq(bills.customerId, customers.id))
     .leftJoin(deliveryOrders, eq(deliveryOrders.billId, bills.id))
     .where(and(...filters))
-    .orderBy(desc(bills.issuedAt), desc(bills.id))
+    .orderBy(desc(bills.updatedAt), desc(bills.id))
     .limit(subFilter === "last30" ? 30 : 200);
 
   const pmtLabelsByBill = new Map<number, string[]>();
@@ -1661,6 +1664,7 @@ export async function listBillQuery(
       paidAmountHkd: Number(row.paidAmount),
       balanceDueHkd: Number(row.balanceDue),
       issuedAtIso: row.issuedAt.toISOString(),
+      updatedAtIso: row.updatedAt.toISOString(),
       deliveryStatus: row.deliveryStatus,
       scheduledDate: row.scheduledDate ? formatHktBusinessDate(row.scheduledDate) : null,
       legacyOrl: row.legacyOrl ?? "",
@@ -1873,7 +1877,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
     .from(bills)
     .leftJoin(customers, eq(bills.customerId, customers.id))
     .leftJoin(staff, eq(bills.staffId, staff.id))
-    .where(eq(bills.invoiceNo, invoiceNo))
+    .where(or(eq(bills.invoiceNo, invoiceNo), eq(bills.legacyRl, invoiceNo)))
     .limit(1);
 
   if (!bill) return null;
@@ -2005,7 +2009,9 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       referenceNo: p.referenceNo,
       remarks: p.remarks ?? "",
     })),
-    settings,
+    settings: Object.fromEntries(
+      Object.entries(settings).filter(([k]) => k !== "erun_coupons" && k !== "google_contacts"),
+    ),
   };
 }
 

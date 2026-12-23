@@ -773,13 +773,16 @@ async function main() {
                 csts: b.CSTS,
               });
             }
+            const invoiceNo = /^[RT]\d{18}$/.test(rl)
+              ? rl.slice(0, 3) + rl.slice(9, 11) + rl.slice(13)
+              : rl;
             return [
               rl,
               shopIdBySn.get(b.SN) ?? shopIdBySn.get(1)!,
               termIdBySnMn.get(`${b.SN}:${b.MN}`) ?? termIdBySnMn.get("1:1")!,
               b.US !== null ? (staffIdByUs.get(b.US) ?? null) : null,
               sc && customerIdByLegacyId.has(sc) ? customerIdByLegacyId.get(sc)! : null,
-              rl,
+              invoiceNo,
               mapXcToDocType(b.XC),
               tableName,
               sc || null,

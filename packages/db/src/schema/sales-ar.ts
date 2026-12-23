@@ -60,6 +60,7 @@ export const bills = mysqlTable(
     paidAmount: decimal("paid_amount", { precision: 18, scale: 4 }).notNull().default("0.0000"),
     balanceDue: decimal("balance_due", { precision: 18, scale: 4 }).notNull().default("0.0000"),
     issuedAt: datetime("issued_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: datetime("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
     paidAt: datetime("paid_at"),
     fulfilledBusinessDate: varchar("fulfilled_business_date", { length: 10 }), // YYYY-MM-DD (HKT): completion/pickup date (BSD when CSTS=5)
     pickupDate: varchar("pickup_date", { length: 10 }), // YYYY-MM-DD (HKT): explicit pickup/delivery completion date (PUD)

@@ -1668,6 +1668,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="查單"]').first().click();
     await expect(qDlg).toBeVisible();
     await qDlg.getByRole("button", { name: "所有單", exact: true }).click();
+    await expect(qDlg.locator("table").last().locator("tbody tr").first()).toContainText(heldInvoiceNo);
     await qDlg.locator("tbody tr", { hasText: heldInvoiceNo }).first().click();
     await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText("** Fully Paid **");
     await expect(printPortal).toContainText("** Fully Paid **");
@@ -1681,6 +1682,12 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.locator('button[title="語文切換"]').click();
     await expect(printPortal).toContainText("** Paid in Full **");
     await qDlg.getByRole("button", { name: "離開", exact: true }).click();
+
+    // 4b. Verify bottom-right 全單9折 button applies 10% across discountable items
+    await enterBarcodeOnPos(page, "210810");
+    await page.locator('button[title="全單9折"]').click();
+    await expect(page.locator("tbody tr", { hasText: "210810" }).first().locator("td").nth(6)).toHaveText("10");
+    await page.locator('button[title="取消項目"]').click();
 
     // 5. Legacy 報銷 (WRITE_OFF) screen with harp string category rail, octave sub-tabs, 5x5 string quick-pick, & keypad qty
     await page.getByRole("button", { name: /其他交易/ }).click();
@@ -1894,8 +1901,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.locator('button[title="查單"]').first().click();
     const qDlg = page.getByRole("dialog", { name: "查單" });
     await expect(qDlg).toBeVisible();
-    // Verify newly synced 2026-12-19 Shop1 legacy bill R992612190110128592 is visible in 查單
-    await qDlg.locator("tbody tr", { hasText: "R992612190110128592" }).first().waitFor({ state: "visible" });
+    // Verify newly synced 2026-12-19 Shop1 legacy bill R9901128592 (from RL R992612190110128592) is visible in 查單
+    await qDlg.locator("tbody tr", { hasText: "R9901128592" }).first().waitFor({ state: "visible" });
     await qDlg.locator("tbody tr", { hasText: newInvoiceNo }).first().click();
     await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText(newInvoiceNo);
     // Verify 查單 preview follows global FormalInvoiceSheet layout

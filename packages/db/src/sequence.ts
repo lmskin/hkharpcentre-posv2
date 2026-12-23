@@ -8,8 +8,9 @@ import type { HarpDb } from "./client";
  * Legacy eRun ByBill document prefixes:
  *   R + 2-digit XC for retail / return
  *   T + 2-digit XC for invoice / office / payout / stock / CRM
- * Combined format: <R|T><XC:2><legacy_sn:2><legacy_mn:1><seq:5+>
- * Example: RETAIL_SALE (xc=99, shop=1, terminal=1, seq=30005) -> R9901130005
+ * Combined format (11 chars, matching legacy UI & receipts):
+ *   <R|T><XC:2><legacy_sn:2><legacy_mn:1><seq:5+>
+ * Example: RETAIL_SALE (xc=99, shop=1, terminal=1, seq=30027) -> R9901130027
  */
 export const LEGACY_DOC_PREFIX: Record<BillDocType, string> = {
   RETAIL_SALE: "R99",
@@ -32,10 +33,11 @@ export function formatLegacyDocumentNumber(params: {
   legacySn: number;
   legacyMn: number;
   seq: number;
+  businessDate?: string;
 }): string {
   const docPrefix = LEGACY_DOC_PREFIX[params.docType] ?? params.fallbackPrefix ?? "R99";
   const sn = String(params.legacySn).padStart(2, "0");
-  // Keep single-digit terminal format identical to legacy (e.g. R9901130005), while disambiguating 2+ digit Mn
+  // Keep single-digit terminal format identical to legacy (e.g. R9901130027), while disambiguating 2+ digit Mn
   const mn = params.legacyMn >= 10 ? `M${String(params.legacyMn).padStart(2, "0")}` : String(params.legacyMn);
   const seqStr = String(params.seq).padStart(5, "0");
   return `${docPrefix}${sn}${mn}${seqStr}`;
@@ -45,7 +47,7 @@ type TxOrDb = Pick<HarpDb, "execute" | "select" | "update">;
 
 export async function allocateNextDocumentNumberInTx(
   tx: TxOrDb,
-  params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string },
+  params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string; businessDate?: string },
 ): Promise<string> {
   await tx.execute(
     sql`INSERT IGNORE INTO bill_sequences (shop_id, terminal_id, doc_type, next_seq) VALUES (${params.shopId}, ${params.terminalId}, ${params.docType}, 1)`,
@@ -87,16 +89,17 @@ export async function allocateNextDocumentNumberInTx(
     legacySn: shopRow?.legacySn ?? params.shopId,
     legacyMn: terminalRow?.legacyMn ?? params.terminalId,
     seq,
+    businessDate: params.businessDate,
   });
 }
 
 /**
- * Allocates the next monotonic legacy-format invoice/receipt number (e.g. R9901130005)
+ * Allocates the next monotonic legacy-format invoice/receipt number (e.g. R992612230110030027)
  * using atomic INSERT IGNORE + MySQL row-level locking (SELECT ... FOR UPDATE inside db.transaction).
  */
 export async function allocateNextDocumentNumber(
   db: HarpDb,
-  params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string },
+  params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string; businessDate?: string },
 ): Promise<string> {
   return db.transaction((tx) => allocateNextDocumentNumberInTx(tx, params));
 }

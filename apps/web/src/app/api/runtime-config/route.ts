@@ -25,7 +25,7 @@ export async function GET() {
     getDiscountPresets(),
     getEffectivePermissionsForLevel(roleLevel),
   ]);
-  const { erun_coupons: _redactedCoupons, ...settings } = rawSettings;
+  const { erun_coupons: _redactedCoupons, google_contacts: _redactedGc, ...settings } = rawSettings;
   const rawFx = (settings.fx_rates ?? {}) as { RMB?: unknown; USD?: unknown; updatedAtIso?: unknown };
   const rmbRate = Number(rawFx.RMB);
   const usdRate = Number(rawFx.USD);

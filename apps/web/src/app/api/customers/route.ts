@@ -13,6 +13,7 @@ import {
   type CustomerSortBy,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
+import { syncNewCustomerToGoogleContacts } from "@/lib/google-contacts";
 
 const AdjustPointsSchema = z.object({
   action: z.literal("adjust_points"),
@@ -115,7 +116,21 @@ export async function POST(request: Request) {
   }
 
   try {
+    const isNewCustomer = !parsed.data.id;
     const res = await upsertCustomerRecord(parsed.data);
+    if (isNewCustomer) {
+      const googleContactsSync = await syncNewCustomerToGoogleContacts({
+        legacyId: res.legacyId,
+        nameZh: parsed.data.nameZh,
+        nameEn: parsed.data.nameEn,
+        phone: parsed.data.phone,
+        phone2: parsed.data.phone2,
+        email: parsed.data.email,
+        address: parsed.data.address,
+        remarks: parsed.data.remarks,
+      });
+      return NextResponse.json({ ...res, googleContactsSync }, { status: 201 });
+    }
     return NextResponse.json(res, { status: 201 });
   } catch (err) {
     return NextResponse.json(
