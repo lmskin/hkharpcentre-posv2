@@ -84,12 +84,14 @@ export function LegacyStatsWorkspace({
     from?: string;
     to?: string;
     sort?: "default" | "qty_desc" | "sales_desc" | "sales_asc";
+    match?: "prefix" | "contains" | "suffix";
     query?: string;
     cat?: string;
   }) {
     const f = overrides?.from ?? fromDate;
     const t = overrides?.to ?? toDate;
     const s = overrides?.sort ?? sortBy;
+    const m = overrides?.match ?? matchMode;
     const curQ = overrides?.query ?? q;
     const curCat = overrides?.cat ?? categoryC1;
     if (f > t) {
@@ -104,7 +106,7 @@ export function LegacyStatsWorkspace({
         kind,
         from: f,
         to: t,
-        matchMode,
+        matchMode: m,
         sortBy: s,
       });
       if (curQ.trim()) sp.set("q", curQ.trim());
@@ -204,7 +206,11 @@ export function LegacyStatsWorkspace({
             <select
               aria-label="搜尋比對模式"
               value={matchMode}
-              onChange={(e) => setMatchMode(e.target.value as "prefix" | "contains" | "suffix")}
+              onChange={(e) => {
+                const nextMatch = e.target.value as "prefix" | "contains" | "suffix";
+                setMatchMode(nextMatch);
+                if (hasLoaded) void runQuery({ match: nextMatch });
+              }}
               className="border border-[#aca899] bg-[#f0f0f0] px-1 py-0.5 text-[12px]"
             >
               <option value="prefix">ab..</option>
@@ -220,8 +226,12 @@ export function LegacyStatsWorkspace({
                 historyKey={`stats_${kind}_q`}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
+                onValueSelect={(val) => {
+                  setQ(val);
+                  void runQuery({ query: val });
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void runQuery();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void runQuery();
                 }}
                 placeholder=""
                 className="w-full border border-[#7f9db9] bg-white px-2 py-0.5 text-[12px]"
@@ -251,7 +261,11 @@ export function LegacyStatsWorkspace({
               <select
                 aria-label="貨品分類"
                 value={categoryC1}
-                onChange={(e) => setCategoryC1(e.target.value)}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setCategoryC1(nextCat);
+                  if (hasLoaded) void runQuery({ cat: nextCat });
+                }}
                 className="w-36 border border-[#7f9db9] bg-white px-1 py-0.5 text-[11px]"
               >
                 <option value="">全部分類</option>
@@ -371,6 +385,9 @@ export function LegacyStatsWorkspace({
                   aria-label="開始日期"
                   value={fromDate}
                   onChange={(e) => setFromDate(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void runQuery();
+                  }}
                   className="border border-[#7f9db9] bg-white px-1 py-0.5 font-mono text-[11px]"
                 />
                 <span>至</span>
@@ -379,6 +396,9 @@ export function LegacyStatsWorkspace({
                   aria-label="結束日期"
                   value={toDate}
                   onChange={(e) => setToDate(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void runQuery();
+                  }}
                   className="border border-[#7f9db9] bg-white px-1 py-0.5 font-mono text-[11px]"
                 />
               </div>

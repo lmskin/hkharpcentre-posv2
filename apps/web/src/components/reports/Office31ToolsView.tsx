@@ -282,13 +282,14 @@ export function Office31ToolsView({
   const [cgLoading, setCgLoading] = useState(false);
   const [cgApplying, setCgApplying] = useState(false);
 
-  const loadCheckBills = useCallback(async () => {
+  const loadCheckBills = useCallback(async (invoiceNoOverride?: string) => {
     setChkLoading(true);
     setError("");
     try {
+      const targetInv = (invoiceNoOverride ?? chkInvoiceNo).trim();
       const sp = new URLSearchParams({ tool: "check_bills", from: chkFrom, to: chkTo });
       if (chkDocType) sp.set("docType", chkDocType);
-      if (chkInvoiceNo.trim()) sp.set("invoiceNo", chkInvoiceNo.trim());
+      if (targetInv) sp.set("invoiceNo", targetInv);
       const res = await fetch(`/api/office-tools?${sp.toString()}`);
       const body = (await res.json()) as CheckBillData & { error?: string };
       if (!res.ok) throw new Error(body.error ?? "未能執行單據核對");
@@ -319,14 +320,16 @@ export function Office31ToolsView({
     }
   }, []);
 
-  const loadCostOrFifo = useCallback(async () => {
+  const loadCostOrFifo = useCallback(async (modeOverride?: "verify" | "fifo", qOverride?: string) => {
+    const activeMode = modeOverride ?? costMode;
+    const activeQ = (qOverride ?? costQ).trim();
     setCostLoading(true);
     setError("");
     try {
-      if (costMode === "verify") {
+      if (activeMode === "verify") {
         const sp = new URLSearchParams({ tool: "verify_cost", driftPct: costDriftPct });
         if (costCat !== "") sp.set("categoryC1", costCat);
-        if (costQ.trim()) sp.set("q", costQ.trim());
+        if (activeQ) sp.set("q", activeQ);
         const res = await fetch(`/api/office-tools?${sp.toString()}`);
         const body = (await res.json()) as VerifyCostData & { error?: string };
         if (!res.ok) throw new Error(body.error ?? "未能執行成本核對");
@@ -338,7 +341,7 @@ export function Office31ToolsView({
           positiveOnly: fifoPositiveOnly ? "1" : "0",
         });
         if (costCat !== "") sp.set("categoryC1", costCat);
-        if (costQ.trim()) sp.set("q", costQ.trim());
+        if (activeQ) sp.set("q", activeQ);
         const res = await fetch(`/api/office-tools?${sp.toString()}`);
         const body = (await res.json()) as FifoData & { error?: string };
         if (!res.ok) throw new Error(body.error ?? "未能計算 FIFO 存貨估值");
@@ -498,7 +501,13 @@ export function Office31ToolsView({
       {/* ================================================================= */}
       {subTab === "check_bills" ? (
         <>
-          <div className="print-hide flex flex-wrap items-center gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-2 text-[12px]">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadCheckBills();
+            }}
+            className="print-hide flex flex-wrap items-center gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-2 text-[12px]"
+          >
             <label>
               由
               <input type="date" value={chkFrom} onChange={(e) => setChkFrom(e.target.value)} className={`${reportInput} ml-1`} />
@@ -521,11 +530,15 @@ export function Office31ToolsView({
               historyKey="office31_chkbill_inv"
               value={chkInvoiceNo}
               onChange={(e) => setChkInvoiceNo(e.target.value)}
+              onValueSelect={(val) => {
+                setChkInvoiceNo(val);
+                void loadCheckBills(val);
+              }}
               placeholder="篩選單號 (可留空)"
               className={`${reportInput} w-44`}
             />
             <div className="ml-auto flex gap-1.5">
-              <button type="button" disabled={chkLoading} onClick={() => void loadCheckBills()} className={reportBtn}>
+              <button type="submit" disabled={chkLoading} className={reportBtn}>
                 {chkLoading ? "核對中…" : "開始核對單據"}
               </button>
               <button
@@ -553,7 +566,7 @@ export function Office31ToolsView({
                 匯出 Excel
               </button>
             </div>
-          </div>
+          </form>
 
           <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
             <ReportPaper
@@ -694,6 +707,10 @@ export function Office31ToolsView({
                 historyKey="office31_cmp_a"
                 value={cmpA}
                 onChange={(e) => setCmpA(e.target.value)}
+                onValueSelect={(val) => {
+                  setCmpA(val);
+                  void loadCompareBills(val, cmpB);
+                }}
                 placeholder="例如 R992612180110128581"
                 className={`${reportInput} w-52 font-mono`}
               />
@@ -707,6 +724,10 @@ export function Office31ToolsView({
                 historyKey="office31_cmp_b"
                 value={cmpB}
                 onChange={(e) => setCmpB(e.target.value)}
+                onValueSelect={(val) => {
+                  setCmpB(val);
+                  if (cmpA.trim()) void loadCompareBills(cmpA, val);
+                }}
                 placeholder="可選：另一張相關單號"
                 className={`${reportInput} w-52 font-mono`}
               />
@@ -956,11 +977,20 @@ export function Office31ToolsView({
       {/* ================================================================= */}
       {subTab === "cost_fifo" ? (
         <>
-          <div className="print-hide flex flex-wrap items-center gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-2 text-[12px]">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadCostOrFifo();
+            }}
+            className="print-hide flex flex-wrap items-center gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-2 text-[12px]"
+          >
             <div className="flex gap-1">
               <button
                 type="button"
-                onClick={() => setCostMode("verify")}
+                onClick={() => {
+                  setCostMode("verify");
+                  if (!verifyData) void loadCostOrFifo("verify");
+                }}
                 className={`border border-[#7f9db9] px-2.5 py-1 ${
                   costMode === "verify" ? "bg-[#316ac5] font-bold text-white" : "bg-white text-black"
                 }`}
@@ -969,7 +999,10 @@ export function Office31ToolsView({
               </button>
               <button
                 type="button"
-                onClick={() => setCostMode("fifo")}
+                onClick={() => {
+                  setCostMode("fifo");
+                  if (!fifoData) void loadCostOrFifo("fifo");
+                }}
                 className={`border border-[#7f9db9] px-2.5 py-1 ${
                   costMode === "fifo" ? "bg-[#316ac5] font-bold text-white" : "bg-white text-black"
                 }`}
@@ -985,10 +1018,17 @@ export function Office31ToolsView({
                 </option>
               ))}
             </select>
-            <input
+            <AutoSuggestInput
+              theme="legacy"
               type="search"
+              suggestKind="product"
+              historyKey="office31_cost_q"
               value={costQ}
               onChange={(e) => setCostQ(e.target.value)}
+              onValueSelect={(val) => {
+                setCostQ(val);
+                void loadCostOrFifo(undefined, val);
+              }}
               placeholder="搜尋 SKU / UBC / 貨品"
               className={`${reportInput} w-40`}
             />
@@ -1022,7 +1062,7 @@ export function Office31ToolsView({
               </>
             )}
             <div className="ml-auto flex gap-1.5">
-              <button type="button" disabled={costLoading} onClick={() => void loadCostOrFifo()} className={reportBtn}>
+              <button type="submit" disabled={costLoading} className={reportBtn}>
                 {costLoading ? "計算中…" : "重新計算"}
               </button>
               <button
@@ -1074,7 +1114,7 @@ export function Office31ToolsView({
                 匯出 Excel
               </button>
             </div>
-          </div>
+          </form>
 
           <div className="legacy-report-scroll min-h-0 flex-1 overflow-auto bg-white">
             {costMode === "verify" ? (
@@ -1282,6 +1322,12 @@ export function Office31ToolsView({
                 type="search"
                 value={cgQ}
                 onChange={(e) => setCgQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void loadCustomerGrades();
+                  }
+                }}
                 placeholder="客戶編號 / 姓名 / 電話"
                 className={`${reportInput} w-40`}
               />
@@ -1341,6 +1387,12 @@ export function Office31ToolsView({
                       placeholder="不設"
                       value={cgThresholds[g.id] ?? ""}
                       onChange={(e) => setCgThresholds((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void loadCustomerGrades();
+                        }
+                      }}
                       className="w-20 border-b border-[#7f9db9] px-1 text-right font-mono outline-none"
                     />
                   </label>

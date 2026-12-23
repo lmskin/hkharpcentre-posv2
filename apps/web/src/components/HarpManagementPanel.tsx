@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   HarpInventoryRecord,
   HarpInventoryStatus,
   HarpRentalLocationStatus,
   HarpRentalRecord,
 } from "@hkharp/db";
+import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import { downloadExcelFile } from "@/lib/excel-export";
 
 type PanelTab = "list" | "rental";
@@ -100,6 +101,9 @@ export function HarpManagementPanel({
 }) {
   const [tab, setTab] = useState<PanelTab>(initialTab);
   const [invStatus, setInvStatus] = useState<string>("IN_STOCK");
+  const manualInvStatusRef = useRef(false);
+  const invSeqRef = useRef(0);
+  const rentalSeqRef = useRef(0);
   const [invOnlySh, setInvOnlySh] = useState(false);
   const [invQuery, setInvQuery] = useState("");
   const [invItems, setInvItems] = useState<HarpInventoryRecord[]>([]);
@@ -166,6 +170,7 @@ export function HarpManagementPanel({
   } | null>(null);
 
   const loadHarplist = useCallback(async () => {
+    const seq = ++invSeqRef.current;
     setLoading(true);
     try {
       const sp = new URLSearchParams({
@@ -176,23 +181,28 @@ export function HarpManagementPanel({
       });
       if (invOnlySh) sp.set("onlySecondhand", "1");
       const res = await fetch(`/api/harps?${sp.toString()}`);
+      if (seq !== invSeqRef.current) return;
       if (!res.ok) throw new Error("未能讀取豎琴清單");
       const data = (await res.json()) as {
         items: HarpInventoryRecord[];
         total: number;
         statusCounts: Record<string, number>;
       };
+      if (seq !== invSeqRef.current) return;
       setInvItems(data.items ?? []);
       setInvTotal(data.total ?? 0);
       setInvCounts(data.statusCounts ?? {});
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "未能讀取豎琴清單");
+      if (seq === invSeqRef.current) {
+        setMsg(err instanceof Error ? err.message : "未能讀取豎琴清單");
+      }
     } finally {
-      setLoading(false);
+      if (seq === invSeqRef.current) setLoading(false);
     }
   }, [invStatus, invOnlySh, invQuery]);
 
   const loadRentals = useCallback(async () => {
+    const seq = ++rentalSeqRef.current;
     setLoading(true);
     try {
       const sp = new URLSearchParams({
@@ -201,17 +211,21 @@ export function HarpManagementPanel({
         q: rentalQuery.trim(),
       });
       const res = await fetch(`/api/harps?${sp.toString()}`);
+      if (seq !== rentalSeqRef.current) return;
       if (!res.ok) throw new Error("未能讀取已出租豎琴表");
       const data = (await res.json()) as {
         items: HarpRentalRecord[];
         statusCounts: Record<string, number>;
       };
+      if (seq !== rentalSeqRef.current) return;
       setRentalItems(data.items ?? []);
       setRentalCounts(data.statusCounts ?? {});
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "未能讀取已出租豎琴表");
+      if (seq === rentalSeqRef.current) {
+        setMsg(err instanceof Error ? err.message : "未能讀取已出租豎琴表");
+      }
     } finally {
-      setLoading(false);
+      if (seq === rentalSeqRef.current) setLoading(false);
     }
   }, [rentalStatus, rentalQuery]);
 
@@ -684,7 +698,10 @@ export function HarpManagementPanel({
               <button
                 key={st}
                 type="button"
-                onClick={() => setInvStatus(st)}
+                onClick={() => {
+                  manualInvStatusRef.current = true;
+                  setInvStatus(st);
+                }}
                 className={`border px-2 py-0.5 text-[11px] font-bold ${
                   invStatus === st ? "ring-2 ring-[#316ac5] " + cls : cls
                 }`}
@@ -705,7 +722,19 @@ export function HarpManagementPanel({
             <input
               type="search"
               value={invQuery}
-              onChange={(e) => setInvQuery(e.target.value)}
+              onChange={(e) => {
+                const nextQ = e.target.value;
+                setInvQuery(nextQ);
+                if (!manualInvStatusRef.current) {
+                  setInvStatus(nextQ.trim() ? "ALL" : "IN_STOCK");
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void loadHarplist();
+                }
+              }}
               placeholder="搜尋 Model / S/N / 貨碼 / 客戶 / 單號"
               className={`${INPUT_CLS} ml-auto w-60`}
             />
@@ -763,7 +792,16 @@ export function HarpManagementPanel({
                 ) : invItems.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="py-10 text-center text-[#555]">
-                      找不到符合條件的豎琴紀錄
+                      <div>找不到符合條件的豎琴紀錄</div>
+                      {invStatus !== "ALL" && invQuery.trim() !== "" ? (
+                        <button
+                          type="button"
+                          onClick={() => setInvStatus("ALL")}
+                          className="mt-2 border border-[#7f9db9] bg-white px-3 py-1 text-[11px] font-bold text-[#0a246a] hover:bg-[#eef4ff]"
+                        >
+                          切換至「全部狀態」搜尋「{invQuery.trim()}」
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 ) : (
@@ -885,6 +923,12 @@ export function HarpManagementPanel({
               type="search"
               value={rentalQuery}
               onChange={(e) => setRentalQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void loadRentals();
+                }
+              }}
               placeholder="搜尋 Model / S/N / 客戶 / 電話 / 備註"
               className={`${INPUT_CLS} ml-auto w-60`}
             />
@@ -1032,7 +1076,13 @@ export function HarpManagementPanel({
           aria-modal="true"
           aria-label="豎琴清單編輯"
         >
-          <div className="w-[560px] max-w-full border-2 border-[#0a246a] bg-[#f0f0f0] text-[12px] text-black shadow-2xl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy) void saveInventoryModal();
+            }}
+            className="w-[560px] max-w-full border-2 border-[#0a246a] bg-[#f0f0f0] text-[12px] text-black shadow-2xl"
+          >
             <div className="bg-[#0a246a] px-3 py-1.5 font-bold text-white">
               {invModal.mode === "batch"
                 ? "批量登記豎琴 S/N（新琴到貨 / 同型號多部 S/N）"
@@ -1042,12 +1092,23 @@ export function HarpManagementPanel({
             </div>
             <div className="max-h-[75vh] space-y-2.5 overflow-y-auto p-4">
               <label className="block">
-                <span className="font-bold">對應 POS 貨品編碼 (Product Code / SKU)</span>
-                <select
+                <span className="font-bold">
+                  對應 POS 貨品編碼 (Product Code / SKU{invModal.mode === "batch" ? " *" : " 選填"})
+                </span>
+                <AutoSuggestInput
+                  theme="legacy"
+                  suggestKind="product"
+                  valueField="sku"
+                  suggestions={harpCatalog.map((p) => ({
+                    value: p.barcode,
+                    label: `${p.nameEn || p.nameZh}${p.colorName ? ` (${p.colorName})` : ""}`,
+                    sublabel: p.ubc || undefined,
+                  }))}
+                  historyKey="harp_inv_sku"
                   value={invModal.sku}
                   onChange={(e) => {
                     const nextSku = e.target.value;
-                    const hit = harpCatalog.find((p) => p.barcode === nextSku);
+                    const hit = harpCatalog.find((p) => p.barcode.toLowerCase() === nextSku.trim().toLowerCase());
                     setInvModal((prev) =>
                       prev
                         ? {
@@ -1061,15 +1122,28 @@ export function HarpManagementPanel({
                         : prev,
                     );
                   }}
-                  className={`${INPUT_CLS} mt-1 w-full`}
-                >
-                  <option value="">-- 選擇豎琴 Product Code (選填) --</option>
-                  {harpCatalog.map((p) => (
-                    <option key={p.id} value={p.barcode}>
-                      {p.barcode} · {p.nameEn || p.nameZh} {p.colorName ? `(${p.colorName})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  onValueSelect={(nextSku, item) => {
+                    const hit = harpCatalog.find((p) => p.barcode.toLowerCase() === nextSku.trim().toLowerCase());
+                    setInvModal((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            sku: nextSku,
+                            model: hit ? hit.nameEn || hit.nameZh : (item.fields?.nameEn || item.fields?.nameZh || prev.model),
+                            color: hit?.colorName || prev.color,
+                            sellingPriceText:
+                              hit && hit.sellPriceHkd > 0
+                                ? String(hit.sellPriceHkd)
+                                : item.fields?.price && Number(item.fields.price) > 0
+                                  ? item.fields.price
+                                  : prev.sellingPriceText,
+                          }
+                        : prev,
+                    );
+                  }}
+                  placeholder={invModal.mode === "batch" ? "輸入或選擇豎琴 SKU (必填)" : "輸入或選擇豎琴 SKU (選填)"}
+                  className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                />
               </label>
 
               {invModal.mode === "batch" ? (
@@ -1385,9 +1459,8 @@ export function HarpManagementPanel({
             </div>
             <div className="flex justify-end gap-2 border-t border-[#aca899] p-2.5">
               <button
-                type="button"
+                type="submit"
                 disabled={busy}
-                onClick={() => void saveInventoryModal()}
                 className="border border-[#0a246a] bg-[#316ac5] px-5 py-1 font-bold text-white hover:bg-[#2354a3] disabled:opacity-40"
               >
                 儲存
@@ -1396,7 +1469,7 @@ export function HarpManagementPanel({
                 取消
               </button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
 
@@ -1408,7 +1481,13 @@ export function HarpManagementPanel({
           aria-modal="true"
           aria-label="已出租豎琴編輯"
         >
-          <div className="w-[520px] max-w-full border-2 border-[#0a246a] bg-[#f0f0f0] text-[12px] text-black shadow-2xl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy) void saveRentalModal();
+            }}
+            className="w-[520px] max-w-full border-2 border-[#0a246a] bg-[#f0f0f0] text-[12px] text-black shadow-2xl"
+          >
             <div className="bg-[#0a246a] px-3 py-1.5 font-bold text-white">
               {rentalModal.id ? `修改租琴/存琴紀錄 #${rentalModal.id}` : "新增租琴 / 存琴紀錄"}
             </div>
@@ -1529,12 +1608,36 @@ export function HarpManagementPanel({
               </label>
               <label className="block">
                 貨品編碼 (SKU)
-                <input
-                  type="text"
+                <AutoSuggestInput
+                  theme="legacy"
+                  suggestKind="product"
+                  valueField="sku"
+                  suggestions={harpCatalog.map((p) => ({
+                    value: p.barcode,
+                    label: `${p.nameEn || p.nameZh}${p.colorName ? ` (${p.colorName})` : ""}`,
+                    sublabel: p.ubc || undefined,
+                  }))}
+                  historyKey="harp_rental_sku"
                   value={rentalModal.sku}
                   onChange={(e) =>
                     setRentalModal((prev) => (prev ? { ...prev, sku: e.target.value } : prev))
                   }
+                  onValueSelect={(nextSku, item) => {
+                    const hit = harpCatalog.find((p) => p.barcode.toLowerCase() === nextSku.trim().toLowerCase());
+                    setRentalModal((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            sku: nextSku,
+                            model: prev.model || (hit ? hit.nameEn || hit.nameZh : (item.fields?.nameEn || item.fields?.nameZh || "")),
+                            color: prev.color || hit?.colorName || "",
+                            buyoutPriceText:
+                              prev.buyoutPriceText ||
+                              (hit && hit.sellPriceHkd > 0 ? String(hit.sellPriceHkd) : ""),
+                          }
+                        : prev,
+                    );
+                  }}
                   className={`${INPUT_CLS} mt-1 w-full font-mono`}
                 />
               </label>
@@ -1590,9 +1693,8 @@ export function HarpManagementPanel({
             </div>
             <div className="flex justify-end gap-2 border-t border-[#aca899] p-2.5">
               <button
-                type="button"
+                type="submit"
                 disabled={busy}
-                onClick={() => void saveRentalModal()}
                 className="border border-[#0a246a] bg-[#316ac5] px-5 py-1 font-bold text-white hover:bg-[#2354a3] disabled:opacity-40"
               >
                 儲存
@@ -1601,7 +1703,7 @@ export function HarpManagementPanel({
                 取消
               </button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
     </div>

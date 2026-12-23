@@ -2420,7 +2420,26 @@ export function CatalogManagementPanel({
               </div>
 
               {builderAddTabOpen && builderMenu ? (
-                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-xs">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (busy || !builderNewTabZh.trim()) return;
+                    if (builderMenu.legacyC1 === null || builderMenu.legacyC1 === undefined) return;
+                    void postCategoryAction({
+                      action: "upsert_subcategory",
+                      legacyC1: builderMenu.legacyC1,
+                      nameZh: builderNewTabZh.trim(),
+                      nameEn: builderNewTabEn.trim() || builderNewTabZh.trim(),
+                    }).then((res) => {
+                      if (res) {
+                        if (res.legacyC1s1 !== undefined) setBuilderFt(res.legacyC1s1);
+                        setBuilderAddTabOpen(false);
+                        showToast(`已新增分頁：${builderNewTabZh.trim()}`);
+                      }
+                    });
+                  }}
+                  className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-xs"
+                >
                   <span className="font-bold text-emerald-900">新增分頁至 {builderMenu.titleZh}:</span>
                   <input
                     value={builderNewTabZh}
@@ -2435,23 +2454,8 @@ export function CatalogManagementPanel({
                     className="rounded border border-emerald-400 bg-white px-2 py-1"
                   />
                   <button
-                    type="button"
+                    type="submit"
                     disabled={busy || !builderNewTabZh.trim()}
-                    onClick={() => {
-                      if (builderMenu.legacyC1 === null || builderMenu.legacyC1 === undefined) return;
-                      void postCategoryAction({
-                        action: "upsert_subcategory",
-                        legacyC1: builderMenu.legacyC1,
-                        nameZh: builderNewTabZh.trim(),
-                        nameEn: builderNewTabEn.trim() || builderNewTabZh.trim(),
-                      }).then((res) => {
-                        if (res) {
-                          if (res.legacyC1s1 !== undefined) setBuilderFt(res.legacyC1s1);
-                          setBuilderAddTabOpen(false);
-                          showToast(`已新增分頁：${builderNewTabZh.trim()}`);
-                        }
-                      });
-                    }}
                     className="rounded bg-emerald-700 px-3 py-1 font-bold text-white"
                   >
                     確定新增
@@ -2463,7 +2467,7 @@ export function CatalogManagementPanel({
                   >
                     取消
                   </button>
-                </div>
+                </form>
               ) : null}
 
               {/* 5x5 Button Grid */}
@@ -2794,9 +2798,50 @@ export function CatalogManagementPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-slate-900">批量條碼標籤佇列 ({batchQueue.length} 款 / {batchQueue.reduce((s, r) => s + r.qty, 0)} 張)</h2>
                   <div className="flex gap-1.5 text-xs">
-                    <input
+                    <AutoSuggestInput
+                      theme="modern"
+                      suggestKind="product"
+                      valueField="sku"
+                      historyKey="bo_batch_label_sku"
                       value={batchSkuInput}
                       onChange={(e) => setBatchSkuInput(e.target.value)}
+                      onValueSelect={(val) => {
+                        const code = val.trim();
+                        if (!code) return;
+                        void fetch(`/api/products?exactCode=${encodeURIComponent(code)}`)
+                          .then((r) => (r.ok ? r.json() : null))
+                          .then((d: { item?: ProductRow | null } | null) => {
+                            if (!d?.item) return showToast(`找不到貨品：${code}`, true);
+                            const p = d.item;
+                            setBatchQueue((prev) => {
+                              const idx = prev.findIndex((e) => e.sku === p.sku);
+                              if (idx >= 0) return prev.map((e, i) => (i === idx ? { ...e, qty: e.qty + 1 } : e));
+                              return [...prev, { sku: p.sku, ubc: p.ubc ?? "", nameZh: p.nameZh, nameEn: p.nameEn, priceHkd: p.fixedPriceHkd ?? p.unitPriceHkd, qty: 1 }];
+                            });
+                            setBatchSkuInput("");
+                          })
+                          .catch(() => showToast("讀取貨品失敗", true));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          const code = batchSkuInput.trim();
+                          if (!code) return;
+                          setBatchSkuInput("");
+                          void fetch(`/api/products?exactCode=${encodeURIComponent(code)}`)
+                            .then((r) => (r.ok ? r.json() : null))
+                            .then((d: { item?: ProductRow | null } | null) => {
+                              if (!d?.item) return showToast(`找不到貨品：${code}`, true);
+                              const p = d.item;
+                              setBatchQueue((prev) => {
+                                const idx = prev.findIndex((el) => el.sku === p.sku);
+                                if (idx >= 0) return prev.map((el, i) => (i === idx ? { ...el, qty: el.qty + 1 } : el));
+                                return [...prev, { sku: p.sku, ubc: p.ubc ?? "", nameZh: p.nameZh, nameEn: p.nameEn, priceHkd: p.fixedPriceHkd ?? p.unitPriceHkd, qty: 1 }];
+                              });
+                            })
+                            .catch(() => showToast("讀取貨品失敗", true));
+                        }
+                      }}
                       placeholder="輸入 SKU / 條碼 加入"
                       className="w-44 rounded border border-slate-300 px-2 py-1 font-mono"
                     />
@@ -3014,10 +3059,39 @@ export function CatalogManagementPanel({
                 <input
                   value={slotModal.existingQuery}
                   onChange={(e) => setSlotModal((s) => (s ? { ...s, existingQuery: e.target.value } : s))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      const qLower = slotModal.existingQuery.trim().toLowerCase();
+                      const hit =
+                        slotSearchItems.find(
+                          (sp) => sp.sku.toLowerCase() === qLower || (sp.ubc ?? "").toLowerCase() === qLower,
+                        ) ?? (slotSearchItems.length === 1 ? slotSearchItems[0] : undefined);
+                      if (hit) {
+                        if (slotModal.selectedProduct?.sku === hit.sku && !busy) {
+                          void handleConfirmSlotSave();
+                          return;
+                        }
+                        setSlotModal((s) =>
+                          s
+                            ? {
+                                ...s,
+                                selectedProduct: hit,
+                                labelZh: s.labelZh || hit.shortName || hit.nameZh,
+                                labelEn: s.labelEn || hit.shortName || hit.nameEn || hit.nameZh,
+                              }
+                            : s,
+                        );
+                      }
+                    }
+                  }}
                   placeholder="搜尋 SKU / UBC / 貨品名稱..."
                   className="w-full rounded border border-slate-300 px-2.5 py-1.5"
                 />
                 <div className="max-h-40 overflow-auto rounded border border-slate-200">
+                  {slotSearchItems.length === 0 ? (
+                    <div className="p-3 text-center text-xs text-slate-400">找不到符合貨品</div>
+                  ) : null}
                   {slotSearchItems.map((sp) => (
                     <button
                       key={sp.id}
@@ -3102,6 +3176,12 @@ export function CatalogManagementPanel({
                 <input
                   value={slotModal.labelZh}
                   onChange={(e) => setSlotModal((s) => (s ? { ...s, labelZh: e.target.value } : s))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                      e.preventDefault();
+                      void handleConfirmSlotSave();
+                    }
+                  }}
                   className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1.5"
                 />
               </div>

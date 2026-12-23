@@ -829,7 +829,13 @@ export default function CustomersBackOfficePage() {
 
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
               <div className="font-bold text-slate-700">會員多卡管理 (RWCards)</div>
-              <div className="mt-1.5 flex gap-1.5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!cardBusy) void handleAddMemberCard();
+                }}
+                className="mt-1.5 flex gap-1.5"
+              >
                 <input
                   type="text"
                   value={newCardNo}
@@ -838,14 +844,13 @@ export default function CustomersBackOfficePage() {
                   className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono"
                 />
                 <button
-                  type="button"
+                  type="submit"
                   disabled={cardBusy}
-                  onClick={() => void handleAddMemberCard()}
                   className="whitespace-nowrap rounded bg-slate-800 px-2.5 py-1 font-semibold text-white hover:bg-slate-700 disabled:opacity-40"
                 >
                   綁定卡號
                 </button>
-              </div>
+              </form>
               <div className="mt-2 space-y-1">
                 {(crmDetail?.cards ?? []).length === 0 ? (
                   <div className="text-slate-400">尚未綁定額外會員卡</div>
@@ -874,7 +879,13 @@ export default function CustomersBackOfficePage() {
               <div className="text-xs font-bold text-slate-700">
                 Customer Special Product Prices (客戶專屬特別價錢)
               </div>
-              <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!spBusy) void saveSpecialPrice();
+                }}
+                className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px]"
+              >
                 <div className="flex gap-1.5">
                   <AutoSuggestInput
                     theme="modern"
@@ -916,15 +927,14 @@ export default function CustomersBackOfficePage() {
                     className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1"
                   />
                   <button
-                    type="button"
+                    type="submit"
                     disabled={spBusy}
-                    onClick={() => void saveSpecialPrice()}
                     className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
                   >
                     Save
                   </button>
                 </div>
-              </div>
+              </form>
               <div className="mt-2 max-h-36 space-y-1 overflow-auto text-[11px]">
                 {specialPrices.length === 0 ? (
                   <div className="text-slate-400">No customer-specific special product prices.</div>
@@ -975,7 +985,13 @@ export default function CustomersBackOfficePage() {
 
             <div className="border-t border-slate-200 pt-3">
               <div className="text-xs font-bold text-slate-700">積分調整 (XC=54 Point Adjustment)</div>
-              <div className="mt-2 flex gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px]">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!adjBusy) void handleAdjustPoints();
+                }}
+                className="mt-2 flex gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px]"
+              >
                 <input
                   type="number"
                   step="1"
@@ -994,14 +1010,13 @@ export default function CustomersBackOfficePage() {
                   className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1"
                 />
                 <button
-                  type="button"
+                  type="submit"
                   disabled={adjBusy}
-                  onClick={() => void handleAdjustPoints()}
                   className="whitespace-nowrap rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
                 >
                   確認調整
                 </button>
-              </div>
+              </form>
             </div>
 
             <div className="border-t border-slate-200 pt-3">

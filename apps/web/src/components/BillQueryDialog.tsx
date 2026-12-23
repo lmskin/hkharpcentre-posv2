@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { formatHkd } from "@hkharp/domain/money";
+import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import { LegacyIcon } from "@/components/LegacyIcons";
 import {
   INVOICE_CURRENCIES,
@@ -262,6 +263,7 @@ export function BillQueryDialog({
   const [showDeliverySetupDialog, setShowDeliverySetupDialog] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [searchTick, setSearchTick] = useState(0);
 
   const loadDetail = useCallback(async (invoiceNo: string) => {
     const dSeq = ++detailSeqRef.current;
@@ -277,6 +279,8 @@ export function BillQueryDialog({
       const data = (await res.json()) as ReceiptDetail;
       if (dSeq !== detailSeqRef.current) return;
       setDetail(data);
+    } catch {
+      if (dSeq === detailSeqRef.current) setDetail(null);
     } finally {
       if (dSeq === detailSeqRef.current) setDetailLoading(false);
     }
@@ -385,7 +389,7 @@ export function BillQueryDialog({
   useEffect(() => {
     void fetchList();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, subFilter, dateFilter, searchMode, infoMode, appliedQuery]);
+  }, [tab, subFilter, dateFilter, searchMode, infoMode, searchField, matchMode, appliedQuery, searchTick]);
 
   function handleTabChange(nextTab: QueryTab) {
     setTab(nextTab);
@@ -401,11 +405,14 @@ export function BillQueryDialog({
     setInfoMode("order");
   }
 
-  function handleExecuteSearch() {
-    setAppliedQuery(searchInput);
+  function handleExecuteSearch(overrideQuery?: string) {
+    const nextQ = overrideQuery !== undefined ? overrideQuery : searchInput;
+    if (overrideQuery !== undefined) setSearchInput(nextQ);
+    setAppliedQuery(nextQ);
     if (dateFilter !== "ALL") {
       setDateFilter("ALL");
     }
+    setSearchTick((t) => t + 1);
   }
 
   const visibleInvoiceNos = useMemo(() => {
@@ -453,6 +460,8 @@ export function BillQueryDialog({
       setManagerPin("");
       setStatusFeedback(`單據 ${detail.bill.invoiceNo} 已取消`);
       await fetchList({ preserveDetailNo: detail.bill.invoiceNo });
+    } catch {
+      setErrorMsg("網絡錯誤，取消單據失敗");
     } finally {
       setVoidBusy(false);
     }
@@ -484,6 +493,8 @@ export function BillQueryDialog({
       setStatusFeedback(`單據 ${targetNo} ${actionZh}`);
       // Keep the acted-upon bill displayed cleanly in ReceiptPreview while refreshing the grid.
       await fetchList({ preserveDetailNo: targetNo });
+    } catch {
+      setErrorMsg("網絡錯誤，更新提貨狀態失敗");
     } finally {
       setActionBusy(false);
     }
@@ -511,6 +522,8 @@ export function BillQueryDialog({
       setReceiveAllConfirmOpen(false);
       setStatusFeedback(`已接收 ${data.updatedCount ?? invoiceNos.length} 張單據`);
       await fetchList();
+    } catch {
+      setErrorMsg("網絡錯誤，接收所有失敗");
     } finally {
       setActionBusy(false);
     }
@@ -614,12 +627,35 @@ export function BillQueryDialog({
                 </select>
               </label>
 
-              <input
+              <AutoSuggestInput
+                theme="legacy"
                 type="text"
+                suggestKind={
+                  searchField === "customer_id" || searchField === "customer_name"
+                    ? "customer"
+                    : searchField === "sku" || searchField === "ubc" || searchField === "name" || searchField === "search_code"
+                      ? "product"
+                      : searchField === "tender"
+                        ? "payment_ref"
+                        : "invoice"
+                }
+                valueField={
+                  searchField === "customer_name"
+                    ? "nameZh"
+                    : searchField === "customer_id"
+                      ? "legacyId"
+                      : searchField === "ubc"
+                        ? "ubc"
+                        : searchField === "name"
+                          ? "nameZh"
+                          : undefined
+                }
+                historyKey="bill_query_q"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
+                onValueSelect={(val) => handleExecuteSearch(val)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     handleExecuteSearch();
                   }
@@ -654,7 +690,7 @@ export function BillQueryDialog({
               <button
                 type="button"
                 title="執行搜尋"
-                onClick={handleExecuteSearch}
+                onClick={() => handleExecuteSearch()}
                 className="flex h-7 items-center gap-1 border border-[#4c1d95] bg-[#6d28d9] px-2.5 font-bold text-white hover:bg-[#5b21b6]"
               >
                 <span>🔍</span>
@@ -1402,7 +1438,10 @@ export function BillQueryDialog({
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setInfoMode(m)}
+                    onClick={() => {
+                      setAppliedQuery(searchInput);
+                      setInfoMode(m);
+                    }}
                     className={`h-12 border font-bold shadow-[inset_1px_1px_0_#fff] ${
                       infoMode === m
                         ? "border-[#0a246a] bg-[#ffe6a0] text-[#0a246a]"
@@ -1765,6 +1804,12 @@ export function BillQueryDialog({
                   aria-label="取消原因"
                   value={voidReason}
                   onChange={(e) => setVoidReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !voidBusy) {
+                      e.preventDefault();
+                      void handleVoidSubmit();
+                    }
+                  }}
                   className="h-7 w-full border border-[#7f9db9] bg-white px-2 text-xs"
                 />
               </div>
@@ -1774,6 +1819,12 @@ export function BillQueryDialog({
                   type="password"
                   value={managerPin}
                   onChange={(e) => setManagerPin(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !voidBusy) {
+                      e.preventDefault();
+                      void handleVoidSubmit();
+                    }
+                  }}
                   placeholder="輸入經理密碼 / PIN"
                   className="h-8 w-full border border-[#7f9db9] bg-white px-2 text-xs"
                 />

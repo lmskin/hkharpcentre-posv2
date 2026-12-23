@@ -266,6 +266,8 @@ export function PosClassicClient({
   menus,
   initialProducts,
   initialCustomers,
+  initialPosParams,
+  initialPromoRules,
   bridgeUrl,
   bridgeToken,
 }: {
@@ -275,6 +277,8 @@ export function PosClassicClient({
   menus: PosMenuGroup[];
   initialProducts: PosProduct[];
   initialCustomers: PosCustomer[];
+  initialPosParams?: Partial<RuntimePosParams> | null;
+  initialPromoRules?: PromotionRule[];
   bridgeUrl: string;
   bridgeToken: string;
 }) {
@@ -454,14 +458,29 @@ export function PosClassicClient({
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [draggedLineId, setDraggedLineId] = useState<string | null>(null);
   const [appliedSplits, setAppliedSplits] = useState<SplitPaymentEntry[]>([]);
-  const [promoRules, setPromoRules] = useState<PromotionRule[]>([]);
+  const [promoRules, setPromoRules] = useState<PromotionRule[]>(() => initialPromoRules ?? []);
   const [printerOnOff, setPrinterOnOff] = useState(false);
   const [printerConfig, setPrinterConfig] = useState<{
     onOff?: boolean;
     printers?: Array<{ key: string; name: string; qty: number; enabled?: boolean }>;
     detailSettings?: { printOnComplete?: boolean };
   } | null>(null);
-  const [runtimePosParams, setRuntimePosParams] = useState<RuntimePosParams>(DEFAULT_RUNTIME_POS_PARAMS);
+  const [runtimePosParams, setRuntimePosParams] = useState<RuntimePosParams>(() =>
+    initialPosParams
+      ? {
+          ...DEFAULT_RUNTIME_POS_PARAMS,
+          ...initialPosParams,
+          roundLevel:
+            initialPosParams.roundLevel === 1 || initialPosParams.roundLevel === 2
+              ? initialPosParams.roundLevel
+              : 0,
+          authorityThresholds: {
+            ...DEFAULT_RUNTIME_POS_PARAMS.authorityThresholds,
+            ...(initialPosParams.authorityThresholds ?? {}),
+          },
+        }
+      : DEFAULT_RUNTIME_POS_PARAMS,
+  );
   const [payMethodsCfg, setPayMethodsCfg] = useState<Array<{ code: string; nameZh: string; nameEn: string; active: boolean }>>([]);
   const [crmEnabledRids, setCrmEnabledRids] = useState<number[]>([1, 2, 3]);
   const [effectivePerms, setEffectivePerms] = useState<Record<string, boolean>>({});
@@ -1101,6 +1120,8 @@ export function PosClassicClient({
         setProductTotal(data.total);
         setProductPage(data.page);
       }
+    } catch {
+      // ignore offline
     } finally {
       if (seq === productSearchSeqRef.current) setPickerLoading(false);
     }
@@ -1134,6 +1155,8 @@ export function PosClassicClient({
         setCustomerTotal(data.total);
         setCustomerPage(data.page);
       }
+    } catch {
+      // ignore offline
     } finally {
       if (seq === customerSearchSeqRef.current) setPickerLoading(false);
     }
@@ -1153,6 +1176,8 @@ export function PosClassicClient({
         setStaffTotal(data.total);
         setStaffPage(data.page);
       }
+    } catch {
+      // ignore offline
     } finally {
       if (seq === staffSearchSeqRef.current) setPickerLoading(false);
     }
@@ -1242,7 +1267,7 @@ export function PosClassicClient({
     return { discountRate: 0 };
   }
 
-  function addItem(item: PosProduct, qty?: number, explicitSerialNo?: string) {
+  function addItem(item: PosProduct, qty?: number, explicitSerialNo?: string, preserveEntryBuffer = false) {
     const addQty = qty ?? pendingQty;
     setOctopusApprovedInfo(null);
     const specialPatch = getSpecialPatchForProduct(item);
@@ -1262,7 +1287,7 @@ export function PosClassicClient({
       ]);
       selectSingleLine(newLineId);
       setPendingQty(1);
-      setEntryBuffer("");
+      if (!preserveEntryBuffer) setEntryBuffer("");
       setStatusMessage(`已加入豎琴 ${item.sku}（S/N: ${sn}）`);
       return;
     }
@@ -1294,7 +1319,7 @@ export function PosClassicClient({
       ]);
       selectSingleLine(newLineId);
       setPendingQty(1);
-      setEntryBuffer("");
+      if (!preserveEntryBuffer) setEntryBuffer("");
       setHarpSnPrompt({ lineId: newLineId, item, candidates });
       return;
     }
@@ -1321,7 +1346,7 @@ export function PosClassicClient({
       selectSingleLine(newLineId);
     }
     setPendingQty(1);
-    setEntryBuffer("");
+    if (!preserveEntryBuffer) setEntryBuffer("");
   }
 
   async function handleAddHarpFromPanel(harp: {
@@ -1406,25 +1431,42 @@ export function PosClassicClient({
     }
   }
 
-  async function resolveProductByCode(code: string): Promise<PosProduct | null> {
+  function normalizePosInputCode(raw: string): string {
+    return raw
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/\u3000/g, " ")
+      .trim();
+  }
+
+  async function resolveProductByCode(rawCode: string): Promise<PosProduct | null> {
+    const code = normalizePosInputCode(rawCode);
+    if (!code) return null;
     const lower = code.toLowerCase();
     let hit = products.find(
       (p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower),
     );
     if (!hit) {
-      const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}`);
-      if (exactRes.ok) {
-        const exactData = (await exactRes.json()) as { item: PosProduct | null };
-        if (exactData.item) hit = exactData.item;
+      try {
+        const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}`);
+        if (exactRes.ok) {
+          const exactData = (await exactRes.json()) as { item: PosProduct | null };
+          if (exactData.item) hit = exactData.item;
+        }
+      } catch {
+        // fallback below
       }
     }
     if (!hit) {
-      const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&page=1&pageSize=200`);
-      if (res.ok) {
-        const data = (await res.json()) as { items: PosProduct[] };
-        hit = data.items.find(
-          (p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower),
-        );
+      try {
+        const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=200`);
+        if (res.ok) {
+          const data = (await res.json()) as { items: PosProduct[] };
+          hit = data.items.find(
+            (p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower),
+          );
+        }
+      } catch {
+        // ignore offline/network error
       }
     }
     return hit ?? null;
@@ -1432,7 +1474,7 @@ export function PosClassicClient({
 
   /** Barcode / UBC entry & retailsf prefix operators (* / [ > = x). */
   async function commitBarcode(raw?: string) {
-    const code = (raw ?? entryBuffer).trim();
+    const code = normalizePosInputCode(raw ?? entryBuffer);
     if (!code) return;
 
     const multiQtyMatch = code.match(/^\*(\d+)\*(.+)$/);
@@ -1559,16 +1601,80 @@ export function PosClassicClient({
       return;
     }
 
+    setEntryBuffer("");
     const hit = await resolveProductByCode(code);
     if (!hit) {
       if (cart.length > 0 && code.includes("-") && (await tryApplyCouponCode(code, true))) {
-        setEntryBuffer("");
         return;
+      }
+      try {
+        const searchRes = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=12`);
+        if (searchRes.ok) {
+          const searchData = (await searchRes.json()) as { items: PosProduct[]; total: number };
+          if (searchData.items.length === 1 && searchData.total === 1) {
+            addItem(searchData.items[0]!, undefined, undefined, true);
+            return;
+          }
+          if (searchData.items.length > 0) {
+            setProducts(searchData.items);
+            setProductTotal(searchData.total);
+            setProductPage(1);
+            setProductQuery(code);
+            setRightPanel("products");
+            setStatusMessage(`找到 ${searchData.total} 項符合「${code}」的貨品，請於右方清單點選加入`);
+            return;
+          }
+        }
+      } catch {
+        // fall through to 017
       }
       showLegacyMsg("017", { barcode: code });
       return;
     }
-    addItem(hit);
+    addItem(hit, undefined, undefined, true);
+  }
+
+  /** Item2 (貨品編號 / 名稱): add exact/unique match directly, or open right-hand 貨品 list on Enter. */
+  async function commitProductQuery(raw?: string, keepQueryInput = false) {
+    const q = normalizePosInputCode(raw ?? productQuery);
+    if (!q) {
+      setRightPanel("products");
+      void runProductSearch("", 1);
+      return;
+    }
+    if (!keepQueryInput) setProductQuery("");
+    const exactHit = await resolveProductByCode(q);
+    if (exactHit) {
+      addItem(exactHit, undefined, undefined, true);
+      return;
+    }
+    setPickerLoading(true);
+    try {
+      const res = await fetch(`/api/products?q=${encodeURIComponent(q)}&active=active&page=1&pageSize=12`);
+      if (res.ok) {
+        const data = (await res.json()) as { items: PosProduct[]; total: number; page: number };
+        setProducts(data.items);
+        setProductTotal(data.total);
+        setProductPage(data.page);
+        if (data.items.length === 1 && data.total === 1) {
+          addItem(data.items[0]!, undefined, undefined, true);
+          return;
+        }
+        if (!keepQueryInput) setProductQuery((cur) => cur || q);
+        setRightPanel("products");
+        if (data.items.length > 0) {
+          setStatusMessage(`找到 ${data.total} 項符合「${q}」的貨品，請於右方清單點選加入`);
+        } else {
+          showLegacyMsg("017", { barcode: q });
+        }
+        return;
+      }
+    } catch {
+      // ignore network error
+    } finally {
+      setPickerLoading(false);
+    }
+    showLegacyMsg("017", { barcode: q });
   }
 
   /** Next rate in the legacy discount cycle (safe under noUncheckedIndexedAccess). */
@@ -1982,6 +2088,9 @@ export function PosClassicClient({
       if (Array.isArray(body.presets)) setDiscountPresets(body.presets);
       setStatusMessage("已更新快速優惠選項");
       return true;
+    } catch {
+      setStatusMessage("儲存快速優惠失敗");
+      return false;
     } finally {
       setSpecialPriceBusy(false);
     }
@@ -2032,6 +2141,8 @@ export function PosClassicClient({
       setStatusMessage(
         `已儲存會員 ${selectedCustomer.nameZh || selectedCustomer.nameEn} 的 ${sku} 特別優惠`,
       );
+    } catch {
+      setStatusMessage("儲存客戶特別優惠失敗");
     } finally {
       setSpecialPriceBusy(false);
     }
@@ -2047,6 +2158,8 @@ export function PosClassicClient({
       setCustomerSpecialPrices(nextRules);
       applyCustomerSpecialRulesToCart(nextRules, selectedCustomer.gradeDefaultDiscountRate ?? 0);
       setStatusMessage("已刪除客戶特別優惠");
+    } catch {
+      setStatusMessage("刪除客戶特別優惠失敗");
     } finally {
       setSpecialPriceBusy(false);
     }
@@ -2384,21 +2497,25 @@ export function PosClassicClient({
       setStatusMessage("請輸入大於 0 的有效匯率");
       return;
     }
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        key: "fx_rates",
-        shopId: 0,
-        value: { HKD: 1, RMB: Number(rmb.toFixed(6)), USD: Number(usd.toFixed(6)), updatedAtIso: new Date().toISOString() },
-      }),
-    });
-    if (res.ok) {
-      setShowFxModal(false);
-      setStatusMessage(`已儲存外幣匯率：1 HKD = ${rmb} RMB / ${usd} USD`);
-    } else {
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
-      setStatusMessage(d.error ?? "儲存外幣匯率失敗");
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "fx_rates",
+          shopId: 0,
+          value: { HKD: 1, RMB: Number(rmb.toFixed(6)), USD: Number(usd.toFixed(6)), updatedAtIso: new Date().toISOString() },
+        }),
+      });
+      if (res.ok) {
+        setShowFxModal(false);
+        setStatusMessage(`已儲存外幣匯率：1 HKD = ${rmb} RMB / ${usd} USD`);
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setStatusMessage(d.error ?? "儲存外幣匯率失敗");
+      }
+    } catch {
+      setStatusMessage("儲存外幣匯率失敗");
     }
   }
 
@@ -2406,17 +2523,21 @@ export function PosClassicClient({
     const amountHkd = Number(floatInput);
     if (!Number.isFinite(amountHkd) || amountHkd < 0) return;
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
-    const res = await fetch("/api/day-end", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "SET_FLOAT", businessDate: today, amountHkd }),
-    });
-    if (res.ok) {
-      setShowFloatModal(false);
-      setStatusMessage(`今日銀頭已設定為 ${formatHkd(amountHkd)}`);
-    } else {
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
-      setStatusMessage(d.error ?? "設定銀頭失敗");
+    try {
+      const res = await fetch("/api/day-end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "SET_FLOAT", businessDate: today, amountHkd }),
+      });
+      if (res.ok) {
+        setShowFloatModal(false);
+        setStatusMessage(`今日銀頭已設定為 ${formatHkd(amountHkd)}`);
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setStatusMessage(d.error ?? "設定銀頭失敗");
+      }
+    } catch {
+      setStatusMessage("設定銀頭失敗");
     }
   }
 
@@ -2744,6 +2865,8 @@ export function PosClassicClient({
           balance: formatHkd(latestBalance),
         });
         setCompletedInvoiceNo(settledNo);
+      } catch {
+        setStatusMessage("落訂／續付入帳失敗，請檢查網絡連線");
       } finally {
         setSubmitting(false);
       }
@@ -3774,8 +3897,12 @@ export function PosClassicClient({
             onEntryBufferChange={setEntryBuffer}
             productQuery={productQuery}
             onProductQueryChange={setProductQuery}
-            onSwitchToRetail={() => setWorkspaceMode("retail")}
+            onSwitchToRetail={() => {
+              setEntryBuffer("");
+              setWorkspaceMode("retail");
+            }}
             onOpenQuickPick={() => {
+              setEntryBuffer("");
               setWorkspaceMode("retail");
               setSideMenu("buttons");
               setRightPanel("quickpick");
@@ -3862,8 +3989,13 @@ export function PosClassicClient({
                     historyKey="pos_barcode"
                     value={entryBuffer}
                     onChange={(e) => setEntryBuffer(e.target.value)}
+                    onValueSelect={(val) => {
+                      void commitBarcode(val);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") commitBarcode();
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        void commitBarcode();
+                      }
                     }}
                     placeholder="條碼"
                     className="w-36 border border-[#aca899] bg-white px-1 py-1 text-[13px]"
@@ -3876,7 +4008,19 @@ export function PosClassicClient({
                     suggestKind="product"
                     historyKey="pos_prod_query"
                     value={productQuery}
-                    onChange={(e) => void runProductSearch(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.trim() !== "") setRightPanel("products");
+                      void runProductSearch(val, 1);
+                    }}
+                    onValueSelect={(val) => {
+                      void commitProductQuery(val, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        void commitProductQuery();
+                      }
+                    }}
                     placeholder="貨品編號 / 名稱"
                     className="min-w-0 flex-1 border border-[#aca899] bg-white px-1 py-1 text-[13px]"
                   />
@@ -3950,7 +4094,10 @@ export function PosClassicClient({
                     type="button"
                     className="border border-[#aca899] bg-[#f0f0f0] px-2 py-1"
                     title="輸入"
-                    onClick={() => void commitBarcode()}
+                    onClick={() => {
+                      if (entryBuffer.trim()) void commitBarcode();
+                      else if (productQuery.trim()) void commitProductQuery();
+                    }}
                   >
                     ➡️
                   </button>
@@ -4663,6 +4810,7 @@ export function PosClassicClient({
                   ]}
                   onQueryChange={(query) => void runProductSearch(query, 1)}
                   onPageChange={(page) => void runProductSearch(productQuery, page)}
+                  onCommitQuery={(q) => void commitProductQuery(q, true)}
                   onSelect={addItem}
                 />
               ) : null}
@@ -4670,7 +4818,14 @@ export function PosClassicClient({
               {rightPanel === "members" ? (
                 <LegacyPicker
                   title="會員"
-                  suggestKind={memberSearchScope === "all" ? "customer" : undefined}
+                  suggestKind="customer"
+                  valueField={
+                    memberSearchScope === "phone"
+                      ? "phone"
+                      : memberSearchScope === "name"
+                        ? "nameZh"
+                        : "legacyId"
+                  }
                   items={customers}
                   total={customerTotal}
                   page={customerPage}
@@ -4679,6 +4834,68 @@ export function PosClassicClient({
                   loading={pickerLoading}
                   selectedKey={selectedCustomer?.id}
                   getKey={(customer) => customer.id}
+                  matchItem={(customer, qLower) =>
+                    customer.legacyId.toLowerCase() === qLower ||
+                    (customer.phone ?? "").toLowerCase() === qLower ||
+                    (customer.nameZh ?? "").toLowerCase() === qLower ||
+                    (customer.nameEn ?? "").toLowerCase() === qLower
+                  }
+                  onCommitQuery={(rawQ) => {
+                    const clean = rawQ.trim();
+                    if (!clean) {
+                      void runCustomerSearch("", 1);
+                      return;
+                    }
+                    const qLower = clean.toLowerCase();
+                    const localHit = customers.find(
+                      (c) =>
+                        c.legacyId.toLowerCase() === qLower ||
+                        (c.phone ?? "").toLowerCase() === qLower ||
+                        (c.nameZh ?? "").toLowerCase() === qLower ||
+                        (c.nameEn ?? "").toLowerCase() === qLower,
+                    );
+                    if (localHit) {
+                      setSelectedCustomer(localHit);
+                      setCustomerQuery(clean);
+                      setStatusMessage(`會員：${localHit.nameZh || localHit.nameEn}`);
+                      return;
+                    }
+                    void (async () => {
+                      setCustomerQuery(clean);
+                      setPickerLoading(true);
+                      try {
+                        const params = new URLSearchParams({
+                          q: clean,
+                          page: "1",
+                          pageSize: "12",
+                          searchField: memberSearchScope,
+                          sortBy: memberSortBy,
+                        });
+                        const res = await fetch(`/api/customers?${params.toString()}`);
+                        if (!res.ok) return;
+                        const data = (await res.json()) as { customers: PosCustomer[]; total: number; page: number };
+                        setCustomers(data.customers);
+                        setCustomerTotal(data.total);
+                        setCustomerPage(data.page);
+                        const exact =
+                          data.customers.find(
+                            (c) =>
+                              c.legacyId.toLowerCase() === qLower ||
+                              (c.phone ?? "").toLowerCase() === qLower ||
+                              (c.nameZh ?? "").toLowerCase() === qLower ||
+                              (c.nameEn ?? "").toLowerCase() === qLower,
+                          ) ?? (data.customers.length === 1 ? data.customers[0] : undefined);
+                        if (exact) {
+                          setSelectedCustomer(exact);
+                          setStatusMessage(`會員：${exact.nameZh || exact.nameEn}`);
+                        }
+                      } catch {
+                        // ignore offline
+                      } finally {
+                        setPickerLoading(false);
+                      }
+                    })();
+                  }}
                   headerActions={
                     <>
                       <button
@@ -4776,6 +4993,55 @@ export function PosClassicClient({
                   loading={pickerLoading}
                   selectedKey={selectedSalesperson?.id ?? session?.staffId}
                   getKey={(member) => member.id}
+                  matchItem={(member, qLower) =>
+                    String(member.legacyId ?? "").toLowerCase() === qLower ||
+                    member.displayName.toLowerCase() === qLower
+                  }
+                  onCommitQuery={(rawQ) => {
+                    const clean = rawQ.trim();
+                    if (!clean) {
+                      void runStaffSearch("", 1);
+                      return;
+                    }
+                    const qLower = clean.toLowerCase();
+                    const localHit = staffItems.find(
+                      (m) =>
+                        String(m.legacyId ?? "").toLowerCase() === qLower ||
+                        m.displayName.toLowerCase() === qLower,
+                    );
+                    if (localHit) {
+                      setSelectedSalesperson(localHit);
+                      setStaffQuery(clean);
+                      setStatusMessage(`銷售職員：${localHit.displayName} · L${localHit.roleLevel}`);
+                      return;
+                    }
+                    void (async () => {
+                      setStaffQuery(clean);
+                      setPickerLoading(true);
+                      try {
+                        const res = await fetch(`/api/staff?q=${encodeURIComponent(clean)}&page=1&pageSize=12`);
+                        if (!res.ok) return;
+                        const data = (await res.json()) as { items: PosStaff[]; total: number; page: number };
+                        setStaffItems(data.items);
+                        setStaffTotal(data.total);
+                        setStaffPage(data.page);
+                        const exact =
+                          data.items.find(
+                            (m) =>
+                              String(m.legacyId ?? "").toLowerCase() === qLower ||
+                              m.displayName.toLowerCase() === qLower,
+                          ) ?? (data.items.length === 1 ? data.items[0] : undefined);
+                        if (exact) {
+                          setSelectedSalesperson(exact);
+                          setStatusMessage(`銷售職員：${exact.displayName} · L${exact.roleLevel}`);
+                        }
+                      } catch {
+                        // ignore offline
+                      } finally {
+                        setPickerLoading(false);
+                      }
+                    })();
+                  }}
                   columns={[
                     { header: "號碼", render: (member) => member.legacyId ?? member.id },
                     { header: "姓名", render: (member) => member.displayName },
@@ -4864,6 +5130,12 @@ export function PosClassicClient({
                             placeholder={selectedCustomOfferMode === "PRICE" ? "特別單價" : "折扣%"}
                             value={selectedCustomOfferValue}
                             onChange={(e) => setSelectedCustomOfferValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                applyCustomSelectedOffer();
+                              }
+                            }}
                             className="w-20 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
                           />
                           <button
@@ -4923,7 +5195,26 @@ export function PosClassicClient({
                       </div>
 
                       {editingPresets ? (
-                        <div className="mt-1.5 flex items-center gap-1 border border-[#aca899] bg-[#f9f9f6] p-1.5 text-[11px]">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (specialPriceBusy) return;
+                            const pct = Number(newPresetPct);
+                            const lbl = newPresetLabel.trim();
+                            if (!lbl || !Number.isFinite(pct) || pct < 0 || pct > 100) return;
+                            const next = [
+                              ...discountPresets,
+                              { id: `custom_${Date.now()}`, label: lbl, rate: Number((pct / 100).toFixed(4)) },
+                            ];
+                            void persistDiscountPresets(next).then((ok) => {
+                              if (ok) {
+                                setNewPresetLabel("");
+                                setNewPresetPct("");
+                              }
+                            });
+                          }}
+                          className="mt-1.5 flex items-center gap-1 border border-[#aca899] bg-[#f9f9f6] p-1.5 text-[11px]"
+                        >
                           <input
                             type="text"
                             placeholder="名稱如：特定VIP 88折"
@@ -4942,28 +5233,13 @@ export function PosClassicClient({
                             className="w-14 border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono"
                           />
                           <button
-                            type="button"
+                            type="submit"
                             disabled={specialPriceBusy}
-                            onClick={() => {
-                              const pct = Number(newPresetPct);
-                              const lbl = newPresetLabel.trim();
-                              if (!lbl || !Number.isFinite(pct) || pct < 0 || pct > 100) return;
-                              const next = [
-                                ...discountPresets,
-                                { id: `custom_${Date.now()}`, label: lbl, rate: Number((pct / 100).toFixed(4)) },
-                              ];
-                              void persistDiscountPresets(next).then((ok) => {
-                                if (ok) {
-                                  setNewPresetLabel("");
-                                  setNewPresetPct("");
-                                }
-                              });
-                            }}
                             className="border border-[#0a246a] bg-[#316ac5] px-2 py-0.5 font-bold text-white"
                           >
                             新增
                           </button>
-                        </div>
+                        </form>
                       ) : null}
                     </div>
 
@@ -4994,7 +5270,13 @@ export function PosClassicClient({
                       ) : (
                         <>
                           {showSpecialPriceForm ? (
-                            <div className="mb-2 space-y-1 border border-[#7f9db9] bg-[#f8fafc] p-1.5 text-[11px]">
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!specialPriceBusy) void saveCustomerSpecialPriceRule();
+                              }}
+                              className="mb-2 space-y-1 border border-[#7f9db9] bg-[#f8fafc] p-1.5 text-[11px]"
+                            >
                               <div className="flex gap-1">
                                 <input
                                   type="text"
@@ -5046,15 +5328,14 @@ export function PosClassicClient({
                                   className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-1.5 py-0.5"
                                 />
                                 <button
-                                  type="button"
+                                  type="submit"
                                   disabled={specialPriceBusy}
-                                  onClick={() => void saveCustomerSpecialPriceRule()}
                                   className="border border-[#0a246a] bg-[#316ac5] px-2.5 py-0.5 font-bold text-white"
                                 >
                                   儲存客戶特價
                                 </button>
                               </div>
-                            </div>
+                            </form>
                           ) : null}
 
                           {customerSpecialPrices.length === 0 ? (
@@ -5135,8 +5416,13 @@ export function PosClassicClient({
                             value={couponInput}
                             onChange={(e) => setCouponInput(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                                 e.preventDefault();
+                                if (couponBusy) return;
+                                if (cart.length === 0) {
+                                  setStatusMessage("請先加入貨品再套用優惠券");
+                                  return;
+                                }
                                 void tryApplyCouponCode(couponInput);
                               }
                             }}
@@ -5262,6 +5548,12 @@ export function PosClassicClient({
                   historyKey="pos_octo_card"
                   value={octopusCardIdInput}
                   onChange={(e) => setOctopusCardIdInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void callOctopusBridge("APPROVE");
+                    }
+                  }}
                   className="w-28 border border-[#aca899] bg-white px-1 py-0.5 font-mono"
                 />
                 <button
@@ -5309,6 +5601,12 @@ export function PosClassicClient({
                     value={approvalCode}
                     maxLength={16}
                     onChange={(e) => setApprovalCode(e.target.value.slice(0, 16))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && cart.length > 0 && !submitting) {
+                        e.preventDefault();
+                        void submitBill("completed");
+                      }
+                    }}
                     className="ml-1 w-24 border border-[#aca899] bg-white px-1 py-0.5 font-mono"
                   />
                 </label>
@@ -5322,6 +5620,12 @@ export function PosClassicClient({
                     value={cardLast4}
                     maxLength={4}
                     onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, ""))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && cart.length > 0 && !submitting) {
+                        e.preventDefault();
+                        void submitBill("completed");
+                      }
+                    }}
                     className="ml-1 w-16 border border-[#aca899] bg-white px-1 py-0.5 font-mono"
                   />
                 </label>
@@ -5357,6 +5661,12 @@ export function PosClassicClient({
                     disabled={depositMode === "NONE"}
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && cart.length > 0 && !submitting) {
+                        e.preventDefault();
+                        void submitBill("completed");
+                      }
+                    }}
                     className="ml-1 w-24 border border-[#aca899] bg-white px-1 py-0.5 font-mono disabled:bg-[#e8e8e8]"
                   />
                 </label>
@@ -5394,6 +5704,8 @@ export function PosClassicClient({
                       e.preventDefault();
                       if (!tenderMode && entryBuffer.trim()) {
                         void commitBarcode();
+                      } else if (tenderMode && cart.length > 0 && !submitting) {
+                        void submitBill("completed");
                       }
                     } else if (e.key === "Escape") {
                       e.preventDefault();
@@ -5718,7 +6030,13 @@ export function PosClassicClient({
             if (e.key === "Escape") e.preventDefault();
           }}
         >
-          <div className="w-[380px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl text-[12px] text-black">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveFxRates();
+            }}
+            className="w-[380px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl text-[12px] text-black"
+          >
             <div className="font-bold">上數落價 · 外幣匯率設定 (1 HKD 兌換率)</div>
             <div className="mt-1 text-[11px] text-[#555]">
               此匯率會即時套用至發票及收據列印之「RMB / USD」幣別換算（港幣 HKD 基準匯率：1.0000）。
@@ -5749,8 +6067,7 @@ export function PosClassicClient({
             </label>
             <div className="mt-4 flex justify-end gap-2">
               <button
-                type="button"
-                onClick={() => void saveFxRates()}
+                type="submit"
                 className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1 font-bold hover:bg-white"
               >
                 儲存匯率
@@ -5763,7 +6080,7 @@ export function PosClassicClient({
                 離開
               </button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
       {showFloatModal ? (
@@ -5776,7 +6093,13 @@ export function PosClassicClient({
             if (e.key === "Escape") e.preventDefault();
           }}
         >
-          <div className="w-[360px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl text-[12px] text-black">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveOpeningFloat();
+            }}
+            className="w-[360px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl text-[12px] text-black"
+          >
             <div className="font-bold">本更銀頭 (Cash Open)</div>
             <label className="mt-3 block">
               本更銀頭 (Cash Open) — HKD
@@ -5784,16 +6107,17 @@ export function PosClassicClient({
                 type="number"
                 min="0"
                 step="0.01"
+                autoFocus
                 value={floatInput}
                 onChange={(e) => setFloatInput(e.target.value)}
                 className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono"
               />
             </label>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => void saveOpeningFloat()} className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">儲存</button>
+              <button type="submit" className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">儲存</button>
               <button type="button" onClick={() => setShowFloatModal(false)} className="border border-[#7f9db9] bg-[#e1dfff] px-5 py-1">離開</button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
 
@@ -5899,8 +6223,15 @@ export function PosClassicClient({
                   type="number"
                   step="0.01"
                   min="0"
+                  autoFocus
                   value={pay2Amount}
                   onChange={(e) => setPay2Amount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && remainingDue > 0 && cart.length > 0) {
+                      e.preventDefault();
+                      (e.currentTarget.closest('[role="dialog"]')?.querySelector('[data-pay2-confirm="1"]') as HTMLButtonElement | null)?.click();
+                    }
+                  }}
                   className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono"
                 />
               </label>
@@ -5908,6 +6239,7 @@ export function PosClassicClient({
             <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2">
               <button
                 type="button"
+                data-pay2-confirm="1"
                 disabled={remainingDue <= 0 || cart.length === 0}
                 onClick={() => {
                   const rawAmt = Number(pay2Amount || remainingDue);
@@ -5981,7 +6313,6 @@ export function PosClassicClient({
               </button>
               <button
                 type="button"
-                autoFocus
                 onClick={() => setShowPayMethod2(false)}
                 className="border border-[#7f9db9] bg-[#e1dfff] px-5 py-1"
               >
@@ -6003,7 +6334,13 @@ export function PosClassicClient({
             if (e.key === "Escape") e.preventDefault();
           }}
         >
-          <div className="w-[460px] border border-[#808080] bg-[#f0f0f0] shadow-xl text-[12px] text-black">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveLineModalEdit();
+            }}
+            className="w-[460px] border border-[#808080] bg-[#f0f0f0] shadow-xl text-[12px] text-black"
+          >
             <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold">
               浮動價格輸入 / 修改項目 · {editingLineState.sku}
             </div>
@@ -6035,6 +6372,7 @@ export function PosClassicClient({
                         type="number"
                         min="1"
                         step="1"
+                        autoFocus={priceLocked}
                         value={editingLineState.qty}
                         onChange={(e) => setEditingLineState((s) => (s ? { ...s, qty: e.target.value } : s))}
                         className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
@@ -6047,6 +6385,7 @@ export function PosClassicClient({
                         type="number"
                         min="0"
                         step="0.01"
+                        autoFocus={!priceLocked}
                         disabled={priceLocked}
                         value={editingLineState.price}
                         onChange={(e) => setEditingLineState((s) => (s ? { ...s, price: e.target.value } : s))}
@@ -6134,19 +6473,18 @@ export function PosClassicClient({
               })()}
             </div>
             <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2">
-              <button type="button" onClick={saveLineModalEdit} className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">
+              <button type="submit" className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">
                 確定
               </button>
               <button
                 type="button"
-                autoFocus
                 onClick={() => setEditingLineState(null)}
                 className="border border-[#7f9db9] bg-[#e1dfff] px-5 py-1"
               >
                 離開
               </button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
 
@@ -6469,7 +6807,13 @@ export function PosClassicClient({
           aria-modal="true"
           aria-label="新增或修改快捷貨品按鈕"
         >
-          <div className="w-[480px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!posQuickBusy) void handleSavePosQuickSlot();
+            }}
+            className="w-[480px] border-2 border-[#0a246a] bg-[#ece9d8] text-[12px] text-black shadow-2xl"
+          >
             <div className="bg-[#0a246a] px-3 py-1 font-bold text-white">
               {activeQuickMenu.titleZh} · 快捷貨品按鈕 #{posQuickSlotModal.slot}
             </div>
@@ -6505,10 +6849,35 @@ export function PosClassicClient({
                     onChange={(e) =>
                       setPosQuickSlotModal((s) => (s ? { ...s, existingQuery: e.target.value } : s))
                     }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        const qLower = posQuickSlotModal.existingQuery.trim().toLowerCase();
+                        const hit =
+                          posQuickSlotSearchResults.find(
+                            (p) => p.sku.toLowerCase() === qLower || (p.ubc ?? "").toLowerCase() === qLower,
+                          ) ?? (posQuickSlotSearchResults.length === 1 ? posQuickSlotSearchResults[0] : undefined);
+                        if (hit && posQuickSlotModal.selectedProduct?.sku !== hit.sku) {
+                          e.preventDefault();
+                          setPosQuickSlotModal((s) =>
+                            s
+                              ? {
+                                  ...s,
+                                  selectedProduct: hit,
+                                  labelZh: s.labelZh || hit.shortName || hit.nameZh,
+                                  labelEn: s.labelEn || hit.shortName || hit.nameEn,
+                                }
+                              : s,
+                          );
+                        }
+                      }
+                    }}
                     placeholder="搜尋 SKU / UBC / 貨名..."
                     className="w-full border border-[#7f9db9] bg-white px-2 py-1"
                   />
                   <div className="max-h-36 overflow-auto border border-[#aca899] bg-white">
+                    {posQuickSlotSearchResults.length === 0 ? (
+                      <div className="p-2 text-center text-[11px] text-[#666]">找不到符合貨品</div>
+                    ) : null}
                     {posQuickSlotSearchResults.map((p) => (
                       <button
                         key={p.sku}
@@ -6609,9 +6978,8 @@ export function PosClassicClient({
             </div>
             <div className="flex justify-end gap-2 border-t border-[#aca899] p-2">
               <button
-                type="button"
+                type="submit"
                 disabled={posQuickBusy}
-                onClick={() => void handleSavePosQuickSlot()}
                 className="border border-[#15803d] bg-[#dcfce7] px-4 py-1 font-bold text-[#166534] hover:bg-[#bbf7d0]"
               >
                 儲存按鈕
@@ -6624,7 +6992,7 @@ export function PosClassicClient({
                 取消
               </button>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
 

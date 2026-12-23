@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { OfficeTxnPanel } from "@/components/OfficeTxnPanel";
 import type { PosMenuGroup, PosProduct } from "@/components/PosRegisterClient";
@@ -14,12 +14,18 @@ export function OfficeTransactionClient({
 }) {
   const router = useRouter();
   const [products, setProducts] = useState<PosProduct[]>([]);
+  const seqRef = useRef(0);
 
   async function search(query: string) {
-    const res = await fetch(`/api/products?q=${encodeURIComponent(query)}&active=active&page=1&pageSize=60`);
-    if (!res.ok) return;
-    const data = await res.json() as { items: PosProduct[] };
-    setProducts(data.items);
+    const seq = ++seqRef.current;
+    try {
+      const res = await fetch(`/api/products?q=${encodeURIComponent(query)}&active=active&page=1&pageSize=60`);
+      if (!res.ok || seq !== seqRef.current) return;
+      const data = (await res.json()) as { items: PosProduct[] };
+      if (seq === seqRef.current) setProducts(data.items);
+    } catch {
+      // ignore offline
+    }
   }
 
   useEffect(() => {

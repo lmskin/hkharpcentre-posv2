@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { SuggestKind } from "@hkharp/db";
-import { AutoSuggestInput } from "@/components/AutoSuggestInput";
+import { AutoSuggestInput, type SuggestValueField } from "@/components/AutoSuggestInput";
 
 interface PickerColumn<T> {
   header: string;
@@ -19,8 +19,11 @@ interface LegacyPickerProps<T> {
   query: string;
   loading?: boolean;
   suggestKind?: SuggestKind;
+  valueField?: SuggestValueField;
   selectedKey?: string | number | null;
   getKey: (item: T) => string | number;
+  matchItem?: (item: T, rawQuery: string) => boolean;
+  onCommitQuery?: (rawQuery: string) => void;
   columns: PickerColumn<T>[];
   headerActions?: ReactNode;
   onQueryChange: (query: string) => void;
@@ -37,8 +40,11 @@ export function LegacyPicker<T>({
   query,
   loading = false,
   suggestKind,
+  valueField,
   selectedKey,
   getKey,
+  matchItem,
+  onCommitQuery,
   columns,
   headerActions,
   onQueryChange,
@@ -47,6 +53,14 @@ export function LegacyPicker<T>({
 }: LegacyPickerProps<T>) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1;
+
+  function findExactMatch(raw: string): T | undefined {
+    const clean = raw.trim().toLowerCase();
+    if (!clean) return undefined;
+    return items.find((it) =>
+      matchItem ? matchItem(it, clean) : String(getKey(it)).toLowerCase() === clean,
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#f0f0f0]">
@@ -65,9 +79,31 @@ export function LegacyPicker<T>({
           name={`picker_${title}`}
           autoComplete="on"
           suggestKind={suggestKind}
+          valueField={valueField}
           historyKey={`picker_${title}`}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
+          onValueSelect={(val) => {
+            if (onCommitQuery) {
+              onCommitQuery(val);
+              return;
+            }
+            const exact = findExactMatch(val);
+            if (exact) onSelect(exact);
+            else onQueryChange(val);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (onCommitQuery) {
+                onCommitQuery(query);
+                return;
+              }
+              const exact = findExactMatch(query);
+              if (exact) onSelect(exact);
+              else if (items.length === 1) onSelect(items[0]!);
+            }
+          }}
           placeholder={`搜尋${title}…`}
           className="min-w-0 flex-1 border border-[#7f9db9] bg-white px-2 py-0.5 text-[12px]"
         />

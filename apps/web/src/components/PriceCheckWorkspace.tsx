@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatHkd } from "@hkharp/domain/money";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import type { PosProduct } from "@/components/PosRegisterClient";
@@ -30,55 +30,108 @@ export function PriceCheckWorkspace({
   onAddItemToCart: (product: PosProduct) => void;
 }) {
   const [checkedItem, setCheckedItem] = useState<PosProduct | null>(null);
+  const [matchedItems, setMatchedItems] = useState<PosProduct[]>([]);
+  const [matchIdx, setMatchIdx] = useState(0);
   const [stockInfo, setStockInfo] = useState<StockSnapshot | null>(null);
   const [notFoundCode, setNotFoundCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [lang, setLang] = useState<"TC" | "EN">("TC");
   const [viewTab, setViewTab] = useState<"detail" | "receipt" | "history">("detail");
+  const [lastEditedField, setLastEditedField] = useState<"barcode" | "query">("barcode");
+  const lookupSeqRef = useRef(0);
 
-  async function lookupPrice(rawCode?: string) {
-    const code = (rawCode ?? (entryBuffer.trim() || productQuery.trim())).trim();
+  async function loadStockForSku(sku: string, seq: number) {
+    setStockInfo(null);
+    try {
+      const stRes = await fetch(`/api/catalog?view=stock&q=${encodeURIComponent(sku)}&page=1&pageSize=10`);
+      if (seq !== lookupSeqRef.current || !stRes.ok) return;
+      const stJson = (await stRes.json()) as {
+        items: Array<{ sku: string; onHandQty: number; pendingDeliveryQty?: number; availableQty?: number }>;
+      };
+      const match = stJson.items.find((i) => i.sku === sku);
+      if (match && seq === lookupSeqRef.current) {
+        setStockInfo({
+          onHandQty: match.onHandQty,
+          pendingDeliveryQty: match.pendingDeliveryQty ?? 0,
+          availableQty: match.availableQty ?? match.onHandQty,
+        });
+      }
+    } catch {
+      // ignore offline
+    }
+  }
+
+  async function lookupPrice(rawCode?: string, source?: "barcode" | "query") {
+    const activeSource = source ?? lastEditedField;
+    const raw =
+      rawCode !== undefined
+        ? rawCode
+        : activeSource === "query"
+          ? productQuery.trim() || entryBuffer.trim()
+          : entryBuffer.trim() || productQuery.trim();
+    const code = raw
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .trim();
     if (!code) return;
+    if (activeSource === "barcode") {
+      onEntryBufferChange("");
+    }
+    const seq = ++lookupSeqRef.current;
     setLoading(true);
     setNotFoundCode("");
+    setStockInfo(null);
     try {
       let found: PosProduct | null = null;
+      let list: PosProduct[] = [];
       const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}`);
+      if (seq !== lookupSeqRef.current) return;
       if (exactRes.ok) {
         const exactJson = (await exactRes.json()) as { item: PosProduct | null };
         found = exactJson.item;
+        if (found) list = [found];
       }
       if (!found) {
-        const listRes = await fetch(`/api/products?q=${encodeURIComponent(code)}&page=1&pageSize=10`);
+        const listRes = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=20`);
+        if (seq !== lookupSeqRef.current) return;
         if (listRes.ok) {
           const listJson = (await listRes.json()) as { items: PosProduct[] };
-          found = listJson.items[0] ?? null;
+          list = listJson.items ?? [];
+          found = list[0] ?? null;
         }
       }
       if (!found) {
         setCheckedItem(null);
+        setMatchedItems([]);
+        setMatchIdx(0);
         setStockInfo(null);
         setNotFoundCode(code);
         return;
       }
+      setMatchedItems(list);
+      setMatchIdx(0);
       setCheckedItem(found);
-      const stRes = await fetch(`/api/catalog?view=stock&q=${encodeURIComponent(found.sku)}&page=1&pageSize=10`);
-      if (stRes.ok) {
-        const stJson = (await stRes.json()) as {
-          items: Array<{ sku: string; onHandQty: number; pendingDeliveryQty?: number; availableQty?: number }>;
-        };
-        const match = stJson.items.find((i) => i.sku === found!.sku);
-        if (match) {
-          setStockInfo({
-            onHandQty: match.onHandQty,
-            pendingDeliveryQty: match.pendingDeliveryQty ?? 0,
-            availableQty: match.availableQty ?? match.onHandQty,
-          });
-        }
+      await loadStockForSku(found.sku, seq);
+    } catch {
+      if (seq === lookupSeqRef.current) {
+        setNotFoundCode(code);
       }
     } finally {
-      setLoading(false);
+      if (seq === lookupSeqRef.current) setLoading(false);
     }
+  }
+
+  function stepMatchedItem(delta: -1 | 1) {
+    if (matchedItems.length <= 1) {
+      void lookupPrice();
+      return;
+    }
+    const nextIdx = (matchIdx + delta + matchedItems.length) % matchedItems.length;
+    const nextItem = matchedItems[nextIdx];
+    if (!nextItem) return;
+    setMatchIdx(nextIdx);
+    setCheckedItem(nextItem);
+    const seq = ++lookupSeqRef.current;
+    void loadStockForSku(nextItem.sku, seq);
   }
 
   return (
@@ -93,13 +146,16 @@ export function PriceCheckWorkspace({
           minChars={2}
           historyKey="pos_barcode"
           value={entryBuffer}
-          onChange={(e) => onEntryBufferChange(e.target.value)}
+          onChange={(e) => {
+            setLastEditedField("barcode");
+            onEntryBufferChange(e.target.value);
+          }}
           onValueSelect={(val) => {
-            onEntryBufferChange(val);
-            void lookupPrice(val);
+            setLastEditedField("barcode");
+            void lookupPrice(val, "barcode");
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void lookupPrice(entryBuffer);
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) void lookupPrice(entryBuffer, "barcode");
           }}
           placeholder="條碼"
           className="w-40 border border-[#aca899] bg-white px-1 py-1 text-[13px]"
@@ -111,13 +167,17 @@ export function PriceCheckWorkspace({
           suggestKind="product"
           historyKey="pos_prod_query"
           value={productQuery}
-          onChange={(e) => onProductQueryChange(e.target.value)}
+          onChange={(e) => {
+            setLastEditedField("query");
+            onProductQueryChange(e.target.value);
+          }}
           onValueSelect={(val) => {
+            setLastEditedField("query");
             onProductQueryChange(val);
-            void lookupPrice(val);
+            void lookupPrice(val, "query");
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void lookupPrice(productQuery);
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) void lookupPrice(productQuery, "query");
           }}
           placeholder="貨品編號 / 名稱"
           className="min-w-0 flex-1 border border-[#aca899] bg-white px-1 py-1 text-[13px]"
@@ -309,7 +369,7 @@ export function PriceCheckWorkspace({
           <button
             type="button"
             title="上移一行"
-            onClick={() => void lookupPrice()}
+            onClick={() => stepMatchedItem(-1)}
             className="flex h-6 w-7 items-center justify-center border border-[#aca899] bg-[#f0f0f0] text-[10px] hover:bg-[#e5e1d5]"
           >
             ▲
@@ -318,7 +378,7 @@ export function PriceCheckWorkspace({
           <button
             type="button"
             title="下移一行"
-            onClick={() => void lookupPrice()}
+            onClick={() => stepMatchedItem(1)}
             className="mb-2 flex h-6 w-7 items-center justify-center border border-[#aca899] bg-[#f0f0f0] text-[10px] hover:bg-[#e5e1d5]"
           >
             ▼

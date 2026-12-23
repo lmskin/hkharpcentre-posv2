@@ -30,8 +30,10 @@ export function TopNav({ session, authRequired = false }: { session: SessionPayl
   const [confirmHref, setConfirmHref] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [brandLabel, setBrandLabel] = useState("HK Harp Centre");
+  const isPrintRoute = /^\/invoices\/[^/]+\/print(?:\/|$)/.test(pathname);
 
   useEffect(() => {
+    if (isPrintRoute) return;
     fetch("/api/runtime-config")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { settings?: { shop_profile?: { displayName?: string } } } | null) => {
@@ -41,7 +43,11 @@ export function TopNav({ session, authRequired = false }: { session: SessionPayl
         }
       })
       .catch(() => {});
-  }, []);
+  }, [isPrintRoute]);
+
+  if (isPrintRoute) {
+    return null;
+  }
 
   async function executeLogout() {
     setPosUnsavedWork(false);

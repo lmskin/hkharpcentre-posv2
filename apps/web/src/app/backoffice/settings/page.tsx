@@ -702,6 +702,12 @@ export default function SettingsBackOfficePage() {
                     aria-label="FX RMB Rate"
                     value={fxRmb}
                     onChange={(e) => setFxRmb(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void saveFxRates();
+                      }
+                    }}
                     className="mt-1 block w-32 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
                   />
                 </label>
@@ -714,6 +720,12 @@ export default function SettingsBackOfficePage() {
                     aria-label="FX USD Rate"
                     value={fxUsd}
                     onChange={(e) => setFxUsd(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void saveFxRates();
+                      }
+                    }}
                     className="mt-1 block w-32 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
                   />
                 </label>

@@ -141,6 +141,7 @@ function useAutoSuggestCore({
 
   const elRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
   useEffect(() => {
     setMounted(true);
@@ -282,6 +283,7 @@ function useAutoSuggestCore({
     coords,
     elRef,
     listRef,
+    lastPointerPosRef,
     updatePosition,
     recordHistory,
   };
@@ -293,6 +295,7 @@ function SuggestionPortal({
   options,
   activeIndex,
   setActiveIndex,
+  lastPointerPosRef,
   coords,
   theme,
   listRef,
@@ -303,6 +306,7 @@ function SuggestionPortal({
   options: SuggestionItem[];
   activeIndex: number;
   setActiveIndex: (idx: number) => void;
+  lastPointerPosRef: React.MutableRefObject<{ x: number; y: number }>;
   coords: { left: number; width: number; top?: number; bottom?: number; maxHeight: number };
   theme: "legacy" | "modern";
   listRef: React.RefObject<HTMLUListElement | null>;
@@ -353,7 +357,13 @@ function SuggestionPortal({
             key={`${opt.value}-${opt.label}-${idx}`}
             role="option"
             aria-selected={isActive}
-            onMouseEnter={() => setActiveIndex(idx)}
+            onMouseMove={(e) => {
+              if (lastPointerPosRef.current.x === e.clientX && lastPointerPosRef.current.y === e.clientY) {
+                return;
+              }
+              lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+              if (activeIndex !== idx) setActiveIndex(idx);
+            }}
             onMouseDown={(e) => {
               e.preventDefault();
               onPick(opt);
@@ -495,6 +505,10 @@ export function AutoSuggestInput({
             core.setOpen(false);
             core.setActiveIndex(-1);
           } else if (e.key === "Enter") {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) {
+              onKeyDown?.(e);
+              return;
+            }
             if (core.open && core.activeIndex >= 0 && opts[core.activeIndex]) {
               e.preventDefault();
               pickOption(opts[core.activeIndex]!);
@@ -513,6 +527,7 @@ export function AutoSuggestInput({
         options={core.mergedOptions}
         activeIndex={core.activeIndex}
         setActiveIndex={core.setActiveIndex}
+        lastPointerPosRef={core.lastPointerPosRef}
         coords={core.coords}
         theme={theme}
         listRef={core.listRef}
@@ -630,6 +645,7 @@ export function AutoSuggestTextarea({
         options={core.mergedOptions}
         activeIndex={core.activeIndex}
         setActiveIndex={core.setActiveIndex}
+        lastPointerPosRef={core.lastPointerPosRef}
         coords={core.coords}
         theme={theme}
         listRef={core.listRef}

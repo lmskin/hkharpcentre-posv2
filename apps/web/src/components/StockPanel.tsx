@@ -399,6 +399,18 @@ export function StockPanel({
                   setQuery(event.target.value);
                   setPage(1);
                 }}
+                onValueSelect={(val) => {
+                  setQuery(val);
+                  setPage(1);
+                  setReloadTick((t) => t + 1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    setPage(1);
+                    setReloadTick((t) => t + 1);
+                  }
+                }}
                 placeholder="條碼 / UBC / 貨品名稱"
                 className="w-full border border-[#7f9db9] bg-white px-2 py-0.5 text-[12px]"
               />
@@ -602,7 +614,7 @@ export function StockPanel({
               </tr>
             </thead>
             <tbody>
-              {data.items.map((item) => (
+              {data.items.map((item, rowIdx) => (
                 <tr
                   key={item.productId}
                   onClick={() => void openMovements(item)}
@@ -622,9 +634,20 @@ export function StockPanel({
                       <input
                         type="number"
                         step="0.01"
+                        data-stocktake-idx={rowIdx}
                         placeholder={String(item.onHandQty)}
                         value={countedMap[item.productId] ?? ""}
                         onChange={(e) => setCountedMap((prev) => ({ ...prev, [item.productId]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            const nextEl = document.querySelector<HTMLInputElement>(
+                              `input[data-stocktake-idx="${rowIdx + 1}"]`,
+                            );
+                            nextEl?.focus();
+                            nextEl?.select();
+                          }
+                        }}
                         className="w-20 border border-[#7f9db9] bg-white px-1 py-0.5 text-right font-mono"
                       />
                     </td>
@@ -661,7 +684,21 @@ export function StockPanel({
           </table>
           {loading ? <div className="p-4 text-center text-[12px] text-black">讀取中…</div> : null}
           {!loading && data.items.length === 0 ? (
-            <div className="p-8 text-center text-[12px] text-[#666]">沒有符合條件的貨品</div>
+            <div className="p-8 text-center text-[12px] text-[#666]">
+              <div>沒有符合條件的貨品</div>
+              {matchMode === "prefix" && query.trim() !== "" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMatchMode("contains");
+                    setPage(1);
+                  }}
+                  className="mt-2 border border-[#7f9db9] bg-white px-3 py-1 text-[11px] font-bold text-[#0a246a] hover:bg-[#eef4ff]"
+                >
+                  改以包含比對 (..ab..) 搜尋「{query.trim()}」
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
 

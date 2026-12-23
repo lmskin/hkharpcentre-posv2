@@ -86,12 +86,16 @@ export function DepositPaymentDialog({
   })();
 
   const refreshDetail = useCallback(async () => {
-    const res = await fetch(`/api/bills/${encodeURIComponent(invoiceNo)}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as ReceiptDetail;
-    setDetail(data);
-    onUpdated?.(data);
-    return data;
+    try {
+      const res = await fetch(`/api/bills/${encodeURIComponent(invoiceNo)}`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as ReceiptDetail;
+      setDetail(data);
+      onUpdated?.(data);
+      return data;
+    } catch {
+      return null;
+    }
   }, [invoiceNo, onUpdated]);
 
   useEffect(() => {
@@ -414,6 +418,12 @@ export function DepositPaymentDialog({
                   inputMode="decimal"
                   value={amountInput}
                   onChange={(e) => setAmountInput(e.target.value.replace(/[^0-9.]/g, ""))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !busy && detail && !(editorMode === "add" && detail.bill.balanceDueHkd <= 0.005)) {
+                      e.preventDefault();
+                      void handleConfirmDeposit();
+                    }
+                  }}
                   placeholder="輸入訂金金額"
                   className="w-36 border border-[#7f9db9] bg-white px-2 py-1 text-right font-mono text-[15px] font-bold text-[#003399]"
                 />
@@ -425,6 +435,12 @@ export function DepositPaymentDialog({
                   type="text"
                   value={remarksInput}
                   onChange={(e) => setRemarksInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && detail && !(editorMode === "add" && detail.bill.balanceDueHkd <= 0.005)) {
+                      e.preventDefault();
+                      void handleConfirmDeposit();
+                    }
+                  }}
                   placeholder="例如：paid on 26/11"
                   className="w-36 border border-[#7f9db9] bg-white px-2 py-0.5 text-[11px]"
                 />
@@ -437,6 +453,12 @@ export function DepositPaymentDialog({
                     maxLength={16}
                     value={approvalCode}
                     onChange={(e) => setApprovalCode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !busy && detail && !(editorMode === "add" && detail.bill.balanceDueHkd <= 0.005)) {
+                        e.preventDefault();
+                        void handleConfirmDeposit();
+                      }
+                    }}
                     placeholder="批核碼 (選填)"
                     className="border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
                   />
@@ -446,6 +468,12 @@ export function DepositPaymentDialog({
                     maxLength={4}
                     value={cardLast4}
                     onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, ""))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !busy && detail && !(editorMode === "add" && detail.bill.balanceDueHkd <= 0.005)) {
+                        e.preventDefault();
+                        void handleConfirmDeposit();
+                      }
+                    }}
                     placeholder="尾4位"
                     className="border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
                   />

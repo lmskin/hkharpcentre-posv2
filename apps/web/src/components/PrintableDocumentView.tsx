@@ -64,7 +64,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
   }
 
   return (
-    <div className="mx-auto max-w-[210mm] space-y-6 rounded-xl border border-slate-200 bg-white p-8 shadow-xs print:mx-0 print:w-full print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
+    <div className="mx-auto max-w-[210mm] print:mx-0 print:w-full print:max-w-none">
       <style media="print">{`
         @page {
           size: ${
@@ -77,10 +77,19 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           margin: ${format === "thermal" ? "2mm" : format === "a4" ? "10mm" : "8mm"};
         }
       `}</style>
-      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-        <Link href="/invoices" className="text-xs font-medium text-indigo-600 hover:underline">
-          ← Back to Invoices &amp; AR
-        </Link>
+      <div
+        data-testid="print-controls-toolbar"
+        className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs print:mb-0 print:hidden print-hide"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href="/" className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline">
+            ← POS
+          </Link>
+          <span className="text-slate-300" aria-hidden="true">|</span>
+          <Link href="/invoices" className="text-xs font-medium text-indigo-600 hover:underline">
+            ← Back to Invoices &amp; AR
+          </Link>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs">
             <button
@@ -188,7 +197,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
 
       {format === "delivery" ? (
         <div
-          className="mx-auto flex w-[148mm] min-h-[210mm] flex-col border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black print:min-h-[191mm] print:w-full print:max-w-none print:border-0 print:p-0"
+          className="mx-auto flex w-[148mm] min-h-[210mm] flex-col border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black shadow-sm print:min-h-[191mm] print:w-full print:max-w-none print:border-0 print:p-0 print:shadow-none"
           style={{ fontFamily: "'Times New Roman', serif" }}
         >
           <div className="flex items-start justify-between gap-4">
@@ -286,7 +295,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
           </div>
         </div>
       ) : format === "thermal" ? (
-        <div className="rounded-lg bg-slate-100 p-4 print:bg-white print:p-0">
+        <div className="mx-auto w-fit border border-slate-300 bg-white shadow-sm print:mx-0 print:w-full print:border-0 print:bg-transparent print:shadow-none">
           <ReceiptPreview
             detail={detail}
             docTitle={docTitle}
@@ -295,14 +304,24 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             printPaperSize="thermal80"
           />
         </div>
-      ) : (
+      ) : format === "a5_harp" ? (
         <FormalInvoiceSheet
           detail={detail}
           docTitle={docTitle}
           currency={currency}
-          paperSize={format === "a5_harp" ? "a5" : "a4"}
+          paperSize="a5"
           showCustomerAddress={showCustomerAddress}
         />
+      ) : (
+        <div className="mx-auto w-full max-w-[210mm] border border-slate-300 bg-white p-8 shadow-sm print:mx-0 print:w-full print:max-w-none print:border-0 print:p-0 print:shadow-none">
+          <FormalInvoiceSheet
+            detail={detail}
+            docTitle={docTitle}
+            currency={currency}
+            paperSize="a4"
+            showCustomerAddress={showCustomerAddress}
+          />
+        </div>
       )}
 
       {showDeliveryDlg ? (

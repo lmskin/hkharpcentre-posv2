@@ -559,7 +559,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await staffSearch.press("Enter");
     await expect(staffSearch).toHaveValue("101");
 
-    // 2. Cashier /: product search & barcode inputs expose autoComplete & live product suggestions
+    // 2. Cashier /: Item1 & Item2 expose autoComplete, live product suggestions, & Enter/selection cart + right-panel display
     const posSearch = page.getByPlaceholder("貨品編號 / 名稱");
     await expect(posSearch).toHaveAttribute("autocomplete", "on");
     await posSearch.click();
@@ -568,6 +568,25 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(posListbox).toBeVisible();
     await posListbox.getByRole("option", { name: /210810/ }).first().click();
     await expect(posSearch).toHaveValue("210810");
+    await expect(page.locator("tbody tr", { hasText: "210810" }).first()).toBeVisible();
+
+    // Item2 pressing Enter directly on UBC/code adds item to cart
+    await posSearch.fill("HCAS045");
+    await posSearch.press("Enter");
+    await expect(page.locator("tbody tr", { hasText: "930100" }).first()).toBeVisible();
+
+    // Item1 pressing Enter on keyword opens right-hand 貨品 list, and ArrowDown + Enter on Item1 suggestion adds item
+    const item1Input = page.getByPlaceholder("條碼", { exact: true });
+    await item1Input.fill("Pedal");
+    await item1Input.press("Enter");
+    await expect(page.getByText(/找到 \d+ 項符合「Pedal」的貨品/)).toBeVisible();
+    await expect(page.getByText(/貨品 \[\d+\/\d+\]/)).toBeVisible();
+    await item1Input.click();
+    await item1Input.fill("350104");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await item1Input.press("ArrowDown");
+    await item1Input.press("Enter");
+    await expect(page.locator("tbody tr", { hasText: "350104" }).first()).toBeVisible();
 
     // 3. /invoices: invoice search & HK bank ref suggestions
     await page.goto("/invoices");
@@ -2107,7 +2126,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     // 1. /backoffice/staff
     await page.goto("/backoffice/staff");
     await expect(page.getByText("職員管理 (BOSMaint 10801 Staff)")).toBeVisible();
-    await expect(page.getByText("Morris")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Morris", exact: true })).toBeVisible();
 
     // 2. /backoffice/work
     await page.goto("/backoffice/work");

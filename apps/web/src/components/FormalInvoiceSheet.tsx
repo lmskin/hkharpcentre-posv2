@@ -148,7 +148,7 @@ export function FormalInvoiceSheet({
       data-testid="formal-invoice-sheet"
       className={`mx-auto flex flex-col bg-white text-black ${
         isA5
-          ? "w-[148mm] min-h-[190mm] border border-slate-300 p-5 text-[8.5pt] leading-[1.32] print:w-full print:min-h-[190mm] print:border-0 print:p-0"
+          ? "w-[148mm] min-h-[190mm] border border-slate-300 p-5 text-[8.5pt] leading-[1.32] shadow-sm print:w-full print:min-h-[190mm] print:border-0 print:p-0 print:shadow-none"
           : "w-full min-h-[268mm] text-[10pt] leading-[1.35] print:w-full print:min-h-[268mm] print:p-0"
       } ${
         printAdaptive

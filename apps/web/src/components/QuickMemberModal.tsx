@@ -27,6 +27,7 @@ export function QuickMemberModal({
     phone: string;
     address: string;
     cardNo: string;
+    gradeDefaultDiscountRate?: number;
   }) => void;
 }) {
   const [legacyId, setLegacyId] = useState(mode === "edit" ? customer?.legacyId ?? "" : "");
@@ -38,7 +39,7 @@ export function QuickMemberModal({
   const [address, setAddress] = useState(mode === "edit" ? customer?.address ?? "" : "");
   const [gradeId, setGradeId] = useState("");
   const [districtCode, setDistrictCode] = useState("0");
-  const [grades, setGrades] = useState<Array<{ id: number; nameZh: string; nameEn: string }>>([]);
+  const [grades, setGrades] = useState<Array<{ id: number; nameZh: string; nameEn: string; defaultDiscountRate?: number }>>([]);
   const [districts, setDistricts] = useState<Array<{ code: number; nameZh: string; nameEn: string }>>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [busy, setBusy] = useState(false);
@@ -50,7 +51,7 @@ export function QuickMemberModal({
       .then(
         (
           d: {
-            customerGrades?: Array<{ id: number; nameZh: string; nameEn: string }>;
+            customerGrades?: Array<{ id: number; nameZh: string; nameEn: string; defaultDiscountRate?: number }>;
             crmSchema?: { districts?: Array<{ code: number; nameZh: string; nameEn: string }> };
           } | null,
         ) => {
@@ -110,6 +111,7 @@ export function QuickMemberModal({
       });
       const body = (await res.json()) as { id?: number; legacyId?: string; error?: string };
       if (!res.ok || !body.id) throw new Error(body.error ?? "儲存會員失敗");
+      const selectedGrade = gradeId ? grades.find((g) => g.id === Number(gradeId)) : undefined;
       onSaved({
         id: body.id,
         legacyId: body.legacyId ?? legacyId.trim(),
@@ -118,6 +120,10 @@ export function QuickMemberModal({
         phone: phone.trim(),
         address: address.trim(),
         cardNo: cardNo.trim(),
+        gradeDefaultDiscountRate:
+          selectedGrade?.defaultDiscountRate !== undefined
+            ? selectedGrade.defaultDiscountRate
+            : customer?.gradeDefaultDiscountRate,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "儲存會員失敗");

@@ -303,40 +303,87 @@ export function OfficeTxnPanel({
     });
   }
 
-  async function resolveWriteOffProduct(code: string): Promise<PosProduct | null> {
+  function normalizeOfficeCode(raw: string): string {
+    return raw
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/\u3000/g, " ")
+      .trim();
+  }
+
+  async function resolveWriteOffProduct(rawCode: string): Promise<PosProduct | null> {
+    const code = normalizeOfficeCode(rawCode);
+    if (!code) return null;
     const lower = code.toLowerCase();
     const menuButtons = retailMenus.flatMap((m) => m.buttons);
     let hit =
       products.find((p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower)) ??
       menuButtons.find((p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower));
     if (!hit) {
-      const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}&active=active`);
-      if (exactRes.ok) {
-        const exactData = (await exactRes.json()) as { item: PosProduct | null };
-        if (exactData.item) hit = exactData.item;
+      try {
+        const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}&active=active`);
+        if (exactRes.ok) {
+          const exactData = (await exactRes.json()) as { item: PosProduct | null };
+          if (exactData.item) hit = exactData.item;
+        }
+      } catch {
+        // fallback below
       }
     }
     if (!hit) {
-      const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=60`);
-      if (res.ok) {
-        const data = (await res.json()) as { items: PosProduct[] };
-        hit = data.items.find(
-          (p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower),
-        );
+      try {
+        const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=60`);
+        if (res.ok) {
+          const data = (await res.json()) as { items: PosProduct[] };
+          hit = data.items.find(
+            (p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower),
+          );
+        }
+      } catch {
+        // ignore network error
       }
     }
     return hit ?? null;
   }
 
   async function commitWriteOffBarcode(raw?: string) {
-    const code = (raw ?? entryBuffer).trim();
+    const code = normalizeOfficeCode(raw ?? entryBuffer);
     if (!code) return;
+    setEntryBuffer("");
     const hit = await resolveWriteOffProduct(code);
     if (!hit) {
       setMessage(`找不到條碼／貨品：${code}`);
       return;
     }
     addProduct(hit);
+  }
+
+  async function commitOfficeSearch(raw?: string) {
+    const code = normalizeOfficeCode(raw ?? query);
+    if (!code) {
+      void onSearch("");
+      return;
+    }
+    const exact = await resolveWriteOffProduct(code);
+    if (exact) {
+      addProduct(exact);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=60`);
+      if (res.ok) {
+        const data = (await res.json()) as { items: PosProduct[]; total?: number };
+        if (data.items.length === 1) {
+          addProduct(data.items[0]!);
+          return;
+        }
+        if (data.items.length === 0) {
+          setMessage(`找不到條碼／貨品：${code}`);
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+    void onSearch(code);
   }
 
   function applyWriteOffQty() {
@@ -509,13 +556,20 @@ export function OfficeTxnPanel({
             <div className="flex min-w-0 flex-1 flex-col bg-[#f0f0f0]">
               {/* Top Barcode + Green 報銷 Banner + Product Search */}
               <div className="flex items-center gap-1.5 border-b border-[#aca899] bg-[#f0f0f0] p-1 text-[12px] text-black">
-                <input
+                <AutoSuggestInput
+                  theme="legacy"
                   type="text"
                   aria-label="報銷條碼"
+                  suggestKind="product"
+                  minChars={2}
+                  historyKey="office_writeoff_bc"
                   value={entryBuffer}
                   onChange={(e) => setEntryBuffer(e.target.value)}
+                  onValueSelect={(val) => {
+                    void commitWriteOffBarcode(val);
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void commitWriteOffBarcode();
                     }
@@ -532,11 +586,17 @@ export function OfficeTxnPanel({
                 <input
                   type="search"
                   name="officeProductSearch"
-                  autoComplete="off"
+                  autoComplete="on"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     void onSearch(event.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void commitOfficeSearch();
+                    }
                   }}
                   placeholder="搜尋條碼 / 貨品"
                   className="w-44 border border-[#7f9db9] bg-white px-2 py-1 text-[12px] text-black"
@@ -805,6 +865,9 @@ export function OfficeTxnPanel({
                       </button>
                     </div>
                     <div className="grid max-h-36 grid-cols-2 gap-1 overflow-auto">
+                      {products.length === 0 ? (
+                        <div className="col-span-2 p-2 text-center text-[11px] text-[#666]">找不到符合條件的貨品</div>
+                      ) : null}
                       {products.map((product) => (
                         <button
                           key={product.sku}
@@ -1154,6 +1217,12 @@ export function OfficeTxnPanel({
                         setCompletedNo("");
                         setPettyAmount(e.target.value);
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void submit();
+                        }
+                      }}
                       placeholder="輸入支出金額"
                       className={`${input} w-full py-1.5 text-right font-mono text-[16px]`}
                     />
@@ -1197,6 +1266,12 @@ export function OfficeTxnPanel({
                       onChange={(event) => {
                         setCompletedNo("");
                         setPettyNotes(event.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void submit();
+                        }
                       }}
                       placeholder="例如：順豐寄付"
                       className={`${input} w-full`}
@@ -1325,17 +1400,26 @@ export function OfficeTxnPanel({
                     <input
                       type="search"
                       name="officeProductSearch"
-                      autoComplete="off"
+                      autoComplete="on"
                       value={query}
                       onChange={(event) => {
                         setQuery(event.target.value);
                         void onSearch(event.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void commitOfficeSearch();
+                        }
                       }}
                       className={`${input} w-full`}
                       placeholder="搜尋條碼 / 貨品"
                     />
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto">
+                    {products.length === 0 ? (
+                      <div className="p-4 text-center text-[11px] text-[#666]">找不到符合條件的貨品</div>
+                    ) : null}
                     {products.map((product) => (
                       <button
                         key={product.sku}
@@ -1352,7 +1436,26 @@ export function OfficeTxnPanel({
                       </button>
                     ))}
                   </div>
-                  <div className="border-t border-[#aca899] bg-[#f0f0f0] p-2 text-[11px] text-black">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (manual.sku.trim() && !manual.name.trim()) {
+                        void resolveWriteOffProduct(manual.sku).then((hit) => {
+                          if (hit) {
+                            setManual((cur) => ({
+                              ...cur,
+                              sku: hit.sku,
+                              name: hit.nameZh || hit.nameEn || hit.sku,
+                              price: String(hit.unitPriceHkd),
+                            }));
+                          }
+                        });
+                        return;
+                      }
+                      addManual();
+                    }}
+                    className="border-t border-[#aca899] bg-[#f0f0f0] p-2 text-[11px] text-black"
+                  >
                     <div className="mb-1 font-bold">人手入行</div>
                     <div className="grid grid-cols-2 gap-1">
                       <AutoSuggestInput
@@ -1372,6 +1475,17 @@ export function OfficeTxnPanel({
                               name: item.fields?.nameZh || item.fields?.nameEn || cur.name,
                               price: item.fields?.price || cur.price,
                             }));
+                          } else {
+                            void resolveWriteOffProduct(val).then((hit) => {
+                              if (hit) {
+                                setManual((cur) => ({
+                                  ...cur,
+                                  sku: hit.sku,
+                                  name: hit.nameZh || hit.nameEn || cur.name,
+                                  price: String(hit.unitPriceHkd),
+                                }));
+                              }
+                            });
                           }
                         }}
                         className={input}
@@ -1414,10 +1528,10 @@ export function OfficeTxnPanel({
                         placeholder="單價"
                       />
                     </div>
-                    <button type="button" onClick={addManual} className={`${button} mt-1 w-full`}>
+                    <button type="submit" className={`${button} mt-1 w-full`}>
                       加入
                     </button>
-                  </div>
+                  </form>
                 </div>
               </div>
             )}
