@@ -4,6 +4,7 @@ import {
   getAllPurposeStatReport,
   getBosCostReport,
   getCheckBillLedgerReport,
+  getErunMaintConfig,
   getHistoricalSalesReport,
   getHourlySalesReport,
   getItemSalesReport,
@@ -15,6 +16,7 @@ import {
   getStockInventoryReport,
   getStockMovementMatrixReport,
   getStoreReportMeta,
+  hasRolePermission,
   type AllStatCompareMode,
   type AllStatDateBucket,
   type AllStatGroupBy,
@@ -41,8 +43,10 @@ function asBool(raw: string | null, defaultValue: boolean): boolean {
   return raw === "1" || raw === "true";
 }
 
+const CASHIER_REPORT_VIEWS = new Set(["meta", "hourly", "items", "history", "legacy_stats"]);
+
 export async function GET(request: Request) {
-  const auth = await requireAuthenticatedSession(4);
+  const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const url = new URL(request.url);
@@ -53,6 +57,25 @@ export async function GET(request: Request) {
 
   if (view === "meta") {
     return NextResponse.json(await getStoreReportMeta(shopId));
+  }
+
+  const [erunCfg, permViewCost] = await Promise.all([
+    getErunMaintConfig().catch(() => null),
+    hasRolePermission(auth.session.roleLevel, "VIEW_COST"),
+  ]);
+  const minSalesLevel = erunCfg?.posParams.authorityThresholds.vdaShowAmt ?? 3;
+  const minCostLevel = erunCfg?.posParams.authorityThresholds.vdaShowCost ?? 4;
+  const canViewCost = permViewCost && auth.session.roleLevel >= minCostLevel;
+
+  const requiredLevel = view && CASHIER_REPORT_VIEWS.has(view) ? Math.min(4, minSalesLevel) : 4;
+  if (auth.session.roleLevel < requiredLevel) {
+    return NextResponse.json(
+      { error: `權限不足（需要 L${requiredLevel}+ 才可查閱此報表）` },
+      { status: 403 },
+    );
+  }
+  if (view === "cost" && !canViewCost) {
+    return NextResponse.json({ error: "權限不足（查閱成本報表需要 VIEW_COST 權限）" }, { status: 403 });
   }
 
   const date = optYmd(sp.get("date"), today);
@@ -69,13 +92,21 @@ export async function GET(request: Request) {
   if (view === "items") {
     const itemFrom = optYmd(sp.get("from"), date) ?? date;
     const itemTo = optYmd(sp.get("to"), itemFrom) ?? itemFrom;
-    return NextResponse.json(
-      await getItemSalesReport(itemFrom, shopId, {
-        toDate: itemTo,
-        categoryC1: optInt(sp.get("categoryC1")),
-        q: sp.get("q") ?? undefined,
-      }),
-    );
+    const rep = await getItemSalesReport(itemFrom, shopId, {
+      toDate: itemTo,
+      categoryC1: optInt(sp.get("categoryC1")),
+      q: sp.get("q") ?? undefined,
+    });
+    if (!canViewCost) {
+      return NextResponse.json({
+        ...rep,
+        totalCostAvHkd: 0,
+        totalMarginAvHkd: 0,
+        totalMarginAvPct: 0,
+        items: rep.items.map((it) => ({ ...it, costAvHkd: 0, marginAvHkd: 0, marginAvPct: 0 })),
+      });
+    }
+    return NextResponse.json(rep);
   }
 
   if (view === "history") {
@@ -127,9 +158,16 @@ export async function GET(request: Request) {
     const comparePrev = allowedCompare.includes(sp.get("comparePrev") as AllStatCompareMode)
       ? (sp.get("comparePrev") as AllStatCompareMode)
       : "none";
-    return NextResponse.json(
-      await getAllPurposeStatReport({ fromDate, toDate, shopId, groupBy, dateBucket, scope, comparePrev }),
-    );
+    const rep = await getAllPurposeStatReport({ fromDate, toDate, shopId, groupBy, dateBucket, scope, comparePrev });
+    if (!canViewCost) {
+      return NextResponse.json({
+        ...rep,
+        rows: rep.rows.map((r) => ({ ...r, costAvHkd: 0, marginAvHkd: 0, marginAvPct: 0 })),
+        subTotals: rep.subTotals.map((r) => ({ ...r, costAvHkd: 0, marginAvHkd: 0, marginAvPct: 0 })),
+        totals: { ...rep.totals, costAvHkd: 0, marginAvHkd: 0, marginAvPct: 0 },
+      });
+    }
+    return NextResponse.json(rep);
   }
 
   if (view === "cost") {
@@ -151,6 +189,9 @@ export async function GET(request: Request) {
   if (view === "stock_val") {
     const subRaw = sp.get("subView");
     const subView = subRaw === "last_sale" || subRaw === "reorder" ? subRaw : "valuation";
+    if (subView === "valuation" && !canViewCost) {
+      return NextResponse.json({ error: "權限不足（查閱存貨價值報表需要 VIEW_COST 權限）" }, { status: 403 });
+    }
     const asOfDate = optYmd(sp.get("asOfDate"), today) ?? today;
     return NextResponse.json(
       await getStockInventoryReport({

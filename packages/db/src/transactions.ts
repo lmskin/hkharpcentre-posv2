@@ -11,7 +11,8 @@ import {
   toScaled4,
 } from "@hkharp/domain";
 import type { HarpDb } from "./client";
-import { allocateNextDocumentNumber } from "./sequence";
+import { allocateNextDocumentNumberInTx } from "./sequence";
+import { restoreCouponForVoidedInvoice } from "./erun-maint";
 import { auditLogs } from "./schema/org-auth";
 import { products } from "./schema/catalog";
 import { crmPointLedger, crmRules, customers } from "./schema/crm";
@@ -123,47 +124,51 @@ async function applyStockAndCrmForBillLinesInTx(
     auditSuffix: string;
   },
 ) {
-  if (params.customerId) {
-    const existingLedger = await tx
-      .select({ id: crmPointLedger.id })
-      .from(crmPointLedger)
-      .where(eq(crmPointLedger.billId, params.billId))
-      .limit(1);
-    if (existingLedger.length === 0) {
-      const custRows = await tx
-        .select({ id: customers.id, pointsBalance: customers.pointsBalance })
-        .from(customers)
-        .where(eq(customers.id, params.customerId))
-        .for("update");
-      const customerPoints = custRows[0]?.pointsBalance ?? 0;
-      const runtimeCfg = await loadRuntimeTxConfig(tx);
-      const crm = calculateCrmPoints(
-        params.lines.map((l) => ({
-          sku: l.sku,
-          categoryC1: l.categoryC1,
-          quantity: l.quantity,
-          lineNetAmountHkd: l.lineTotalHkd,
-          excludeFromCrmBonus: Boolean(l.excludeFromCrmBonus),
-        })),
-        customerPoints,
-        { enabledRids: runtimeCfg.enabledRids },
-      );
-      if (!crm.redemptionAllowed) {
-        throw new Error(crm.redemptionError ?? "Insufficient CRM points");
-      }
-      if (crm.netPointDelta !== 0) {
-        await tx.insert(crmPointLedger).values({
-          customerId: params.customerId,
-          billId: params.billId,
-          ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
-          deltaPoints: crm.netPointDelta,
-          reason: `Bill ${params.invoiceNo} ${params.auditSuffix} (earn +${crm.earnedPoints}, redeem -${crm.redeemedPoints})`,
-        });
-        await tx
-          .update(customers)
-          .set({ pointsBalance: sql`${customers.pointsBalance} + ${crm.netPointDelta}` })
-          .where(eq(customers.id, params.customerId));
-      }
+  const runtimeCfg = await loadRuntimeTxConfig(tx);
+  const existingLedger = params.customerId
+    ? await tx
+        .select({ id: crmPointLedger.id })
+        .from(crmPointLedger)
+        .where(eq(crmPointLedger.billId, params.billId))
+        .limit(1)
+    : [];
+  let customerPoints = 0;
+  if (params.customerId && existingLedger.length === 0) {
+    const custRows = await tx
+      .select({ id: customers.id, pointsBalance: customers.pointsBalance })
+      .from(customers)
+      .where(eq(customers.id, params.customerId))
+      .for("update");
+    customerPoints = custRows[0]?.pointsBalance ?? 0;
+  }
+  const crm = calculateCrmPoints(
+    params.lines.map((l) => ({
+      sku: l.sku,
+      categoryC1: l.categoryC1,
+      quantity: l.quantity,
+      lineNetAmountHkd: l.lineTotalHkd,
+      excludeFromCrmBonus: Boolean(l.excludeFromCrmBonus),
+    })),
+    customerPoints,
+    { enabledRids: runtimeCfg.enabledRids },
+  );
+  if (!crm.redemptionAllowed) {
+    throw new Error(crm.redemptionError ?? "Insufficient CRM points");
+  }
+  if (params.customerId && existingLedger.length === 0) {
+    const signedDelta = params.docType === "SALES_RETURN" ? -crm.earnedPoints : crm.netPointDelta;
+    if (signedDelta !== 0) {
+      await tx.insert(crmPointLedger).values({
+        customerId: params.customerId,
+        billId: params.billId,
+        ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
+        deltaPoints: signedDelta,
+        reason: `Bill ${params.invoiceNo} ${params.auditSuffix} (${signedDelta >= 0 ? `+${signedDelta}` : signedDelta})`,
+      });
+      await tx
+        .update(customers)
+        .set({ pointsBalance: sql`${customers.pointsBalance} + ${signedDelta}` })
+        .where(eq(customers.id, params.customerId));
     }
   }
 
@@ -186,9 +191,8 @@ async function applyStockAndCrmForBillLinesInTx(
         else if (params.docType === "STOCK_TRANSFER_IN") { sign = 1; moveType = "TRANSFER_IN"; }
         else if (params.docType === "WRITE_OFF") { sign = -1; moveType = "WRITE_OFF"; }
         else if (params.docType === "STOCK_ADJUSTMENT") { sign = 1; moveType = "ADJUST"; }
-        else if (params.docType === "STOCKTAKE") { sign = 1; moveType = "STOCKTAKE"; }
+        else if (params.docType === "STOCKTAKE") { sign = 0; moveType = "STOCKTAKE"; }
 
-        const delta = sign * l.quantity;
         const balRows = await tx
           .select()
           .from(stockBalances)
@@ -196,7 +200,16 @@ async function applyStockAndCrmForBillLinesInTx(
           .for("update");
         const currentQty = Number(balRows[0]?.onHandQty ?? 0);
         const currentCost = Number(balRows[0]?.movingAvgCost ?? 0);
-        const nextQty = currentQty + delta;
+        const delta = params.docType === "STOCKTAKE" ? l.quantity - currentQty : sign * l.quantity;
+        const nextQty = params.docType === "STOCKTAKE" ? l.quantity : currentQty + delta;
+        if (
+          (params.docType === "RETAIL_SALE" || params.docType === "SALES_INVOICE") &&
+          !runtimeCfg.allowNegStockSelling &&
+          delta < 0 &&
+          nextQty < -0.0001
+        ) {
+          throw new Error(`庫存不足（已禁止負庫存銷售）：${l.sku} 現存 ${currentQty}`);
+        }
         if (balRows.length === 0) {
           await tx.insert(stockBalances).values({
             shopId: params.shopId,
@@ -241,6 +254,7 @@ async function promoteHeldBillOnPaymentInTx(
       lineTotal: billLines.lineTotal,
       cancelled: billLines.cancelled,
       legacyDk: billLines.legacyDk,
+      serialNo: billLines.serialNo,
       excludeFromCrmBonus: products.excludeFromCrmBonus,
     })
     .from(billLines)
@@ -256,6 +270,7 @@ async function promoteHeldBillOnPaymentInTx(
       quantity: Number(r.quantity),
       unitPriceHkd: Number(r.unitPrice),
       lineTotalHkd: Number(r.lineTotal),
+      serialNo: (r.serialNo ?? "").trim(),
       excludeFromCrmBonus: Boolean(r.excludeFromCrmBonus),
     }));
 
@@ -269,6 +284,22 @@ async function promoteHeldBillOnPaymentInTx(
     now,
     auditSuffix: "promoted from held",
   });
+
+  const serials = activeLines.map((l) => l.serialNo).filter((s) => s.length > 0);
+  if (serials.length > 0 && (bill.docType === "RETAIL_SALE" || bill.docType === "SALES_INVOICE")) {
+    for (const sn of serials) {
+      await tx
+        .update(harpInventory)
+        .set({
+          hInvoiceNo: bill.invoiceNo,
+          customerId: bill.customerId ?? null,
+          inventoryStatus: "SOLD_PENDING_DELIVERY",
+          paymentRemark: "Deposit",
+          updatedAt: now,
+        })
+        .where(eq(harpInventory.serialNo, sn));
+    }
+  }
 }
 
 export function calculateVoidStockDelta(docType: string, quantity: number, originalDelta?: number): number {
@@ -382,6 +413,7 @@ export interface CreateBillOrInvoiceTxInput {
     serialNo?: string;
   }>;
   initialPayments: RecordPaymentInput[];
+  billDiscountHkd?: number;
   notes?: string;
 }
 
@@ -418,12 +450,6 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       ? input.businessDateOverride
       : formatHktBusinessDate(now);
   const { prefix, xc, xt, sd } = prefixForDocType(input.docType);
-  const invoiceNo = await allocateNextDocumentNumber(db, {
-    shopId: input.shopId,
-    terminalId: input.terminalId,
-    docType: input.docType,
-    prefix,
-  });
 
   return db.transaction(async (tx) => {
     const closedBatch = await tx
@@ -441,23 +467,6 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       throw new Error(`Business date ${businessDate} is sealed by day-end`);
     }
 
-    if (input.supersedeInvoiceNo) {
-      const oldRows = await tx
-        .select()
-        .from(bills)
-        .where(eq(bills.invoiceNo, input.supersedeInvoiceNo))
-        .for("update");
-      if (oldRows.length === 0) {
-        throw new Error(`Original bill ${input.supersedeInvoiceNo} not found for amendment`);
-      }
-      await voidLockedBillInsideTx(
-        tx,
-        oldRows[0]!,
-        input.actorStaffId ?? input.staffId,
-        `Superseded by ${invoiceNo}`,
-      );
-    }
-
     const runtimeCfg = await loadRuntimeTxConfig(tx);
     const totals = calculateBillTotals(
       input.lines.map((l, idx) => ({
@@ -472,6 +481,7 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         roundLevel: runtimeCfg.roundLevel,
         billItemRound: runtimeCfg.billItemRound,
         billTotalRound: runtimeCfg.billTotalRound,
+        billDiscountHkd: input.billDiscountHkd ?? 0,
       },
     );
 
@@ -507,8 +517,32 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       { enabledRids: runtimeCfg.enabledRids },
     );
 
-    if (!isHeld && input.customerId && !crm.redemptionAllowed) {
+    if (!isHeld && !crm.redemptionAllowed) {
       throw new Error(crm.redemptionError ?? "Insufficient CRM points");
+    }
+
+    const invoiceNo = await allocateNextDocumentNumberInTx(tx, {
+      shopId: input.shopId,
+      terminalId: input.terminalId,
+      docType: input.docType,
+      prefix,
+    });
+
+    if (input.supersedeInvoiceNo) {
+      const oldRows = await tx
+        .select()
+        .from(bills)
+        .where(eq(bills.invoiceNo, input.supersedeInvoiceNo))
+        .for("update");
+      if (oldRows.length === 0) {
+        throw new Error(`Original bill ${input.supersedeInvoiceNo} not found for amendment`);
+      }
+      await voidLockedBillInsideTx(
+        tx,
+        oldRows[0]!,
+        input.actorStaffId ?? input.staffId,
+        `Superseded by ${invoiceNo}`,
+      );
     }
 
     const invoiceState = createIssuedInvoice({
@@ -582,21 +616,13 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
     const skus = Array.from(new Set(input.lines.map((l) => l.sku)));
     const prodMap = new Map<string, { id: number; avgCost: string }>();
     if (skus.length > 0) {
-      const prodRows = await tx
-        .select({ id: products.id, barcode: products.barcode, avgCost: products.avgCost })
+      const allProdRows = await tx
+        .select({ id: products.id, shopId: products.shopId, barcode: products.barcode, avgCost: products.avgCost })
         .from(products)
-        .where(and(eq(products.shopId, input.shopId), inArray(products.barcode, skus)))
-        .catch(async () => [] as Array<{ id: number; barcode: string; avgCost: string }>);
-
-      const fallbackRows =
-        prodRows.length > 0
-          ? prodRows
-          : await tx
-              .select({ id: products.id, barcode: products.barcode, avgCost: products.avgCost })
-              .from(products)
-              .where(inArray(products.barcode, skus));
-
-      for (const p of fallbackRows) {
+        .where(inArray(products.barcode, skus))
+        .catch(async () => [] as Array<{ id: number; shopId: number; barcode: string; avgCost: string }>);
+      allProdRows.sort((a, b) => (a.shopId === input.shopId ? 0 : 1) - (b.shopId === input.shopId ? 0 : 1) || a.id - b.id);
+      for (const p of allProdRows) {
         if (!prodMap.has(p.barcode)) prodMap.set(p.barcode, { id: p.id, avgCost: p.avgCost });
       }
     }
@@ -660,15 +686,11 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
           : null;
       const rawAddr = (input.deliveryInfo?.deliveryAddress ?? "").trim().slice(0, 500);
       const [addressLine1, addressLine2, addressLine3] = splitDeliveryAddressLines(rawAddr);
-      const deliveredDate =
-        input.deliveryInfo?.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deliveryInfo.scheduledDate)
-          ? input.deliveryInfo.scheduledDate
-          : businessDate;
       await tx.insert(deliveryOrders).values({
         billId,
         deliveryNo: `DLY-${invoiceNo}`,
         scheduledDate,
-        deliveredDate,
+        deliveredDate: null,
         recipientPhone: (input.deliveryInfo?.recipientPhone ?? "").trim().slice(0, 60),
         deliveryAddress: rawAddr,
         addressLine1,
@@ -740,18 +762,24 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       });
     }
 
-    if (input.customerId && crm.netPointDelta !== 0) {
-      await tx.insert(crmPointLedger).values({
-        customerId: input.customerId,
-        billId,
-        ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
-        deltaPoints: crm.netPointDelta,
-        reason: `Bill ${invoiceNo} (earn +${crm.earnedPoints}, redeem -${crm.redeemedPoints})`,
-      });
-      await tx
-        .update(customers)
-        .set({ pointsBalance: sql`${customers.pointsBalance} + ${crm.netPointDelta}` })
-        .where(eq(customers.id, input.customerId));
+    if (input.customerId) {
+      const signedPointDelta = input.docType === "SALES_RETURN" ? -crm.earnedPoints : crm.netPointDelta;
+      if (signedPointDelta !== 0) {
+        await tx.insert(crmPointLedger).values({
+          customerId: input.customerId,
+          billId,
+          ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
+          deltaPoints: signedPointDelta,
+          reason:
+            input.docType === "SALES_RETURN"
+              ? `Sales return ${invoiceNo} (reverse -${crm.earnedPoints})`
+              : `Bill ${invoiceNo} (earn +${crm.earnedPoints}, redeem -${crm.redeemedPoints})`,
+        });
+        await tx
+          .update(customers)
+          .set({ pointsBalance: sql`${customers.pointsBalance} + ${signedPointDelta}` })
+          .where(eq(customers.id, input.customerId));
+      }
     }
 
     if (!NO_STOCK_DOC_TYPES.includes(input.docType)) {
@@ -767,10 +795,9 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         else if (input.docType === "STOCK_TRANSFER_IN") { sign = 1; moveType = "TRANSFER_IN"; }
         else if (input.docType === "WRITE_OFF") { sign = -1; moveType = "WRITE_OFF"; }
         else if (input.docType === "STOCK_ADJUSTMENT") { sign = 1; moveType = "ADJUST"; }
-        else if (input.docType === "STOCKTAKE") { sign = 1; moveType = "STOCKTAKE"; }
+        else if (input.docType === "STOCKTAKE") { sign = 0; moveType = "STOCKTAKE"; }
 
         const stockQuantity = l.stockQuantity ?? l.quantity;
-        const delta = sign * stockQuantity;
         const balRows = await tx
           .select()
           .from(stockBalances)
@@ -779,7 +806,8 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
 
         const currentQty = Number(balRows[0]?.onHandQty ?? 0);
         const currentCost = Number(balRows[0]?.movingAvgCost ?? prod.avgCost ?? 0);
-        const nextQty = currentQty + delta;
+        const delta = input.docType === "STOCKTAKE" ? stockQuantity - currentQty : sign * stockQuantity;
+        const nextQty = input.docType === "STOCKTAKE" ? stockQuantity : currentQty + delta;
         if (
           !isHeld &&
           (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE") &&
@@ -861,6 +889,19 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
             })
             .where(eq(harpInventory.serialNo, sn));
         }
+      }
+    } else if (!isHeld && input.docType === "SALES_RETURN") {
+      const returnSerials = input.lines.map((l) => (l.serialNo ?? "").trim()).filter((s) => s.length > 0);
+      for (const sn of returnSerials) {
+        await tx
+          .update(harpInventory)
+          .set({
+            inventoryStatus: "IN_STOCK",
+            hInvoiceNo: "",
+            paymentRemark: "",
+            updatedAt: now,
+          })
+          .where(eq(harpInventory.serialNo, sn));
       }
     }
 
@@ -956,7 +997,7 @@ export async function settleInvoiceArTx(
     const payMethodId = await resolveOrEnsurePayMethodId(tx, input.payment.tenderCode);
 
     const appliedAmt = updatedState.payments[0]!.amountHkd;
-    await tx.insert(billPayments).values({
+    const pmtInsert = await tx.insert(billPayments).values({
       billId: row.id,
       payMethodId,
       clientIdempotencyKey: input.payment.clientIdempotencyKey,
@@ -973,6 +1014,25 @@ export async function settleInvoiceArTx(
       remarks: input.payment.remarks ?? null,
       voided: false,
     });
+    const billPaymentId = Number(pmtInsert[0].insertId);
+
+    if (input.payment.tenderCode === "OCTOPUS" && input.payment.octopusCardId) {
+      await tx.insert(octopusTransactions).values({
+        billId: row.id,
+        billPaymentId,
+        shopId: row.shopId,
+        terminalId: row.terminalId,
+        requestId: `${input.payment.clientIdempotencyKey}-octo`,
+        cardId: input.payment.octopusCardId,
+        deviceId: input.payment.octopusDeviceId ?? "RWL-01",
+        amountCents: Math.round(appliedAmt * 100),
+        remainingValueCents:
+          input.payment.octopusRemainingHkd !== undefined ? Math.round(input.payment.octopusRemainingHkd * 100) : null,
+        resultCode: 0,
+        incomplete100022Recovered: false,
+        transactedAt: paidDate,
+      });
+    }
 
     const promotedFromHeld = row.status === "held" && (updatedState.paidAmountHkd > 0 || updatedState.paymentStatus === "paid");
     if (promotedFromHeld) {
@@ -1009,6 +1069,17 @@ export async function settleInvoiceArTx(
         pickupDate: nextPickupDate,
       })
       .where(eq(bills.id, row.id));
+
+    if (updatedState.paymentStatus === "paid") {
+      await tx
+        .update(harpInventory)
+        .set({
+          paymentRemark: "Full paid",
+          ...(hasPendingDelivery ? {} : { inventoryStatus: "COMPLETED" }),
+          updatedAt: paidDate,
+        })
+        .where(eq(harpInventory.hInvoiceNo, row.invoiceNo));
+    }
 
     await tx.insert(auditLogs).values({
       shopId: row.shopId,
@@ -1083,21 +1154,46 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
     const wasHeld = oldBill.status === "held";
     if (!wasHeld && !NO_STOCK_DOC_TYPES.includes(oldBill.docType as BillDocType)) {
       const oldLines = await tx.select().from(billLines).where(eq(billLines.billId, oldBill.id));
+      const originalMovements =
+        oldBill.docType === "STOCK_ADJUSTMENT" || oldBill.docType === "STOCKTAKE"
+          ? await tx.select().from(stockMovements).where(eq(stockMovements.billId, oldBill.id))
+          : [];
       for (const l of oldLines) {
         if (!l.productId || l.cancelled) continue;
-        const delta = calculateVoidStockDelta(oldBill.docType, Number(l.quantity)).toFixed(4);
-        await tx
-          .update(stockBalances)
-          .set({ onHandQty: sql`${stockBalances.onHandQty} + ${delta}` })
-          .where(and(eq(stockBalances.shopId, oldBill.shopId), eq(stockBalances.productId, l.productId)));
+        const originalDelta = originalMovements.find((m) => m.productId === l.productId)?.onHandDelta;
+        const deltaNum = calculateVoidStockDelta(
+          oldBill.docType,
+          Number(l.quantity),
+          originalDelta === undefined ? undefined : Number(originalDelta),
+        );
+        const delta = deltaNum.toFixed(4);
+        const balRows = await tx
+          .select()
+          .from(stockBalances)
+          .where(and(eq(stockBalances.shopId, oldBill.shopId), eq(stockBalances.productId, l.productId)))
+          .for("update");
+        const currentCost = Number(balRows[0]?.movingAvgCost ?? 0);
+        if (balRows.length === 0) {
+          await tx.insert(stockBalances).values({
+            shopId: oldBill.shopId,
+            productId: l.productId,
+            onHandQty: delta,
+            movingAvgCost: currentCost.toFixed(4),
+          });
+        } else {
+          await tx
+            .update(stockBalances)
+            .set({ onHandQty: sql`${stockBalances.onHandQty} + ${delta}`, updatedAt: now })
+            .where(eq(stockBalances.id, balRows[0]!.id));
+        }
         await tx.insert(stockMovements).values({
           shopId: oldBill.shopId,
           productId: l.productId,
           billId: oldBill.id,
           movementType: "AMEND_REVERSAL",
           onHandDelta: delta,
-          unitCost: l.unitPrice,
-          movingAvgCostAfter: l.unitPrice,
+          unitCost: currentCost.toFixed(4),
+          movingAvgCostAfter: currentCost.toFixed(4),
         });
       }
     }
@@ -1136,6 +1232,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         roundLevel: runtimeCfg.roundLevel,
         billItemRound: runtimeCfg.billItemRound,
         billTotalRound: runtimeCfg.billTotalRound,
+        billDiscountHkd: input.billDiscountHkd ?? 0,
       },
     );
 
@@ -1164,7 +1261,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       { enabledRids: runtimeCfg.enabledRids },
     );
 
-    if (!isHeld && input.customerId && !crm.redemptionAllowed) {
+    if (!isHeld && !crm.redemptionAllowed) {
       throw new Error(crm.redemptionError ?? "Insufficient CRM points");
     }
 
@@ -1173,13 +1270,18 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       .from(billPayments)
       .where(and(eq(billPayments.billId, oldBill.id), eq(billPayments.voided, false)));
     const existingPaidHkd = roundToCents(existingPmts.reduce((acc, p) => acc + Number(p.amount), 0));
+    if (!isHeld && existingPaidHkd > totals.netAmountHkd + 0.005) {
+      throw new Error(
+        `修改後單據總額 HK$${totals.netAmountHkd.toFixed(2)} 低於已收款項 HK$${existingPaidHkd.toFixed(2)}，請先取消或修改多收訂金，或改用「作廢原單重開新單」`,
+      );
+    }
 
     let newlyPaidHkd = 0;
     if (!isHeld && input.initialPayments.length > 0) {
       for (let i = 0; i < input.initialPayments.length; i++) {
         const rawPmt = input.initialPayments[i]!;
         const remainingBefore = Math.max(0, roundToCents(totals.netAmountHkd - existingPaidHkd - newlyPaidHkd));
-        const appliedAmt = roundToCents(Math.min(rawPmt.amountHkd, remainingBefore > 0 ? remainingBefore : rawPmt.amountHkd));
+        const appliedAmt = remainingBefore > 0 ? roundToCents(Math.min(rawPmt.amountHkd, remainingBefore)) : 0;
         if (appliedAmt <= 0) continue;
 
         const payMethodId = await resolveOrEnsurePayMethodId(tx, rawPmt.tenderCode);
@@ -1241,21 +1343,13 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
     const skus = Array.from(new Set(input.lines.map((l) => l.sku)));
     const prodMap = new Map<string, { id: number; avgCost: string }>();
     if (skus.length > 0) {
-      const prodRows = await tx
-        .select({ id: products.id, barcode: products.barcode, avgCost: products.avgCost })
+      const allProdRows = await tx
+        .select({ id: products.id, shopId: products.shopId, barcode: products.barcode, avgCost: products.avgCost })
         .from(products)
-        .where(and(eq(products.shopId, oldBill.shopId), inArray(products.barcode, skus)))
-        .catch(async () => [] as Array<{ id: number; barcode: string; avgCost: string }>);
-
-      const fallbackRows =
-        prodRows.length > 0
-          ? prodRows
-          : await tx
-              .select({ id: products.id, barcode: products.barcode, avgCost: products.avgCost })
-              .from(products)
-              .where(inArray(products.barcode, skus));
-
-      for (const p of fallbackRows) {
+        .where(inArray(products.barcode, skus))
+        .catch(async () => [] as Array<{ id: number; shopId: number; barcode: string; avgCost: string }>);
+      allProdRows.sort((a, b) => (a.shopId === oldBill.shopId ? 0 : 1) - (b.shopId === oldBill.shopId ? 0 : 1) || a.id - b.id);
+      for (const p of allProdRows) {
         if (!prodMap.has(p.barcode)) prodMap.set(p.barcode, { id: p.id, avgCost: p.avgCost });
       }
     }
@@ -1292,7 +1386,12 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       .from(deliveryOrders)
       .where(eq(deliveryOrders.billId, oldBill.id))
       .limit(1);
-    const existingDelivery = existingDeliveryRows[0];
+    let existingDelivery = existingDeliveryRows[0];
+
+    if (!input.createDeliveryOrder && existingDelivery && existingDelivery.deliveryStatus !== "delivered") {
+      await tx.delete(deliveryOrders).where(eq(deliveryOrders.id, existingDelivery.id));
+      existingDelivery = undefined;
+    }
 
     if (input.createDeliveryOrder) {
       const scheduledDate = parseScheduledDate(input.deliveryInfo?.scheduledDate);
@@ -1324,9 +1423,7 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
           billId: oldBill.id,
           deliveryNo: `DLY-${oldBill.invoiceNo}`,
           scheduledDate,
-          deliveredDate: input.deliveryInfo?.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.deliveryInfo.scheduledDate)
-            ? input.deliveryInfo.scheduledDate
-            : oldBill.businessDate,
+          deliveredDate: null,
           recipientPhone: phone,
           deliveryAddress: addr,
           addressLine1: line1,
@@ -1384,18 +1481,21 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
       .where(eq(bills.id, oldBill.id));
 
     if (!isHeld) {
-      if (input.customerId && crm.netPointDelta !== 0) {
-        await tx.insert(crmPointLedger).values({
-          customerId: input.customerId,
-          billId: oldBill.id,
-          ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
-          deltaPoints: crm.netPointDelta,
-          reason: `Bill ${oldBill.invoiceNo} amended (earn +${crm.earnedPoints}, redeem -${crm.redeemedPoints})`,
-        });
-        await tx
-          .update(customers)
-          .set({ pointsBalance: sql`${customers.pointsBalance} + ${crm.netPointDelta}` })
-          .where(eq(customers.id, input.customerId));
+      if (input.customerId) {
+        const signedPointDelta = input.docType === "SALES_RETURN" ? -crm.earnedPoints : crm.netPointDelta;
+        if (signedPointDelta !== 0) {
+          await tx.insert(crmPointLedger).values({
+            customerId: input.customerId,
+            billId: oldBill.id,
+            ruleRid: crm.redeemedPoints > 0 ? 3 : 1,
+            deltaPoints: signedPointDelta,
+            reason: `Bill ${oldBill.invoiceNo} amended (${signedPointDelta >= 0 ? `+${signedPointDelta}` : signedPointDelta})`,
+          });
+          await tx
+            .update(customers)
+            .set({ pointsBalance: sql`${customers.pointsBalance} + ${signedPointDelta}` })
+            .where(eq(customers.id, input.customerId));
+        }
       }
 
       if (!NO_STOCK_DOC_TYPES.includes(input.docType)) {
@@ -1411,10 +1511,9 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
           else if (input.docType === "STOCK_TRANSFER_IN") { sign = 1; moveType = "TRANSFER_IN"; }
           else if (input.docType === "WRITE_OFF") { sign = -1; moveType = "WRITE_OFF"; }
           else if (input.docType === "STOCK_ADJUSTMENT") { sign = 1; moveType = "ADJUST"; }
-          else if (input.docType === "STOCKTAKE") { sign = 1; moveType = "STOCKTAKE"; }
+          else if (input.docType === "STOCKTAKE") { sign = 0; moveType = "STOCKTAKE"; }
 
           const stockQuantity = l.stockQuantity ?? l.quantity;
-          const delta = sign * stockQuantity;
           const balRows = await tx
             .select()
             .from(stockBalances)
@@ -1422,18 +1521,31 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
             .for("update");
           const currentQty = Number(balRows[0]?.onHandQty ?? 0);
           const currentCost = Number(balRows[0]?.movingAvgCost ?? prod.avgCost ?? 0);
-          const nextQty = currentQty + delta;
+          const delta = input.docType === "STOCKTAKE" ? stockQuantity - currentQty : sign * stockQuantity;
+          const nextQty = input.docType === "STOCKTAKE" ? stockQuantity : currentQty + delta;
+          if (
+            (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE") &&
+            !runtimeCfg.allowNegStockSelling &&
+            delta < 0 &&
+            nextQty < -0.0001
+          ) {
+            throw new Error(`庫存不足（已禁止負庫存銷售）：${l.sku} 現存 ${currentQty}`);
+          }
+          let nextCost = currentCost;
+          if (input.docType === "GOODS_RECEIPT" && nextQty > 0) {
+            nextCost = roundToCents((Math.max(0, currentQty) * currentCost + stockQuantity * l.unitPriceHkd) / nextQty);
+          }
           if (balRows.length === 0) {
             await tx.insert(stockBalances).values({
               shopId: oldBill.shopId,
               productId: prod.id,
               onHandQty: nextQty.toFixed(4),
-              movingAvgCost: currentCost.toFixed(4),
+              movingAvgCost: nextCost.toFixed(4),
             });
           } else {
             await tx
               .update(stockBalances)
-              .set({ onHandQty: nextQty.toFixed(4), updatedAt: now })
+              .set({ onHandQty: nextQty.toFixed(4), movingAvgCost: nextCost.toFixed(4), updatedAt: now })
               .where(eq(stockBalances.id, balRows[0]!.id));
           }
           await tx.insert(stockMovements).values({
@@ -1444,10 +1556,23 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
             legacyXc: xc,
             onHandDelta: delta.toFixed(4),
             unitCost: currentCost.toFixed(4),
-            movingAvgCostAfter: currentCost.toFixed(4),
+            movingAvgCostAfter: nextCost.toFixed(4),
           });
         }
       }
+    }
+
+    // Always release any previously attached harp S/Ns on this invoice before binding amended S/Ns
+    if (!wasHeld) {
+      await tx
+        .update(harpInventory)
+        .set({
+          inventoryStatus: "IN_STOCK",
+          hInvoiceNo: "",
+          paymentRemark: "",
+          updatedAt: now,
+        })
+        .where(eq(harpInventory.hInvoiceNo, oldBill.invoiceNo));
     }
 
     if (!isHeld && (input.docType === "RETAIL_SALE" || input.docType === "SALES_INVOICE")) {
@@ -1487,6 +1612,19 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
             })
             .where(eq(harpInventory.serialNo, sn));
         }
+      }
+    } else if (!isHeld && input.docType === "SALES_RETURN") {
+      const returnSerials = input.lines.map((l) => (l.serialNo ?? "").trim()).filter((s) => s.length > 0);
+      for (const sn of returnSerials) {
+        await tx
+          .update(harpInventory)
+          .set({
+            inventoryStatus: "IN_STOCK",
+            hInvoiceNo: "",
+            paymentRemark: "",
+            updatedAt: now,
+          })
+          .where(eq(harpInventory.serialNo, sn));
       }
     }
 
@@ -1639,6 +1777,7 @@ export async function updateInvoicePaymentTx(
 
     const payMethodId = await resolveOrEnsurePayMethodId(tx, input.tenderCode);
 
+    const nextLast4 = input.cardLast4 !== undefined ? input.cardLast4 || null : pmtRows[0]!.cardLast4;
     await tx
       .update(billPayments)
       .set({
@@ -1648,7 +1787,8 @@ export async function updateInvoicePaymentTx(
         remarks: input.remarks !== undefined ? input.remarks || null : pmtRows[0]!.remarks,
         referenceNo: input.referenceNo !== undefined ? input.referenceNo || null : pmtRows[0]!.referenceNo,
         approvalCode: input.approvalCode !== undefined ? input.approvalCode || null : pmtRows[0]!.approvalCode,
-        cardLast4: input.cardLast4 !== undefined ? input.cardLast4 || null : pmtRows[0]!.cardLast4,
+        cardLast4: nextLast4,
+        maskedPan: nextLast4 ? `************${nextLast4}` : null,
       })
       .where(eq(billPayments.id, input.paymentId));
 
@@ -1791,10 +1931,25 @@ async function voidLockedBillInsideTx(
           Number(l.quantity),
           originalDelta === undefined ? undefined : Number(originalDelta),
         ).toFixed(4);
-        await tx
-          .update(stockBalances)
-          .set({ onHandQty: sql`${stockBalances.onHandQty} + ${delta}` })
-          .where(and(eq(stockBalances.shopId, bill.shopId), eq(stockBalances.productId, l.productId)));
+        const balRows = await tx
+          .select()
+          .from(stockBalances)
+          .where(and(eq(stockBalances.shopId, bill.shopId), eq(stockBalances.productId, l.productId)))
+          .for("update");
+        const currentCost = Number(balRows[0]?.movingAvgCost ?? 0);
+        if (balRows.length === 0) {
+          await tx.insert(stockBalances).values({
+            shopId: bill.shopId,
+            productId: l.productId,
+            onHandQty: delta,
+            movingAvgCost: currentCost.toFixed(4),
+          });
+        } else {
+          await tx
+            .update(stockBalances)
+            .set({ onHandQty: sql`${stockBalances.onHandQty} + ${delta}`, updatedAt: new Date() })
+            .where(eq(stockBalances.id, balRows[0]!.id));
+        }
 
         await tx.insert(stockMovements).values({
           shopId: bill.shopId,
@@ -1802,11 +1957,16 @@ async function voidLockedBillInsideTx(
           billId: bill.id,
           movementType: "VOID_REVERSAL",
           onHandDelta: delta,
-          unitCost: l.unitPrice,
-          movingAvgCostAfter: l.unitPrice,
+          unitCost: currentCost.toFixed(4),
+          movingAvgCostAfter: currentCost.toFixed(4),
         });
       }
     }
+
+    await tx
+      .update(deliveryOrders)
+      .set({ deliveryStatus: "cancelled" })
+      .where(and(eq(deliveryOrders.billId, bill.id), sql`${deliveryOrders.deliveryStatus} <> 'delivered'`));
 
     if (bill.customerId) {
       const ledgerEntries = await tx
@@ -1847,6 +2007,10 @@ async function voidLockedBillInsideTx(
     entityId: bill.invoiceNo,
     details: { reason, wasHeld, authorizedByStaffId: authorizedByStaffId ?? null },
   });
+
+  if (!wasHeld) {
+    await restoreCouponForVoidedInvoice(bill.invoiceNo, bill.notes, tx);
+  }
 
   return { ok: true, invoiceNo: bill.invoiceNo, status: "cancelled" as const };
 }
@@ -1997,8 +2161,9 @@ export async function closeDayEndBatchTx(
         and(
           eq(bills.shopId, input.shopId),
           eq(bills.businessDate, input.businessDate),
-          sql`${bills.status} <> 'cancelled'`,
+          sql`${bills.status} NOT IN ('cancelled', 'held')`,
           inArray(bills.docType, ["RETAIL_SALE", "SALES_INVOICE", "SALES_RETURN"]),
+          sql`(${bills.sourceTable} = 'POS_V2' OR ${bills.legacyXc} NOT IN (22, 23))`,
         ),
       );
 
@@ -2014,7 +2179,7 @@ export async function closeDayEndBatchTx(
           eq(bills.shopId, input.shopId),
           eq(billPayments.businessDate, input.businessDate),
           eq(billPayments.voided, false),
-          sql`${bills.status} <> 'cancelled'`,
+          sql`${bills.status} NOT IN ('cancelled', 'held')`,
         ),
       )
       .groupBy(billPayments.tenderCode);
@@ -2079,14 +2244,16 @@ export async function closeDayEndBatchTx(
       .select({
         hourOfDay: sql<number>`HOUR(${bills.issuedAt})`,
         cnt: sql<number>`COUNT(*)`,
-        sumNet: sql<string>`COALESCE(SUM(${bills.netAmount}), 0)`,
+        sumNet: sql<string>`COALESCE(SUM(CASE WHEN ${bills.docType} = 'SALES_RETURN' THEN -${bills.netAmount} ELSE ${bills.netAmount} END), 0)`,
       })
       .from(bills)
       .where(
         and(
           eq(bills.shopId, input.shopId),
           eq(bills.businessDate, input.businessDate),
-          sql`${bills.status} <> 'cancelled'`,
+          sql`${bills.status} NOT IN ('cancelled', 'held')`,
+          inArray(bills.docType, ["RETAIL_SALE", "SALES_INVOICE", "SALES_RETURN"]),
+          sql`(${bills.sourceTable} = 'POS_V2' OR ${bills.legacyXc} NOT IN (22, 23))`,
         ),
       )
       .groupBy(sql`HOUR(${bills.issuedAt})`);

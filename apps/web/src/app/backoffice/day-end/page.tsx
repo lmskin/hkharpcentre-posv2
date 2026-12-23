@@ -103,7 +103,8 @@ export default function DayEndBackOfficePage() {
   }
 
   return (
-    <div className="border border-[#808080] bg-[#f0f0f0] font-[Tahoma,'Microsoft_JhengHei',sans-serif] text-black shadow-[4px_4px_8px_rgba(0,0,0,0.25)]">
+    <div className="border border-[#808080] bg-[#f0f0f0] font-[Tahoma,'Microsoft_JhengHei',sans-serif] text-black shadow-[4px_4px_8px_rgba(0,0,0,0.25)] print:border-0 print:shadow-none">
+      <div className={showDayEndReports ? "print:hidden" : ""}>
       <div className="flex items-center border-b border-[#d4d0c8] px-2 py-1 text-[12px] font-bold">
         <span>日結 - DayendInput</span>
         <span className="ml-auto font-normal">BatchHeader / DayendPad</span>
@@ -126,7 +127,7 @@ export default function DayEndBackOfficePage() {
             {dePrintItemBill ? (
               <button
                 type="button"
-                onClick={() => router.push("/backoffice/reports")}
+                onClick={() => router.push("/backoffice/reports?tab=items")}
                 className="border border-[#7f9db9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0a246a] hover:bg-[#e8f0fe]"
               >
                 列印當日項報
@@ -173,6 +174,7 @@ export default function DayEndBackOfficePage() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#aca899] px-2 py-1.5 text-[11px] text-[#333]">
         <span>完成後，當日已完成單據會變為「已封存」，新交易及取消單會被拒絕（F1 離開）。</span>
         <span className="font-mono">收銀員簽署 : ____________________　　店主管核實 : ____________________</span>
+      </div>
       </div>
       {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><div className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">系統訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]">應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="button" disabled={busy} className={button} onClick={() => void closeShift()}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></div></div> : null}
       {showDayEndReports ? (

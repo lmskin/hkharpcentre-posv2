@@ -66,15 +66,24 @@ export function DepositPaymentDialog({
     ALIPAY: "支付寶",
     WECHAT_PAY: "WeChat Pay",
   };
-  const visibleTenders = payMethodMap
-    ? DEPOSIT_TENDERS.filter((t) => payMethodMap.get(t.code)?.active !== false).map((t) => {
-        const pm = payMethodMap.get(t.code);
-        if (pm?.nameZh && pm.nameZh.trim() && pm.nameZh.trim() !== SEED_PM_ZH[t.code]) {
-          return { ...t, label: pm.nameZh.trim() };
-        }
-        return t;
-      })
-    : DEPOSIT_TENDERS;
+  const visibleTenders = (() => {
+    if (!payMethodMap) return DEPOSIT_TENDERS;
+    const base = DEPOSIT_TENDERS.filter((t) => payMethodMap.get(t.code)?.active !== false).map((t) => {
+      const pm = payMethodMap.get(t.code);
+      if (pm?.nameZh && pm.nameZh.trim() && pm.nameZh.trim() !== SEED_PM_ZH[t.code]) {
+        return { ...t, label: pm.nameZh.trim() };
+      }
+      return t;
+    });
+    const knownCodes = new Set(DEPOSIT_TENDERS.map((t) => t.code));
+    const extras: Array<{ code: TenderCode; label: string }> = [];
+    for (const [code, pm] of payMethodMap.entries()) {
+      if (!knownCodes.has(code) && pm.active !== false) {
+        extras.push({ code, label: pm.nameZh?.trim() || code });
+      }
+    }
+    return [...base, ...extras];
+  })();
 
   const refreshDetail = useCallback(async () => {
     const res = await fetch(`/api/bills/${encodeURIComponent(invoiceNo)}`);
@@ -169,7 +178,15 @@ export function DepositPaymentDialog({
         });
         const body = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(body.error ?? "新增訂金失敗");
-        setStatusMsg(`已記錄訂金：${tenderCode} ${formatHkd(amt)}`);
+        const appliedAmt =
+          tenderCode === "CASH" ? Math.min(roundedAmt, detail.bill.balanceDueHkd) : roundedAmt;
+        const changeDue =
+          tenderCode === "CASH" && roundedAmt > appliedAmt ? Number((roundedAmt - appliedAmt).toFixed(2)) : 0;
+        setStatusMsg(
+          changeDue > 0
+            ? `已記錄訂金：${tenderCode} ${formatHkd(appliedAmt)}（實收 ${formatHkd(roundedAmt)}，找續 ${formatHkd(changeDue)}）`
+            : `已記錄訂金：${tenderCode} ${formatHkd(appliedAmt)}`,
+        );
       }
       await refreshDetail();
       switchToAdd();
@@ -412,8 +429,30 @@ export function DepositPaymentDialog({
                   className="w-36 border border-[#7f9db9] bg-white px-2 py-0.5 text-[11px]"
                 />
               </label>
+              {["VISA", "MASTERCARD", "UNIONPAY", "AMEX", "ALIPAY", "WECHAT_PAY"].includes(tenderCode) ? (
+                <div className="grid grid-cols-2 gap-1 pt-0.5">
+                  <input
+                    name="depositApprovalCode"
+                    type="text"
+                    maxLength={16}
+                    value={approvalCode}
+                    onChange={(e) => setApprovalCode(e.target.value)}
+                    placeholder="批核碼 (選填)"
+                    className="border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
+                  />
+                  <input
+                    name="depositCardLast4"
+                    type="text"
+                    maxLength={4}
+                    value={cardLast4}
+                    onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, ""))}
+                    placeholder="尾4位"
+                    className="border border-[#7f9db9] bg-white px-1.5 py-0.5 font-mono text-[11px]"
+                  />
+                </div>
+              ) : null}
               <div className="text-[11px] text-[#444]">
-                已選方式：<strong className="text-[#0a246a]">{DEPOSIT_TENDERS.find((t) => t.code === tenderCode)?.label ?? tenderCode}</strong>
+                已選方式：<strong className="text-[#0a246a]">{visibleTenders.find((t) => t.code === tenderCode)?.label ?? tenderCode}</strong>
               </div>
             </fieldset>
 

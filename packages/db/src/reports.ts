@@ -5,6 +5,7 @@ import { formatHktBusinessDate } from "./transactions";
 type SqlRow = mysql.RowDataPacket;
 
 const SALES_DOC_TYPES_SQL = "'RETAIL_SALE', 'SALES_INVOICE', 'SALES_RETURN'";
+const ACTIVE_SALES_DOC_SQL = `(b.doc_type IN (${SALES_DOC_TYPES_SQL}) AND (b.source_table = 'POS_V2' OR b.legacy_xc NOT IN (22, 23)))`;
 const OFFICE_DOC_TYPES_SQL =
   "'GOODS_RECEIPT', 'PURCHASE_RETURN', 'STOCK_TRANSFER_OUT', 'STOCK_TRANSFER_IN', 'WRITE_OFF', 'STOCK_ADJUSTMENT', 'STOCKTAKE', 'PETTY_PAYOUT'";
 
@@ -141,7 +142,7 @@ export async function getHourlySalesReport(businessDate: string, shopId: number)
       WHERE b.shop_id = ?
         AND b.business_date = ?
         AND b.status NOT IN ('cancelled', 'held')
-        AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+        AND ${ACTIVE_SALES_DOC_SQL}
       GROUP BY HOUR(b.issued_at)
       ORDER BY hr ASC`,
       [shopId, businessDate],
@@ -156,7 +157,7 @@ export async function getHourlySalesReport(businessDate: string, shopId: number)
       WHERE b.shop_id = ?
         AND b.business_date = ?
         AND b.status NOT IN ('cancelled', 'held')
-        AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+        AND ${ACTIVE_SALES_DOC_SQL}
         AND bp.voided = 0
       GROUP BY HOUR(b.issued_at), bp.tender_code`,
       [shopId, businessDate],
@@ -169,7 +170,7 @@ export async function getHourlySalesReport(businessDate: string, shopId: number)
       WHERE b.shop_id = ?
         AND b.business_date = ?
         AND b.status = 'cancelled'
-        AND b.doc_type IN (${SALES_DOC_TYPES_SQL})`,
+        AND ${ACTIVE_SALES_DOC_SQL}`,
       [shopId, businessDate],
     ),
     pool.query<SqlRow[]>(
@@ -178,7 +179,7 @@ export async function getHourlySalesReport(businessDate: string, shopId: number)
       INNER JOIN bills b ON b.id = bl.bill_id
       WHERE b.shop_id = ?
         AND b.business_date = ?
-        AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+        AND ${ACTIVE_SALES_DOC_SQL}
         AND (b.status = 'cancelled' OR bl.cancelled = 1)`,
       [shopId, businessDate],
     ),
@@ -340,9 +341,9 @@ export async function getShiftDayEndReport(params: {
       pool.query<SqlRow[]>(
         `SELECT
           b.business_date,
-          SUM(CASE WHEN b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN 1 ELSE 0 END) AS bill_count,
+          SUM(CASE WHEN ${ACTIVE_SALES_DOC_SQL} THEN 1 ELSE 0 END) AS bill_count,
           COALESCE(SUM(CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount WHEN b.doc_type IN ('RETAIL_SALE', 'SALES_INVOICE') THEN b.net_amount ELSE 0 END), 0) AS issued_total,
-          COALESCE(SUM(CASE WHEN b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN b.balance_due ELSE 0 END), 0) AS unpaid_total,
+          COALESCE(SUM(CASE WHEN ${ACTIVE_SALES_DOC_SQL} THEN b.balance_due ELSE 0 END), 0) AS unpaid_total,
           COALESCE(SUM(CASE WHEN b.doc_type = 'PETTY_PAYOUT' THEN b.net_amount ELSE 0 END), 0) AS payout_total
         FROM bills b
         WHERE b.shop_id = ?
@@ -565,7 +566,7 @@ export async function getItemSalesReport(
     "b.business_date >= ?",
     "b.business_date <= ?",
     "b.status NOT IN ('cancelled', 'held')",
-    `b.doc_type IN (${SALES_DOC_TYPES_SQL})`,
+    `${ACTIVE_SALES_DOC_SQL}`,
     "bl.cancelled = 0",
     "bl.legacy_dk > 0",
   ];
@@ -708,14 +709,14 @@ export async function getHistoricalSalesReport(
     pool.query<SqlRow[]>(
       `SELECT
         ${bBucket.expr} AS period_key,
-        SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN 1 ELSE 0 END) AS bill_count,
-        SUM(CASE WHEN b.status = 'cancelled' AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN 1 ELSE 0 END) AS cancelled_count,
-        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END) ELSE 0 END), 0) AS gross_sales,
-        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.discount_amount ELSE b.discount_amount END) ELSE 0 END), 0) AS discounts,
+        SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN 1 ELSE 0 END) AS bill_count,
+        SUM(CASE WHEN b.status = 'cancelled' AND ${ACTIVE_SALES_DOC_SQL} THEN 1 ELSE 0 END) AS cancelled_count,
+        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.gross_amount ELSE b.gross_amount END) ELSE 0 END), 0) AS gross_sales,
+        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.discount_amount ELSE b.discount_amount END) ELSE 0 END), 0) AS discounts,
         COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type = 'SALES_RETURN' THEN b.net_amount ELSE 0 END), 0) AS return_amt,
-        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END) ELSE 0 END), 0) AS net_sales,
-        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.paid_amount ELSE b.paid_amount END) ELSE 0 END), 0) AS collected,
-        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type IN (${SALES_DOC_TYPES_SQL}) THEN b.balance_due ELSE 0 END), 0) AS balance_due,
+        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.net_amount ELSE b.net_amount END) ELSE 0 END), 0) AS net_sales,
+        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN (CASE WHEN b.doc_type = 'SALES_RETURN' THEN -b.paid_amount ELSE b.paid_amount END) ELSE 0 END), 0) AS collected,
+        COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND ${ACTIVE_SALES_DOC_SQL} THEN b.balance_due ELSE 0 END), 0) AS balance_due,
         COALESCE(SUM(CASE WHEN b.status NOT IN ('cancelled', 'held') AND b.doc_type = 'PETTY_PAYOUT' THEN b.net_amount ELSE 0 END), 0) AS payout_amt
       FROM bills b
       WHERE b.shop_id = ?
@@ -946,7 +947,7 @@ export async function getAllPurposeStatReport(params: {
         AND bp.business_date <= ?
         AND bp.voided = 0
         AND b.status NOT IN ('cancelled', 'held')
-        ${params.scope === "all" ? "" : `AND b.doc_type IN (${docFilterSql})`}
+        ${params.scope === "all" ? "AND (b.source_table = 'POS_V2' OR b.legacy_xc NOT IN (22, 23))" : `AND b.doc_type IN (${docFilterSql}) AND (b.source_table = 'POS_V2' OR b.legacy_xc NOT IN (22, 23))`}
       GROUP BY bp.tender_code, ${pmtPeriod}
       ORDER BY net_sales DESC, grp_code ASC`,
       [params.shopId, params.fromDate, params.toDate],
@@ -1727,7 +1728,7 @@ export async function getBosCostReport(params: {
       AND b.business_date >= ?
       AND b.business_date <= ?
       AND b.status NOT IN ('cancelled', 'held')
-      AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+      AND ${ACTIVE_SALES_DOC_SQL}
       AND bl.cancelled = 0
       AND bl.legacy_dk > 0
     GROUP BY ${groupCols.join(", ")}
@@ -1898,7 +1899,7 @@ export async function getStockInventoryReport(params: {
       WHERE b.shop_id = ?
         AND b.business_date <= ?
         AND b.status NOT IN ('cancelled', 'held')
-        AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+        AND ${ACTIVE_SALES_DOC_SQL}
         AND bl.cancelled = 0
         AND bl.legacy_dk > 0
         AND bl.product_id IS NOT NULL
@@ -2005,30 +2006,30 @@ export async function getStockMovementMatrixReport(params: {
   }
 
   const args: Array<string | number> = [
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
-    params.fromDate,
-    params.toDate,
     params.shopId,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
+    params.fromDate,
+    params.toDate,
     params.shopId,
     ...prodArgs,
   ];
@@ -2555,7 +2556,7 @@ export async function getOtherTransactionsReport(params: {
   const cleanQ = params.q?.trim();
 
   if (params.subView === "stocktake") {
-    const where = ["st.shop_id = ?", "DATE_FORMAT(DATE_ADD(st.snapshot_date, INTERVAL 8 HOUR), '%Y-%m-%d') BETWEEN ? AND ?"];
+    const where = ["st.shop_id = ?", "DATE_FORMAT(st.snapshot_date, '%Y-%m-%d') BETWEEN ? AND ?"];
     const args: Array<string | number> = [params.shopId, params.fromDate, params.toDate];
     if (cleanQ) {
       const pat = `%${cleanQ}%`;
@@ -2773,7 +2774,7 @@ export async function getManagerStatsReport(params: { fromDate: string; toDate: 
           AND b.business_date >= ?
           AND b.business_date <= ?
           AND b.status NOT IN ('cancelled', 'held')
-          AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+          AND ${ACTIVE_SALES_DOC_SQL}
         GROUP BY c.id, c.legacy_id, c.name_zh, c.name_en, c.phone, cg.name_zh, c.points_balance
         ORDER BY net_spend DESC
         LIMIT 100`,
@@ -2796,7 +2797,7 @@ export async function getManagerStatsReport(params: { fromDate: string; toDate: 
           AND b.business_date >= ?
           AND b.business_date <= ?
           AND b.status <> 'held'
-          AND b.doc_type IN (${SALES_DOC_TYPES_SQL})
+          AND ${ACTIVE_SALES_DOC_SQL}
         GROUP BY COALESCE(b.staff_id, 0), COALESCE(sf.legacy_id, 'N/A'), COALESCE(sf.display_name, 'Unassigned')
         ORDER BY net_sales DESC`,
         baseParams,
@@ -2869,7 +2870,7 @@ export async function getManagerStatsReport(params: { fromDate: string; toDate: 
         FROM audit_logs al
         LEFT JOIN staff sf ON sf.id = al.staff_id
         WHERE al.shop_id = ?
-          AND DATE_FORMAT(DATE_ADD(al.created_at, INTERVAL 8 HOUR), '%Y-%m-%d') BETWEEN ? AND ?
+          AND DATE_FORMAT(al.created_at, '%Y-%m-%d') BETWEEN ? AND ?
         ORDER BY al.id DESC
         LIMIT 150`,
         baseParams,
@@ -3005,7 +3006,7 @@ export async function getLegacyStatsReport(params: {
       "b.business_date >= ?",
       "b.business_date <= ?",
       "b.status NOT IN ('cancelled', 'held')",
-      `b.doc_type IN (${SALES_DOC_TYPES_SQL})`,
+      `${ACTIVE_SALES_DOC_SQL}`,
       "bl.cancelled = 0",
       "bl.legacy_dk > 0",
     ];
@@ -3108,7 +3109,7 @@ export async function getLegacyStatsReport(params: {
       "b.business_date >= ?",
       "b.business_date <= ?",
       "b.status NOT IN ('cancelled', 'held')",
-      `b.doc_type IN (${SALES_DOC_TYPES_SQL})`,
+      `${ACTIVE_SALES_DOC_SQL}`,
       "bl.cancelled = 0",
       "bl.legacy_dk > 0",
     ];
@@ -3171,7 +3172,7 @@ export async function getLegacyStatsReport(params: {
     "b.business_date >= ?",
     "b.business_date <= ?",
     "b.status NOT IN ('cancelled', 'held')",
-    `b.doc_type IN (${SALES_DOC_TYPES_SQL})`,
+    `${ACTIVE_SALES_DOC_SQL}`,
     "bl.cancelled = 0",
     "bl.legacy_dk > 0",
   ];

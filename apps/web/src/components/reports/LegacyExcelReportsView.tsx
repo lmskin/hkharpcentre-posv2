@@ -253,6 +253,7 @@ export function LegacyExcelReportsView({
             >
               <option value="fulfilled">以提貨/完成營業日 (舊版預設)</option>
               <option value="paid">以實際收款日</option>
+              <option value="order">以開單日 (Order Date)</option>
             </select>
           </label>
         ) : null}

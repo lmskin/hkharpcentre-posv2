@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { FormalInvoiceSheet } from "@/components/FormalInvoiceSheet";
 import { HarpCentreLogo } from "@/components/LegacyIcons";
@@ -26,8 +26,11 @@ const INVOICE_TITLES = [
 
 export function PrintableDocumentView({ detail: initialDetail }: { detail: ReceiptDetail }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [detail, setDetail] = useState<ReceiptDetail>(initialDetail);
-  const [format, setFormat] = useState<"a4" | "a5_harp" | "thermal" | "delivery">("a4");
+  const [format, setFormat] = useState<"a4" | "a5_harp" | "thermal" | "delivery">(
+    searchParams?.get("format") === "thermal" ? "thermal" : "a4",
+  );
   const [docTitle, setDocTitle] = useState<(typeof INVOICE_TITLES)[number]>("Invoice");
   const [currency, setCurrency] = useState<InvoiceCurrency>("HK");
   const [showCustomerAddress, setShowCustomerAddress] = useState(false);
@@ -38,6 +41,19 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
   const dlyDate = bill.delivery?.scheduledDate || bill.businessDate;
   const dlyPhone = bill.delivery?.recipientPhone || bill.customer?.phone || "";
   const dlyAddress = bill.delivery?.deliveryAddress || bill.customer?.address || "";
+
+  useEffect(() => {
+    if (searchParams?.get("autoprint") === "1" && typeof window !== "undefined") {
+      const t = setTimeout(() => {
+        try {
+          window.print();
+        } catch {
+          // ignore headless print errors
+        }
+      }, 250);
+      return () => clearTimeout(t);
+    }
+  }, [searchParams]);
 
   async function reloadDetail() {
     const res = await fetch(`/api/bills/${encodeURIComponent(bill.invoiceNo)}`);
@@ -184,7 +200,15 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             </div>
           </div>
           <div className="mt-1 text-center text-[22pt] font-normal leading-tight">Delivery Note</div>
-          <div className="mt-3 flex justify-end text-[10pt]">
+          <div className="mt-3 flex items-start justify-between gap-4 text-[10pt]">
+            <div className="space-y-0.5">
+              {bill.customer ? (
+                <div>
+                  <span className="font-bold">Customer: </span>
+                  {bill.customer.nameEn || bill.customer.nameZh} ({bill.customer.legacyId})
+                </div>
+              ) : null}
+            </div>
             <div className="space-y-0.5">
               <div><span className="inline-block w-20 font-bold">Bill No.:</span>{bill.invoiceNo}</div>
               <div><span className="inline-block w-20 font-bold">Date:</span>{bill.issuedAtIso.slice(0, 10).replaceAll("-", "/")}</div>
@@ -216,7 +240,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                         {l.colorName ? <div>{l.colorName}</div> : null}
                         {l.sizeName && l.sizeName !== "-" ? <div>{l.sizeName}</div> : null}
                         {l.notes ? <div className="whitespace-pre-wrap">{l.notes}</div> : null}
-                        <div>S/N : {l.serialNo || ""}</div>
+                        {l.serialNo ? <div>S/N : {l.serialNo}</div> : null}
                       </td>
                       <td className="py-1.5 text-right">-</td>
                       <td className="py-1.5 text-right font-mono">{l.quantity}</td>

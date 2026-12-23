@@ -37,6 +37,31 @@ describe("PEngRule TypeScript promotion engine", () => {
     );
     expect(result.netAmountHkd).toBe(450);
     expect(result.totalDiscountHkd).toBe(50);
+
+    const hetero = applyPromotionRules(
+      [
+        { sku: "STR-CHEAP", categoryC1: 1, quantity: 2, unitPriceHkd: 30 },
+        { sku: "STR-PREMIUM", categoryC1: 1, quantity: 1, unitPriceHkd: 100 },
+      ],
+      [rule({ type: "MIX_MATCH", requiredQuantity: 2, bundlePriceHkd: 50 }, { targetCategoryC1: [1] })],
+    );
+    expect(hetero.netAmountHkd).toBe(150);
+  });
+
+  it("skips fixed-price lines and prevents non-stackable rules from stacking onto prior rules", () => {
+    const res = applyPromotionRules(
+      [
+        { sku: "FIXED-1", categoryC1: 1, quantity: 1, unitPriceHkd: 100, isFixedPrice: true },
+        { sku: "REG-1", categoryC1: 1, quantity: 1, unitPriceHkd: 100 },
+      ],
+      [
+        rule({ type: "PERCENT_OFF", percent: 10 }, { id: 1, priority: 1, stackable: true }),
+        rule({ type: "PERCENT_OFF", percent: 30 }, { id: 2, priority: 2, stackable: false }),
+      ],
+    );
+    expect(res.lines[0]?.discountRate).toBe(0);
+    expect(res.lines[1]?.discountRate).toBeCloseTo(0.1);
+    expect(res.applied.map((a) => a.ruleId)).toEqual([1]);
   });
 
   it("caps amount-off discounts and stops lower-priority rules after an exclusive rule", () => {

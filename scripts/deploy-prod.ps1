@@ -45,6 +45,9 @@ try {
     }
 
     Write-Output "[4/6] Building Next.js production bundle & checking worker..."
+    if (Test-Path "apps\web\.next") {
+        Remove-Item -Recurse -Force "apps\web\.next"
+    }
     & npm.cmd run build
     if ($LASTEXITCODE -ne 0) { throw "Production build failed (exit $LASTEXITCODE)" }
 

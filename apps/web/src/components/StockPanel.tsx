@@ -94,8 +94,19 @@ export function StockPanel({
   const [canStocktake, setCanStocktake] = useState(true);
   const [labelBrand, setLabelBrand] = useState("HK HARP CENTRE");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
+  const [categoryOptions, setCategoryOptions] = useState<Array<[string, string]>>(LEGACY_CATEGORIES);
 
   useEffect(() => {
+    fetch("/api/categories")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { categories?: Array<{ legacyC1: number; nameZh: string; nameEn: string }> } | null) => {
+        if (Array.isArray(d?.categories) && d.categories.length > 0) {
+          setCategoryOptions(
+            d.categories.map((c) => [String(c.legacyC1), `${c.legacyC1} - ${c.nameEn || c.nameZh}`]),
+          );
+        }
+      })
+      .catch(() => {});
     fetch("/api/runtime-config")
       .then((r) => (r.ok ? r.json() : null))
       .then(
@@ -355,7 +366,7 @@ export function StockPanel({
       }}
     >
       {/* Top Filter Area matching Screenshot 019 */}
-      <div className="flex items-stretch gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-1.5 text-[12px]">
+      <div className={`flex items-stretch gap-2 border-b border-[#aca899] bg-[#f0f0f0] p-1.5 text-[12px] ${showTakeSheet || Boolean(barcodeItem) ? "print:hidden" : ""}`}>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           {/* Row 1: Green 存貨 badge | barcode | ab.. | search | .../... | clear | category */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -422,7 +433,7 @@ export function StockPanel({
               className="w-40 border border-[#7f9db9] bg-white px-1 py-0.5 text-[11px]"
             >
               <option value="">全部類別</option>
-              {LEGACY_CATEGORIES.map(([code, label]) => (
+              {categoryOptions.map(([code, label]) => (
                 <option key={code} value={code}>
                   {label}
                 </option>
@@ -559,7 +570,7 @@ export function StockPanel({
       </div>
 
       {/* Main Split: 17-column Grid + Right VMStock1 Rail */}
-      <div className="flex min-h-0 flex-1">
+      <div className={`flex min-h-0 flex-1 ${showTakeSheet || Boolean(barcodeItem) ? "print:hidden" : ""}`}>
         <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#e6e6e6]">
           <table className="w-full border-collapse bg-white text-[12px] text-black">
             <thead className="sticky top-0 z-10">
@@ -724,7 +735,7 @@ export function StockPanel({
             type="button"
             onClick={() => {
               setReloadTick((t) => t + 1);
-              setStatusMsg("系統訊息 - 000：已完成重計即時存貨");
+              setStatusMsg("系統訊息 - 000：已完成重計即時存貨（已重新載入最新存貨結餘）");
             }}
             className="flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5]"
           >
@@ -733,11 +744,13 @@ export function StockPanel({
           </button>
           <button
             type="button"
+            disabled={!canStocktake}
             onClick={() => {
+              if (!canStocktake) return;
               setStocktakeMode(true);
               setStatusMsg("大量點存模式已啟用 — 請輸入實盤數後按確認盤點");
             }}
-            className="flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5]"
+            className="flex flex-col items-center gap-0.5 border-b border-[#d4d0c8] py-2 hover:bg-[#e5e1d5] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <LegacyIcon name="bdata" className="h-5 w-5" />
             <span>大量點存</span>
@@ -803,7 +816,7 @@ export function StockPanel({
 
       {showTakeSheet ? (
         <div
-          className="absolute inset-0 z-30 flex items-center justify-center bg-black/20 p-4"
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/20 p-4 print:static print:bg-white print:p-0"
           role="dialog"
           aria-modal="true"
           aria-label="預覽點存表"
@@ -811,8 +824,8 @@ export function StockPanel({
             if (e.key === "Escape") e.preventDefault();
           }}
         >
-          <div className="flex max-h-[85vh] w-[720px] flex-col border border-[#808080] bg-[#f0f0f0] text-[12px] text-black shadow-xl">
-            <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold">預覽點存表 (Take List)</div>
+          <div className="flex max-h-[85vh] w-[720px] flex-col border border-[#808080] bg-[#f0f0f0] text-[12px] text-black shadow-xl print:max-h-none print:w-full print:border-0 print:shadow-none">
+            <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold print:hidden">預覽點存表 (Take List)</div>
             <div className="flex-1 overflow-auto bg-white p-3">
               <div className="mb-2 flex justify-between border-b border-black pb-1 font-bold">
                 <span>HONG KONG HARP CENTRE · 盤點表</span>
@@ -841,7 +854,7 @@ export function StockPanel({
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2">
+            <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2 print:hidden">
               <button type="button" onClick={() => window.print()} className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">
                 列印預覽
               </button>
@@ -855,7 +868,7 @@ export function StockPanel({
 
       {barcodeItem ? (
         <div
-          className="absolute inset-0 z-30 flex items-center justify-center bg-black/20"
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/20 print:static print:bg-white"
           role="dialog"
           aria-modal="true"
           aria-label="列印條碼"
@@ -863,8 +876,8 @@ export function StockPanel({
             if (e.key === "Escape") e.preventDefault();
           }}
         >
-          <div className="w-[360px] border border-[#808080] bg-[#f0f0f0] text-[12px] text-black shadow-xl">
-            <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold">列印條碼 (Barcode Label)</div>
+          <div className="w-[360px] border border-[#808080] bg-[#f0f0f0] text-[12px] text-black shadow-xl print:border-0 print:bg-white print:shadow-none">
+            <div className="border-b border-[#d4d0c8] px-3 py-1 font-bold print:hidden">列印條碼 (Barcode Label)</div>
             <div className="m-3 border border-black bg-white p-4 text-center">
               <div className="text-[11px] font-bold tracking-wider">{labelBrand}</div>
               <div className="mt-1 truncate text-[12px] font-bold">{barcodeItem.nameZh || barcodeItem.nameEn}</div>
@@ -877,7 +890,7 @@ export function StockPanel({
               />
               <div className="mt-1 font-mono text-[11px] tracking-[0.2em]">{barcodeItem.sku}</div>
             </div>
-            <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2">
+            <div className="flex justify-end gap-2 border-t border-[#d4d0c8] p-2 print:hidden">
               <button type="button" onClick={() => window.print()} className="border border-[#7f9db9] bg-[#f0f0f0] px-5 py-1">
                 列印
               </button>

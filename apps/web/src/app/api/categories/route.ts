@@ -119,15 +119,17 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const raw = await request.json().catch(() => null);
+  const rawPin =
+    raw && typeof raw === "object" && typeof (raw as { managerPin?: unknown }).managerPin === "string"
+      ? (raw as { managerPin: string }).managerPin
+      : undefined;
+  const auth = await requireL4OrManagerPin(rawPin);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   const parsed = CategoryActionSchema.safeParse(raw);
   if (!parsed.success) {
-    const auth = await requireAuthenticatedSession(4);
-    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     return NextResponse.json({ error: "分類或按鈕資料格式不正確", issues: parsed.error.issues }, { status: 400 });
   }
-
-  const auth = await requireL4OrManagerPin(parsed.data.managerPin);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   try {
     let result: Record<string, unknown> = {};

@@ -375,9 +375,13 @@ export async function upsertHarpInventoryRecord(input: {
   remarks?: string;
 }): Promise<HarpInventoryRecord> {
   const { db } = requireSharedDb();
-  let productId: number | null = null;
-  let resolvedSku = (input.sku ?? "").trim();
-  let resolvedUbc = (input.ubc ?? "").trim();
+  const existingRow = input.id
+    ? (await db.select().from(harpInventory).where(eq(harpInventory.id, input.id)).limit(1))[0]
+    : undefined;
+
+  let productId: number | null = existingRow?.productId ?? null;
+  let resolvedSku = input.sku !== undefined ? input.sku.trim() : (existingRow?.sku ?? "");
+  let resolvedUbc = input.ubc !== undefined ? input.ubc.trim() : (existingRow?.ubc ?? "");
   if (resolvedSku) {
     const prod = await db
       .select({ id: products.id, barcode: products.barcode, ubc: products.ubc })
@@ -395,34 +399,36 @@ export async function upsertHarpInventoryRecord(input: {
     productId,
     sku: resolvedSku.slice(0, 40),
     ubc: resolvedUbc.slice(0, 40),
-    brand: ((input.brand ?? "").trim() || inferHarpBrand(resolvedSku, input.model)).slice(0, 80),
+    brand: ((input.brand !== undefined ? input.brand.trim() : existingRow?.brand) || inferHarpBrand(resolvedSku, input.model)).slice(0, 80),
     model: input.model.trim().slice(0, 160),
-    serialNo: (input.serialNo ?? "").trim().slice(0, 80),
-    color: (input.color ?? "").trim().slice(0, 80),
-    harpCategory: (input.harpCategory ?? "").trim().slice(0, 40),
-    isSecondhand: Boolean(input.isSecondhand),
-    inventoryStatus: input.inventoryStatus ?? "IN_STOCK",
-    location: ((input.location ?? "").trim() || "Centre").slice(0, 80),
-    customerId: input.customerId ?? null,
-    customerName: (input.customerName ?? "").trim().slice(0, 200),
-    customerTel: (input.customerTel ?? "").trim().slice(0, 80),
-    ovNo: (input.ovNo ?? "").trim().slice(0, 80),
-    poNo: (input.poNo ?? "").trim().slice(0, 80),
-    hInvoiceNo: (input.hInvoiceNo ?? "").trim().slice(0, 64),
-    dInvoiceNo: (input.dInvoiceNo ?? "").trim().slice(0, 64),
-    arrivalTime: (input.arrivalTime ?? "").trim().slice(0, 80),
-    teacherName: (input.teacherName ?? "").trim().slice(0, 160),
-    studioTeacherType: (input.studioTeacherType ?? "").trim().slice(0, 80),
-    moverName: (input.moverName ?? "").trim().slice(0, 80),
-    recipientName: (input.recipientName ?? "").trim().slice(0, 120),
-    deliveryAddress: (input.deliveryAddress ?? "").trim().slice(0, 400),
-    shippingStatus: (input.shippingStatus ?? "").trim().slice(0, 80),
-    paymentRemark: (input.paymentRemark ?? "").trim().slice(0, 120),
+    serialNo: (input.serialNo !== undefined ? input.serialNo.trim() : (existingRow?.serialNo ?? "")).slice(0, 80),
+    color: (input.color !== undefined ? input.color.trim() : (existingRow?.color ?? "")).slice(0, 80),
+    harpCategory: (input.harpCategory !== undefined ? input.harpCategory.trim() : (existingRow?.harpCategory ?? "")).slice(0, 40),
+    isSecondhand: input.isSecondhand !== undefined ? Boolean(input.isSecondhand) : Boolean(existingRow?.isSecondhand),
+    inventoryStatus: input.inventoryStatus ?? (existingRow?.inventoryStatus as HarpInventoryStatus | undefined) ?? "IN_STOCK",
+    location: ((input.location !== undefined ? input.location.trim() : existingRow?.location) || "Centre").slice(0, 80),
+    customerId: input.customerId !== undefined ? input.customerId : (existingRow?.customerId ?? null),
+    customerName: (input.customerName !== undefined ? input.customerName.trim() : (existingRow?.customerName ?? "")).slice(0, 200),
+    customerTel: (input.customerTel !== undefined ? input.customerTel.trim() : (existingRow?.customerTel ?? "")).slice(0, 80),
+    ovNo: (input.ovNo !== undefined ? input.ovNo.trim() : (existingRow?.ovNo ?? "")).slice(0, 80),
+    poNo: (input.poNo !== undefined ? input.poNo.trim() : (existingRow?.poNo ?? "")).slice(0, 80),
+    hInvoiceNo: (input.hInvoiceNo !== undefined ? input.hInvoiceNo.trim() : (existingRow?.hInvoiceNo ?? "")).slice(0, 64),
+    dInvoiceNo: (input.dInvoiceNo !== undefined ? input.dInvoiceNo.trim() : (existingRow?.dInvoiceNo ?? "")).slice(0, 64),
+    arrivalTime: (input.arrivalTime !== undefined ? input.arrivalTime.trim() : (existingRow?.arrivalTime ?? "")).slice(0, 80),
+    teacherName: (input.teacherName !== undefined ? input.teacherName.trim() : (existingRow?.teacherName ?? "")).slice(0, 160),
+    studioTeacherType: (input.studioTeacherType !== undefined ? input.studioTeacherType.trim() : (existingRow?.studioTeacherType ?? "")).slice(0, 80),
+    moverName: (input.moverName !== undefined ? input.moverName.trim() : (existingRow?.moverName ?? "")).slice(0, 80),
+    recipientName: (input.recipientName !== undefined ? input.recipientName.trim() : (existingRow?.recipientName ?? "")).slice(0, 120),
+    deliveryAddress: (input.deliveryAddress !== undefined ? input.deliveryAddress.trim() : (existingRow?.deliveryAddress ?? "")).slice(0, 400),
+    shippingStatus: (input.shippingStatus !== undefined ? input.shippingStatus.trim() : (existingRow?.shippingStatus ?? "")).slice(0, 80),
+    paymentRemark: (input.paymentRemark !== undefined ? input.paymentRemark.trim() : (existingRow?.paymentRemark ?? "")).slice(0, 120),
     sellingPriceHkd:
-      input.sellingPriceHkd !== null && input.sellingPriceHkd !== undefined
-        ? Number(input.sellingPriceHkd).toFixed(4)
-        : null,
-    remarks: (input.remarks ?? "").trim().slice(0, 500),
+      input.sellingPriceHkd !== undefined
+        ? input.sellingPriceHkd !== null
+          ? Number(input.sellingPriceHkd).toFixed(4)
+          : null
+        : (existingRow?.sellingPriceHkd ?? null),
+    remarks: (input.remarks !== undefined ? input.remarks.trim() : (existingRow?.remarks ?? "")).slice(0, 500),
     updatedAt: new Date(),
   };
 
@@ -605,8 +611,12 @@ export async function upsertHarpRentalRecord(input: {
   buyoutPriceHkd?: number | null;
 }): Promise<HarpRentalRecord> {
   const { db } = requireSharedDb();
-  let productId: number | null = null;
-  const resolvedSku = (input.sku ?? "").trim();
+  const existingRow = input.id
+    ? (await db.select().from(harpRentals).where(eq(harpRentals.id, input.id)).limit(1))[0]
+    : undefined;
+
+  let productId: number | null = existingRow?.productId ?? null;
+  const resolvedSku = input.sku !== undefined ? input.sku.trim() : (existingRow?.sku ?? "");
   if (resolvedSku) {
     const prod = await db
       .select({ id: products.id })
@@ -616,29 +626,50 @@ export async function upsertHarpRentalRecord(input: {
     if (prod[0]) productId = prod[0].id;
   }
 
+  const cleanDueText = (input.dueDateText !== undefined ? input.dueDateText.trim() : (existingRow?.dueDateText ?? "")).slice(0, 120);
+  const inferredIsoDue = (() => {
+    if (input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)) return input.dueDate;
+    if (cleanDueText) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDueText)) return cleanDueText;
+      const dmy = cleanDueText.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+      if (dmy) {
+        return `${dmy[3]}-${dmy[2]!.padStart(2, "0")}-${dmy[1]!.padStart(2, "0")}`;
+      }
+      const ymd = cleanDueText.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
+      if (ymd) {
+        return `${ymd[1]}-${ymd[2]!.padStart(2, "0")}-${ymd[3]!.padStart(2, "0")}`;
+      }
+    }
+    return input.dueDate === undefined ? (existingRow?.dueDate ?? null) : null;
+  })();
+
   const values = {
     locationStatus: input.locationStatus,
     productId,
     sku: resolvedSku.slice(0, 40),
     model: input.model.trim().slice(0, 160),
-    harpType: ((input.harpType ?? "").trim() || "Lever").slice(0, 40),
-    serialNo: (input.serialNo ?? "").trim().slice(0, 80),
-    color: (input.color ?? "").trim().slice(0, 80),
-    customerId: input.customerId ?? null,
-    customerName: (input.customerName ?? "").trim().slice(0, 200),
-    contact: (input.contact ?? "").trim().slice(0, 120),
-    dueDateText: (input.dueDateText ?? "").trim().slice(0, 120),
-    dueDate: input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : null,
-    highlightFlag: (input.highlightFlag ?? "").trim().slice(0, 16),
-    followUpRemark: (input.followUpRemark ?? "").trim().slice(0, 500),
+    harpType: ((input.harpType !== undefined ? input.harpType.trim() : existingRow?.harpType) || "Lever").slice(0, 40),
+    serialNo: (input.serialNo !== undefined ? input.serialNo.trim() : (existingRow?.serialNo ?? "")).slice(0, 80),
+    color: (input.color !== undefined ? input.color.trim() : (existingRow?.color ?? "")).slice(0, 80),
+    customerId: input.customerId !== undefined ? input.customerId : (existingRow?.customerId ?? null),
+    customerName: (input.customerName !== undefined ? input.customerName.trim() : (existingRow?.customerName ?? "")).slice(0, 200),
+    contact: (input.contact !== undefined ? input.contact.trim() : (existingRow?.contact ?? "")).slice(0, 120),
+    dueDateText: cleanDueText,
+    dueDate: inferredIsoDue,
+    highlightFlag: (input.highlightFlag !== undefined ? input.highlightFlag.trim() : (existingRow?.highlightFlag ?? "")).slice(0, 16),
+    followUpRemark: (input.followUpRemark !== undefined ? input.followUpRemark.trim() : (existingRow?.followUpRemark ?? "")).slice(0, 500),
     monthlyRentHkd:
-      input.monthlyRentHkd !== null && input.monthlyRentHkd !== undefined
-        ? Number(input.monthlyRentHkd).toFixed(4)
-        : null,
+      input.monthlyRentHkd !== undefined
+        ? input.monthlyRentHkd !== null
+          ? Number(input.monthlyRentHkd).toFixed(4)
+          : null
+        : (existingRow?.monthlyRentHkd ?? null),
     buyoutPriceHkd:
-      input.buyoutPriceHkd !== null && input.buyoutPriceHkd !== undefined
-        ? Number(input.buyoutPriceHkd).toFixed(4)
-        : null,
+      input.buyoutPriceHkd !== undefined
+        ? input.buyoutPriceHkd !== null
+          ? Number(input.buyoutPriceHkd).toFixed(4)
+          : null
+        : (existingRow?.buyoutPriceHkd ?? null),
     updatedAt: new Date(),
   };
 

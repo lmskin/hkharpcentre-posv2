@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  auditLogs,
   batchReceiveHarpsIntoInventory,
   deleteHarpInventoryRecord,
   deleteHarpRentalRecord,
+  hasRolePermission,
   listAvailableHarpsForPos,
   listHarpInventory,
   listHarpRentals,
+  requireSharedDb,
   upsertHarpInventoryRecord,
   upsertHarpRentalRecord,
   type HarpInventoryStatus,
@@ -118,6 +121,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (
+    auth.session.roleLevel < 2 &&
+    !(await hasRolePermission(auth.session.roleLevel, "MANAGE_CATALOG"))
+  ) {
+    return NextResponse.json({ error: "權限不足（新增或修改豎琴紀錄需要 L2+ 或 MANAGE_CATALOG 權限）" }, { status: 403 });
+  }
 
   const raw = await request.json().catch(() => null);
   const parsed = HarpPostSchema.safeParse(raw);
@@ -126,10 +135,19 @@ export async function POST(request: Request) {
   }
 
   try {
+    const { db } = requireSharedDb();
     if (parsed.data.kind === "inventory_upsert") {
       const record = await upsertHarpInventoryRecord({
         ...parsed.data,
         inventoryStatus: parsed.data.inventoryStatus as HarpInventoryStatus | undefined,
+      });
+      await db.insert(auditLogs).values({
+        shopId: auth.session.shopId,
+        staffId: auth.session.staffId,
+        action: parsed.data.id ? "UPDATE_HARP_INVENTORY" : "CREATE_HARP_INVENTORY",
+        entityType: "harp_inventory",
+        entityId: String(record.id),
+        details: { model: record.model, serialNo: record.serialNo, status: record.inventoryStatus },
       });
       return NextResponse.json({ ok: true, item: record }, { status: parsed.data.id ? 200 : 201 });
     }
@@ -142,11 +160,27 @@ export async function POST(request: Request) {
         location: parsed.data.location,
         remarks: parsed.data.remarks,
       });
+      await db.insert(auditLogs).values({
+        shopId: auth.session.shopId,
+        staffId: auth.session.staffId,
+        action: "BATCH_RECEIVE_HARPS",
+        entityType: "harp_inventory",
+        entityId: parsed.data.sku,
+        details: { count: items.length, serialNumbers: parsed.data.serialNumbers },
+      });
       return NextResponse.json({ ok: true, items }, { status: 201 });
     }
     const record = await upsertHarpRentalRecord({
       ...parsed.data,
       locationStatus: parsed.data.locationStatus as HarpRentalLocationStatus,
+    });
+    await db.insert(auditLogs).values({
+      shopId: auth.session.shopId,
+      staffId: auth.session.staffId,
+      action: parsed.data.id ? "UPDATE_HARP_RENTAL" : "CREATE_HARP_RENTAL",
+      entityType: "harp_rentals",
+      entityId: String(record.id),
+      details: { model: record.model, serialNo: record.serialNo, locationStatus: record.locationStatus },
     });
     return NextResponse.json({ ok: true, item: record }, { status: parsed.data.id ? 200 : 201 });
   } catch (err) {
@@ -160,6 +194,12 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (
+    auth.session.roleLevel < 4 &&
+    !(await hasRolePermission(auth.session.roleLevel, "MANAGE_CATALOG"))
+  ) {
+    return NextResponse.json({ error: "權限不足（刪除豎琴紀錄需要 MANAGE_CATALOG / L4+ 權限）" }, { status: 403 });
+  }
 
   const url = new URL(request.url);
   const kind = url.searchParams.get("kind") ?? "inventory";
@@ -168,8 +208,27 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "無效紀錄編號" }, { status: 400 });
   }
 
+  const { db } = requireSharedDb();
   if (kind === "rental") {
-    return NextResponse.json(await deleteHarpRentalRecord(id));
+    const res = await deleteHarpRentalRecord(id);
+    await db.insert(auditLogs).values({
+      shopId: auth.session.shopId,
+      staffId: auth.session.staffId,
+      action: "DELETE_HARP_RENTAL",
+      entityType: "harp_rentals",
+      entityId: String(id),
+      details: { id },
+    });
+    return NextResponse.json(res);
   }
-  return NextResponse.json(await deleteHarpInventoryRecord(id));
+  const res = await deleteHarpInventoryRecord(id);
+  await db.insert(auditLogs).values({
+    shopId: auth.session.shopId,
+    staffId: auth.session.staffId,
+    action: "DELETE_HARP_INVENTORY",
+    entityType: "harp_inventory",
+    entityId: String(id),
+    details: { id },
+  });
+  return NextResponse.json(res);
 }

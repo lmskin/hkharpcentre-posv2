@@ -407,10 +407,12 @@ export function CatalogManagementPanel({
         if (data.secondaryCategories?.c2List) setC2List(data.secondaryCategories.c2List);
         if (data.secondaryCategories?.c3List) setC3List(data.secondaryCategories.c3List);
         if (data.units) setUnits(data.units);
-        if (data.categories && categories.length === 0) setCategories(data.categories);
+        if (data.categories) {
+          setCategories((prev) => (prev.length === 0 ? data.categories! : prev));
+        }
       }
     },
-    [categories.length, filterC2, filterC3],
+    [filterC2, filterC3],
   );
 
   useEffect(() => {

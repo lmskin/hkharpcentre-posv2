@@ -931,6 +931,7 @@ const OFFICE_DOC_TYPES = [
 
 export async function listBosWorkFolders(params: {
   folder: "in_progress" | "outbox" | "inbox" | "complete" | "templates";
+  shopId?: number;
   q?: string;
   docType?: string;
   limit?: number;
@@ -939,17 +940,19 @@ export async function listBosWorkFolders(params: {
   const limit = Math.min(100, Math.max(1, params.limit ?? 50));
   const q = params.q?.trim();
   const pattern = q ? `%${q}%` : null;
+  const shopCond = params.shopId ? eq(bills.shopId, params.shopId) : undefined;
 
   const [inProgCnt, outboxCnt, inboxCnt, completeCnt, settings] = await Promise.all([
     conn.db
       .select({ cnt: sql<number>`COUNT(*)` })
       .from(bills)
-      .where(eq(bills.status, "held")),
+      .where(and(shopCond, eq(bills.status, "held"))),
     conn.db
       .select({ cnt: sql<number>`COUNT(*)` })
       .from(bills)
       .where(
         and(
+          shopCond,
           ne(bills.status, "cancelled"),
           or(
             eq(bills.docType, "STOCK_TRANSFER_OUT"),
@@ -966,6 +969,7 @@ export async function listBosWorkFolders(params: {
       .innerJoin(bills, eq(deliveryOrders.billId, bills.id))
       .where(
         and(
+          shopCond,
           ne(bills.status, "cancelled"),
           inArray(deliveryOrders.deliveryStatus, ["pending", "problem", "rejected"]),
         ),
@@ -973,8 +977,8 @@ export async function listBosWorkFolders(params: {
     conn.db
       .select({ cnt: sql<number>`COUNT(*)` })
       .from(bills)
-      .where(and(ne(bills.status, "cancelled"), inArray(bills.docType, [...OFFICE_DOC_TYPES]))),
-    getAppSettings(),
+      .where(and(shopCond, ne(bills.status, "cancelled"), inArray(bills.docType, [...OFFICE_DOC_TYPES]))),
+    getAppSettings(params.shopId ?? 0),
   ]);
 
   const rawTemplates = settings?.bos_txn_templates;
@@ -1002,6 +1006,7 @@ export async function listBosWorkFolders(params: {
   }
 
   const extraFilters = [];
+  if (shopCond) extraFilters.push(shopCond);
   if (params.docType) extraFilters.push(eq(bills.docType, params.docType));
   if (pattern) {
     extraFilters.push(

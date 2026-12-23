@@ -107,6 +107,8 @@ export default function BosWorkFoldersPage() {
       if (data.counts) setCounts(data.counts);
       setRows(data.rows ?? []);
       setTemplates(data.templates ?? []);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "未能讀取工作夾", true);
     } finally {
       setLoading(false);
     }
@@ -119,10 +121,10 @@ export default function BosWorkFoldersPage() {
   async function handleConfirmDelivery(invoiceNo: string) {
     setBusy(true);
     try {
-      const res = await fetch("/api/bills/delivery", {
+      const res = await fetch(`/api/bills/${encodeURIComponent(invoiceNo)}/delivery`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceNo, deliveryStatus: "delivered" }),
+        body: JSON.stringify({ action: "receive" }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -131,6 +133,8 @@ export default function BosWorkFoldersPage() {
       }
       showToast(`已確認送貨完成：${invoiceNo}`);
       await loadFolder(folder, q);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "確認送貨失敗", true);
     } finally {
       setBusy(false);
     }
@@ -185,6 +189,8 @@ export default function BosWorkFoldersPage() {
       setTplRef("");
       setTplLinesText("");
       await loadFolder("templates", q);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "儲存模板失敗", true);
     } finally {
       setBusy(false);
     }
@@ -205,6 +211,8 @@ export default function BosWorkFoldersPage() {
       }
       showToast("已刪除模板");
       await loadFolder("templates", q);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "刪除模板失敗", true);
     } finally {
       setBusy(false);
     }
@@ -217,12 +225,16 @@ export default function BosWorkFoldersPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          clientIdempotencyKey: `tpl-${tpl.id || "work"}-${Date.now()}`,
           docType: tpl.docType,
+          supplierLegacyId: tpl.supplierLegacyId || undefined,
+          reference: tpl.reference ?? "",
           notes: `模板套用: ${tpl.name}${tpl.reference ? ` (${tpl.reference})` : ""}`,
           lines: tpl.lines.map((l) => ({
             sku: l.sku,
+            nameZh: l.nameZh || l.sku,
             quantity: l.quantity,
-            unitCostHkd: l.unitPriceHkd,
+            unitPriceHkd: l.unitPriceHkd,
           })),
         }),
       });
@@ -233,6 +245,8 @@ export default function BosWorkFoldersPage() {
       }
       showToast(`已套用模板「${tpl.name}」並產生單據：${data.invoiceNo ?? ""}`);
       await loadFolder("complete", q);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "套用模板過帳失敗", true);
     } finally {
       setBusy(false);
     }

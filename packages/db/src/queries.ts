@@ -121,6 +121,9 @@ export async function resolveActiveStoreContext(
   preferredTerminalMn?: number,
 ): Promise<ActiveStoreContext> {
   const conn = requireSharedDb();
+  // Automatically apply any due scheduled product prices (throttled to <= 1 check/min)
+  const { ensureDueScheduledPricesApplied } = await import("./erun-maint");
+  await ensureDueScheduledPricesApplied();
   const targetSn = preferredShopSn ?? Number(process.env.SHOP_ID ?? "1");
   const targetMn = preferredTerminalMn ?? Number(process.env.TERMINAL_ID ?? "1");
 
@@ -326,10 +329,10 @@ export async function getDashboardSummary() {
       productCount: sql<number>`(SELECT COUNT(*) FROM products)`,
       customerCount: sql<number>`(SELECT COUNT(*) FROM customers)`,
       billCount: sql<number>`(SELECT COUNT(*) FROM bills)`,
-      openArCount: sql<number>`(SELECT COUNT(*) FROM bills WHERE payment_status IN ('unpaid','partial') AND balance_due > 0 AND status <> 'cancelled')`,
-      openArTotal: sql<string>`(SELECT COALESCE(SUM(balance_due), 0) FROM bills WHERE payment_status IN ('unpaid','partial') AND balance_due > 0 AND status <> 'cancelled')`,
-      todayIssuedSales: sql<string>`(SELECT COALESCE(SUM(CASE WHEN doc_type = 'SALES_RETURN' THEN -net_amount ELSE net_amount END), 0) FROM bills WHERE shop_id = ${storeCtx.shopId} AND business_date = ${today} AND status <> 'cancelled' AND doc_type IN ('RETAIL_SALE','SALES_INVOICE','SALES_RETURN'))`,
-      todayCollectedPayments: sql<string>`(SELECT COALESCE(SUM(CASE WHEN b.doc_type IN ('SALES_RETURN','PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END), 0) FROM bill_payments bp JOIN bills b ON b.id = bp.bill_id WHERE b.shop_id = ${storeCtx.shopId} AND bp.business_date = ${today} AND bp.voided = 0 AND b.status <> 'cancelled')`,
+      openArCount: sql<number>`(SELECT COUNT(*) FROM bills WHERE payment_status IN ('unpaid','partial') AND balance_due > 0 AND status NOT IN ('cancelled','held'))`,
+      openArTotal: sql<string>`(SELECT COALESCE(SUM(balance_due), 0) FROM bills WHERE payment_status IN ('unpaid','partial') AND balance_due > 0 AND status NOT IN ('cancelled','held'))`,
+      todayIssuedSales: sql<string>`(SELECT COALESCE(SUM(CASE WHEN doc_type = 'SALES_RETURN' THEN -net_amount ELSE net_amount END), 0) FROM bills WHERE shop_id = ${storeCtx.shopId} AND business_date = ${today} AND status NOT IN ('cancelled','held') AND doc_type IN ('RETAIL_SALE','SALES_INVOICE','SALES_RETURN') AND (source_table = 'POS_V2' OR legacy_xc NOT IN (22, 23)))`,
+      todayCollectedPayments: sql<string>`(SELECT COALESCE(SUM(CASE WHEN b.doc_type IN ('SALES_RETURN','PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END), 0) FROM bill_payments bp JOIN bills b ON b.id = bp.bill_id WHERE b.shop_id = ${storeCtx.shopId} AND bp.business_date = ${today} AND bp.voided = 0 AND b.status NOT IN ('cancelled','held'))`,
     })
     .from(shops)
     .limit(1);
@@ -1070,14 +1073,15 @@ export async function listCustomerGrades() {
   return conn.db.select().from(customerGrades).orderBy(customerGrades.legacyCode);
 }
 
-export async function listStaffPage(params: { q?: string; page?: number; pageSize?: number }) {
+export async function listStaffPage(params: { q?: string; page?: number; pageSize?: number; activeOnly?: boolean }) {
   const conn = requireSharedDb();
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 12));
   const pattern = params.q?.trim() ? `%${params.q.trim()}%` : undefined;
-  const filter = pattern
-    ? or(like(staff.legacyId, pattern), like(staff.displayName, pattern))
-    : undefined;
+  const conds = [];
+  if (params.activeOnly) conds.push(eq(staff.active, true));
+  if (pattern) conds.push(or(like(staff.legacyId, pattern), like(staff.displayName, pattern))!);
+  const filter = conds.length > 0 ? and(...conds) : undefined;
   const [rows, countRows] = await Promise.all([
     conn.db
       .select({
@@ -1333,31 +1337,48 @@ export async function upsertSupplierRecord(input: {
   return { ok: true, id: Number(res[0].insertId), legacyId: idKey };
 }
 
-export async function listOpenInvoices(limit = 50) {
+export async function listOpenInvoices(limit = 50, shopId?: number) {
   const conn = getSharedDb();
   if (!conn) return null;
-  return listInvoices({ statusFilter: "open", limit });
+  return listInvoices({ statusFilter: "open", limit, shopId });
 }
 
 export async function listInvoices(params: {
   statusFilter?: "open" | "paid" | "all";
   q?: string;
   limit?: number;
+  shopId?: number;
 }) {
   const conn = requireSharedDb();
   const limit = Math.min(params.limit ?? 60, 200);
-  const filters = [];
+  const filters = [
+    inArray(bills.docType, ["RETAIL_SALE", "SALES_INVOICE"]),
+    sql`${bills.status} NOT IN ('cancelled', 'held')`,
+    sql`(${bills.sourceTable} = 'POS_V2' OR ${bills.legacyXc} NOT IN (22, 23))`,
+  ];
+  if (params.shopId !== undefined && params.shopId > 0) {
+    filters.push(eq(bills.shopId, params.shopId));
+  }
 
   if (params.statusFilter === "open" || !params.statusFilter) {
     filters.push(inArray(bills.paymentStatus, ["unpaid", "partial"]));
     filters.push(sql`${bills.balanceDue} > 0`);
-    filters.push(sql`${bills.status} <> 'cancelled'`);
   } else if (params.statusFilter === "paid") {
     filters.push(eq(bills.paymentStatus, "paid"));
   }
   if (params.q?.trim()) {
     const p = `%${params.q.trim()}%`;
-    filters.push(or(like(bills.invoiceNo, p), like(bills.legacySc, p), like(bills.notes, p)));
+    filters.push(
+      or(
+        like(bills.invoiceNo, p),
+        like(bills.legacySc, p),
+        like(bills.notes, p),
+        like(customers.nameZh, p),
+        like(customers.nameEn, p),
+        like(customers.phone, p),
+        like(customers.legacyId, p),
+      )!,
+    );
   }
 
   const rows = await conn.db
@@ -1839,6 +1860,7 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       paidAt: bills.paidAt,
       notes: bills.notes,
       isDepositOrder: bills.isDepositOrder,
+      staffId: bills.staffId,
       staffName: staff.displayName,
       customerId: customers.id,
       customerLegacyId: customers.legacyId,
@@ -1901,13 +1923,15 @@ export async function getInvoiceDetailByNo(invoiceNo: string) {
       .leftJoin(staff, eq(staff.id, billPayments.staffId))
       .where(and(eq(billPayments.billId, bill.id), eq(billPayments.voided, false)))
       .orderBy(billPayments.paidAt, billPayments.id),
-    getAppSettings(),
+    getAppSettings(bill.shopId),
     conn.db.select().from(deliveryOrders).where(eq(deliveryOrders.billId, bill.id)).limit(1),
   ]);
 
   return {
     bill: {
       invoiceNo: bill.invoiceNo,
+      shopId: bill.shopId,
+      staffId: bill.staffId ?? null,
       docType: bill.docType,
       status: bill.status,
       paymentStatus: bill.paymentStatus,
@@ -2205,8 +2229,8 @@ export async function listStockPage(params: {
         nameEn: row.nameEn || row.nameZh,
         categoryC1: row.categoryC1,
         unitName: row.unitNameZh || "",
-        color: "",
-        size: "",
+        color: row.colorName || "",
+        size: row.sizeName || "",
         supplierName: purInfo?.supplier ?? "",
         sellPriceHkd: Number(row.sellPrice),
         onHandQty,
@@ -2276,8 +2300,9 @@ export async function getDayEndPreview(businessDate: string, shopId?: number) {
       and(
         eq(bills.shopId, targetShopId),
         eq(bills.businessDate, businessDate),
-        sql`${bills.status} <> 'cancelled'`,
+        sql`${bills.status} NOT IN ('cancelled', 'held')`,
         inArray(bills.docType, [...SALES_DOC_TYPES]),
+        sql`(${bills.sourceTable} = 'POS_V2' OR ${bills.legacyXc} NOT IN (22, 23))`,
       ),
     );
 
@@ -2294,7 +2319,7 @@ export async function getDayEndPreview(businessDate: string, shopId?: number) {
         eq(bills.shopId, targetShopId),
         eq(billPayments.businessDate, businessDate),
         eq(billPayments.voided, false),
-        sql`${bills.status} <> 'cancelled'`,
+        sql`${bills.status} NOT IN ('cancelled', 'held')`,
       ),
     )
     .groupBy(billPayments.tenderCode);
@@ -2304,7 +2329,7 @@ export async function getDayEndPreview(businessDate: string, shopId?: number) {
       .select()
       .from(dayEndBatches)
       .where(eq(dayEndBatches.shopId, targetShopId))
-      .orderBy(desc(dayEndBatches.businessDate), desc(dayEndBatches.batchNo))
+      .orderBy(desc(dayEndBatches.businessDate), desc(dayEndBatches.batchNo), desc(dayEndBatches.id))
       .limit(12),
     conn.db
       .select()

@@ -1,6 +1,6 @@
 import type mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
-import { auditLogs, customers } from "./schema/index";
+import { auditLogs, customerGrades, customers } from "./schema/index";
 import { requireSharedDb } from "./queries";
 import { formatHktBusinessDate } from "./transactions";
 
@@ -320,12 +320,15 @@ export async function checkBillsIntegrity(params: {
 export async function compareBills(params: {
   invoiceNoA: string;
   invoiceNoB?: string;
+  shopId?: number;
 }) {
   const { pool } = requireSharedDb();
 
   async function loadBillBundle(invNo: string) {
     const clean = invNo.trim();
     if (!clean) return null;
+    const sqlWhere = params.shopId ? "WHERE b.invoice_no = ? AND b.shop_id = ?" : "WHERE b.invoice_no = ?";
+    const sqlArgs: Array<string | number> = params.shopId ? [clean, params.shopId] : [clean];
     const [hdrRows] = await pool.query<SqlRow[]>(
       `SELECT
         b.id, b.invoice_no, b.doc_type, b.status, b.payment_status, b.business_date,
@@ -337,9 +340,9 @@ export async function compareBills(params: {
        FROM bills b
        LEFT JOIN customers c ON c.id = b.customer_id
        LEFT JOIN staff st ON st.id = b.staff_id
-       WHERE b.invoice_no = ?
+       ${sqlWhere}
        LIMIT 1`,
-      [clean],
+      sqlArgs,
     );
     const hdr = hdrRows[0];
     if (!hdr) return null;
@@ -1050,8 +1053,8 @@ export async function getCustomerSalesAndGradeAnalysis(params: {
     for (const th of sortedThresholds) {
       if (accumSales >= th.minSpendHkd) {
         const g = gradeById.get(th.gradeId);
-        // Only recommend upgrade (higher or equal discount rate, different grade)
-        if (g && g.id !== currentGradeId && g.defaultDiscountRate >= currentRate) {
+        // Only recommend genuine upgrade (strictly higher discount rate)
+        if (g && g.id !== currentGradeId && g.defaultDiscountRate > currentRate + 1e-6) {
           recommendedGradeId = g.id;
           recommendedGradeName = g.nameZh || g.nameEn;
         }
@@ -1129,8 +1132,15 @@ export async function applyAutoCustomerGradesTx(params: {
   staffId?: number;
 }) {
   const conn = requireSharedDb();
-  const valid = params.updates.filter(
-    (u) => Number.isInteger(u.customerId) && u.customerId > 0 && Number.isInteger(u.newGradeId) && u.newGradeId > 0,
+  const validGrades = await conn.db.select({ id: customerGrades.id }).from(customerGrades);
+  const validGradeIds = new Set(validGrades.map((g) => g.id));
+  const valid = (Array.isArray(params.updates) ? params.updates : []).filter(
+    (u): u is { customerId: number; newGradeId: number } =>
+      Boolean(u) &&
+      Number.isInteger(u.customerId) &&
+      u.customerId > 0 &&
+      Number.isInteger(u.newGradeId) &&
+      validGradeIds.has(u.newGradeId),
   );
   if (valid.length === 0) return { ok: true, updatedCount: 0 };
 

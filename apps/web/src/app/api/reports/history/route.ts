@@ -1,12 +1,22 @@
 import { NextResponse } from "next/server";
-import { formatHktBusinessDate, getHistoricalSalesReport, type HistoryGranularity } from "@hkharp/db";
+import {
+  formatHktBusinessDate,
+  getErunMaintConfig,
+  getHistoricalSalesReport,
+  type HistoryGranularity,
+} from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
 const ALLOWED_GRANULARITY: HistoryGranularity[] = ["day", "week", "month", "quarter", "year", "weekday"];
 
 export async function GET(request: Request) {
-  const auth = await requireAuthenticatedSession(4);
+  const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const erunCfg = await getErunMaintConfig().catch(() => null);
+  const minLvl = Math.min(4, erunCfg?.posParams.authorityThresholds.vdaShowAmt ?? 3);
+  if (auth.session.roleLevel < minLvl) {
+    return NextResponse.json({ error: `權限不足（需要 L${minLvl}+ 才可查閱歷史數據）` }, { status: 403 });
+  }
   const params = new URL(request.url).searchParams;
   const today = formatHktBusinessDate();
   const from = params.get("from") ?? `${today.slice(0, 8)}01`;

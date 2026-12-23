@@ -24,8 +24,8 @@ powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$me=(Get
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /R /C:":3501[ ][ ]*.*LISTENING"') do if NOT "%%p"=="0" taskkill /F /PID %%p >nul 2>&1
 
 :loop
-echo %DATE% %TIME% starting next start >> C:\hkharpcentre-posv2\logs\pos-server.log
-"C:\Program Files\nodejs\node.exe" --env-file=../../.env ../../node_modules/next/dist/bin/next start -p 3501 >> C:\hkharpcentre-posv2\logs\pos-server.log 2>&1
+echo %DATE% %TIME% starting next start (-H 127.0.0.1 -p 3501) >> C:\hkharpcentre-posv2\logs\pos-server.log
+"C:\Program Files\nodejs\node.exe" --env-file=../../.env ../../node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3501 >> C:\hkharpcentre-posv2\logs\pos-server.log 2>&1
 echo %DATE% %TIME% server exited, restarting in 5s >> C:\hkharpcentre-posv2\logs\pos-server.log
-timeout /t 5 /nobreak >nul
+ping -n 6 127.0.0.1 >nul
 goto loop

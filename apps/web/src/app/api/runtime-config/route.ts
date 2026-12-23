@@ -7,21 +7,34 @@ import {
   listBosMasterLookups,
   resolveActiveStoreContext,
 } from "@hkharp/db";
-import { getCurrentSession } from "@/lib/session";
+import { requireAuthenticatedSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const session = await getCurrentSession();
-  const roleLevel = session?.roleLevel ?? 5;
-  const [erunCfg, lookups, storeContext, settings, discountPresets, effectivePermissions] = await Promise.all([
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const session = auth.session;
+  const roleLevel = session.roleLevel;
+  const storeContext = await resolveActiveStoreContext();
+  const targetShopId = session.shopId || storeContext.shopId;
+  const [erunCfg, lookups, rawSettings, discountPresets, effectivePermissions] = await Promise.all([
     getErunMaintConfig(),
     listBosMasterLookups(),
-    resolveActiveStoreContext(),
-    getAppSettings(session?.shopId),
+    getAppSettings(targetShopId),
     getDiscountPresets(),
     getEffectivePermissionsForLevel(roleLevel),
   ]);
+  const { erun_coupons: _redactedCoupons, ...settings } = rawSettings;
+  const rawFx = (settings.fx_rates ?? {}) as { RMB?: unknown; USD?: unknown; updatedAtIso?: unknown };
+  const rmbRate = Number(rawFx.RMB);
+  const usdRate = Number(rawFx.USD);
+  const fxRates = {
+    HKD: 1,
+    RMB: Number.isFinite(rmbRate) && rmbRate > 0 ? rmbRate : 0.92,
+    USD: Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0.1285,
+    updatedAtIso: typeof rawFx.updatedAtIso === "string" ? rawFx.updatedAtIso : null,
+  };
 
   return NextResponse.json({
     posParams: erunCfg.posParams,
@@ -35,6 +48,7 @@ export async function GET() {
     units: lookups.units,
     storeContext,
     printerConfig: settings.printers ?? null,
+    fxRates,
     settings,
     discountPresets,
     effectivePermissions,

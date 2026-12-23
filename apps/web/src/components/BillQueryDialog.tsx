@@ -1552,7 +1552,11 @@ export function BillQueryDialog({
               </button>
               <button
                 type="button"
-                disabled={!detail}
+                disabled={
+                  !detail ||
+                  ["CANCELLED", "VOIDED", "SEALED"].includes((detail.bill.status ?? "").toUpperCase()) ||
+                  !["RETAIL_SALE", "SALES_INVOICE", "SALES_RETURN"].includes(detail.bill.docType)
+                }
                 onClick={() => {
                   if (detail) onLoad(detail, "modify");
                 }}
@@ -1621,7 +1625,11 @@ export function BillQueryDialog({
               </button>
               <button
                 type="button"
-                disabled={!detail}
+                disabled={
+                  !detail ||
+                  ["CANCELLED", "VOIDED", "SEALED"].includes((detail.bill.status ?? "").toUpperCase()) ||
+                  !["RETAIL_SALE", "SALES_INVOICE", "SALES_RETURN"].includes(detail.bill.docType)
+                }
                 onClick={() => {
                   if (detail) onLoad(detail, "modify");
                 }}

@@ -7,6 +7,9 @@ export interface PromotionLine {
   quantity: number;
   unitPriceHkd: number;
   discountRate?: number;
+  isFixedPrice?: boolean;
+  allowItemDiscount?: boolean;
+  skipAutoPromo?: boolean;
 }
 
 export interface PromotionRule {
@@ -29,6 +32,7 @@ export interface PromotionRule {
 }
 
 function matches(line: PromotionLine, rule: PromotionRule): boolean {
+  if (line.isFixedPrice || line.allowItemDiscount === false || line.skipAutoPromo) return false;
   if (rule.targetSkus && !rule.targetSkus.includes(line.sku)) return false;
   if (rule.targetCategoryC1 && !rule.targetCategoryC1.includes(line.categoryC1)) return false;
   return true;
@@ -58,6 +62,7 @@ export function applyPromotionRules(
 
   for (const rule of activeRules) {
     if (lockedByExclusiveRule) continue;
+    if (!rule.stackable && applied.length > 0) continue;
     const before = calculateBillTotals(lines).netAmountHkd - billDiscountHkd;
     const matchedIndexes = lines
       .map((line, index) => ({ line, index }))
@@ -93,18 +98,43 @@ export function applyPromotionRules(
     } else {
       const bundleCount = Math.floor(matchedQuantity / rule.action.requiredQuantity);
       if (bundleCount === 0) continue;
-      const regularValue = matchedIndexes.reduce((sum, index) => {
-        const line = lines[index]!;
-        return sum + line.quantity * line.unitPriceHkd * (1 - line.discountRate);
-      }, 0);
       const unitsInBundles = bundleCount * rule.action.requiredQuantity;
       const targetValue = bundleCount * rule.action.bundlePriceHkd;
-      const bundleRate = regularValue > 0
-        ? Math.min(1, Math.max(0, unitsInBundles / matchedQuantity - targetValue / regularValue))
-        : 0;
-      for (const index of matchedIndexes) {
-        const line = lines[index]!;
-        line.discountRate = 1 - (1 - line.discountRate) * (1 - bundleRate);
+
+      // Sort matched lines by effective unit price ascending so only the bundled units get bundle pricing
+      // and any excess unbundled units keep their exact individual prices.
+      const sortedMatched = matchedIndexes
+        .map((index) => {
+          const line = lines[index]!;
+          const effUnit = line.unitPriceHkd * (1 - line.discountRate);
+          return { index, line, effUnit };
+        })
+        .sort((a, b) => a.effUnit - b.effUnit || a.index - b.index);
+
+      let remainingToBundle = unitsInBundles;
+      const bundledByIndex = new Map<number, { bundledQty: number; bundledRegularVal: number }>();
+      let bundledRegularTotal = 0;
+      for (const entry of sortedMatched) {
+        if (remainingToBundle <= 0) break;
+        const takeQty = Math.min(entry.line.quantity, remainingToBundle);
+        if (takeQty <= 0) continue;
+        const val = takeQty * entry.effUnit;
+        bundledByIndex.set(entry.index, { bundledQty: takeQty, bundledRegularVal: val });
+        bundledRegularTotal += val;
+        remainingToBundle -= takeQty;
+      }
+
+      const bundleDiscountTotal = Math.max(0, bundledRegularTotal - targetValue);
+      if (bundleDiscountTotal > 0 && bundledRegularTotal > 0) {
+        for (const [index, info] of bundledByIndex.entries()) {
+          const line = lines[index]!;
+          const lineGross = line.quantity * line.unitPriceHkd;
+          if (lineGross <= 0) continue;
+          const lineCurrentNet = lineGross * (1 - line.discountRate);
+          const lineDiscShare = bundleDiscountTotal * (info.bundledRegularVal / bundledRegularTotal);
+          const nextLineNet = Math.max(0, lineCurrentNet - lineDiscShare);
+          line.discountRate = Math.min(1, Math.max(0, 1 - nextLineNet / lineGross));
+        }
       }
     }
 

@@ -35,65 +35,68 @@ export function formatLegacyDocumentNumber(params: {
 }): string {
   const docPrefix = LEGACY_DOC_PREFIX[params.docType] ?? params.fallbackPrefix ?? "R99";
   const sn = String(params.legacySn).padStart(2, "0");
-  const mn = String(params.legacyMn);
+  // Keep single-digit terminal format identical to legacy (e.g. R9901130005), while disambiguating 2+ digit Mn
+  const mn = params.legacyMn >= 10 ? `M${String(params.legacyMn).padStart(2, "0")}` : String(params.legacyMn);
   const seqStr = String(params.seq).padStart(5, "0");
   return `${docPrefix}${sn}${mn}${seqStr}`;
 }
 
+type TxOrDb = Pick<HarpDb, "execute" | "select" | "update">;
+
+export async function allocateNextDocumentNumberInTx(
+  tx: TxOrDb,
+  params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string },
+): Promise<string> {
+  await tx.execute(
+    sql`INSERT IGNORE INTO bill_sequences (shop_id, terminal_id, doc_type, next_seq) VALUES (${params.shopId}, ${params.terminalId}, ${params.docType}, 1)`,
+  );
+  const existing = await tx
+    .select()
+    .from(billSequences)
+    .where(
+      and(
+        eq(billSequences.shopId, params.shopId),
+        eq(billSequences.terminalId, params.terminalId),
+        eq(billSequences.docType, params.docType),
+      ),
+    )
+    .for("update");
+
+  const seq = existing[0]?.nextSeq ?? 1;
+  if (existing[0]) {
+    await tx
+      .update(billSequences)
+      .set({ nextSeq: sql`${billSequences.nextSeq} + 1`, updatedAt: new Date() })
+      .where(eq(billSequences.id, existing[0].id));
+  }
+
+  const [shopRow] = await tx
+    .select({ legacySn: shops.legacySn })
+    .from(shops)
+    .where(eq(shops.id, params.shopId))
+    .limit(1);
+  const [terminalRow] = await tx
+    .select({ legacyMn: terminals.legacyMn })
+    .from(terminals)
+    .where(eq(terminals.id, params.terminalId))
+    .limit(1);
+
+  return formatLegacyDocumentNumber({
+    docType: params.docType,
+    fallbackPrefix: params.prefix,
+    legacySn: shopRow?.legacySn ?? params.shopId,
+    legacyMn: terminalRow?.legacyMn ?? params.terminalId,
+    seq,
+  });
+}
+
 /**
  * Allocates the next monotonic legacy-format invoice/receipt number (e.g. R9901130005)
- * using MySQL row-level locking (SELECT ... FOR UPDATE inside db.transaction).
+ * using atomic INSERT IGNORE + MySQL row-level locking (SELECT ... FOR UPDATE inside db.transaction).
  */
 export async function allocateNextDocumentNumber(
   db: HarpDb,
   params: { shopId: number; terminalId: number; docType: BillDocType; prefix: string },
 ): Promise<string> {
-  return db.transaction(async (tx) => {
-    const existing = await tx
-      .select()
-      .from(billSequences)
-      .where(
-        and(
-          eq(billSequences.shopId, params.shopId),
-          eq(billSequences.terminalId, params.terminalId),
-          eq(billSequences.docType, params.docType),
-        ),
-      )
-      .for("update");
-
-    let seq = 1;
-    if (existing.length === 0) {
-      await tx.insert(billSequences).values({
-        shopId: params.shopId,
-        terminalId: params.terminalId,
-        docType: params.docType,
-        nextSeq: 2,
-      });
-    } else {
-      seq = existing[0]!.nextSeq;
-      await tx
-        .update(billSequences)
-        .set({ nextSeq: sql`${billSequences.nextSeq} + 1` })
-        .where(eq(billSequences.id, existing[0]!.id));
-    }
-
-    const [shopRow] = await tx
-      .select({ legacySn: shops.legacySn })
-      .from(shops)
-      .where(eq(shops.id, params.shopId))
-      .limit(1);
-    const [terminalRow] = await tx
-      .select({ legacyMn: terminals.legacyMn })
-      .from(terminals)
-      .where(eq(terminals.id, params.terminalId))
-      .limit(1);
-
-    return formatLegacyDocumentNumber({
-      docType: params.docType,
-      fallbackPrefix: params.prefix,
-      legacySn: shopRow?.legacySn ?? params.shopId,
-      legacyMn: terminalRow?.legacyMn ?? params.terminalId,
-      seq,
-    });
-  });
+  return db.transaction((tx) => allocateNextDocumentNumberInTx(tx, params));
 }

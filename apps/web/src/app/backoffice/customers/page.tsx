@@ -656,21 +656,38 @@ export default function CustomersBackOfficePage() {
               </select>
             </div>
           </div>
-          <div>
-            <label className="block font-medium text-slate-600">Email</label>
-            <AutoSuggestInput
-              theme="modern"
-              type="email"
-              name="customerEmail"
-              autoComplete="email"
-              emailDomainSuggest
-              suggestKind="customer"
-              valueField="email"
-              historyKey="bo_cust_email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5"
-            />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block font-medium text-slate-600">Email</label>
+              <AutoSuggestInput
+                theme="modern"
+                type="email"
+                name="customerEmail"
+                autoComplete="email"
+                emailDomainSuggest
+                suggestKind="customer"
+                valueField="email"
+                historyKey="bo_cust_email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-600">Birthday (生日)</label>
+              <input
+                type="date"
+                name="customerBirthday"
+                value={typeof demographics.birthday === "string" ? demographics.birthday : ""}
+                onChange={(e) =>
+                  setDemographics((prev) => ({
+                    ...prev,
+                    birthday: e.target.value || null,
+                  }))
+                }
+                className="mt-1 w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+              />
+            </div>
           </div>
           <div>
             <label className="block font-medium text-slate-600">Address (送貨地址)</label>

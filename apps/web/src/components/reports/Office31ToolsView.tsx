@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AutoSuggestInput } from "@/components/AutoSuggestInput";
 import {
   currentBusinessDate,
@@ -384,17 +384,51 @@ export function Office31ToolsView({
     [cgFrom, cgTo, cgBirthMonth, cgGradeId, cgOnlyUpgrades, cgOnlyAr, cgQ, cgThresholds],
   );
 
+  const autoLoadedTabsRef = useRef<Record<string, boolean>>({});
+
   useEffect(() => {
     setError("");
     setNotice("");
-    if (subTab === "check_bills" && !chkData) void loadCheckBills();
-    if (subTab === "cost_fifo") void loadCostOrFifo();
-    if (subTab === "customer_grades" && !cgData) void loadCustomerGrades();
-  }, [subTab, chkData, cgData, loadCheckBills, loadCostOrFifo, loadCustomerGrades]);
+    if (subTab === "check_bills" && !autoLoadedTabsRef.current.check_bills) {
+      autoLoadedTabsRef.current.check_bills = true;
+      void loadCheckBills();
+    }
+    if (subTab === "cost_fifo" && !autoLoadedTabsRef.current.cost_fifo) {
+      autoLoadedTabsRef.current.cost_fifo = true;
+      void loadCostOrFifo();
+    }
+    if (subTab === "customer_grades" && !autoLoadedTabsRef.current.customer_grades) {
+      autoLoadedTabsRef.current.customer_grades = true;
+      void loadCustomerGrades();
+    }
+  }, [subTab, loadCheckBills, loadCostOrFifo, loadCustomerGrades]);
 
   async function applyAutoGrades() {
     if (!cgData) return;
-    const candidates = cgData.rows
+    let sourceRows = cgData.rows;
+    if (cgData.totals.upgradeCandidatesCount > sourceRows.filter((r) => r.recommendedGradeId !== null).length) {
+      const thList = Object.entries(cgThresholds)
+        .map(([gid, val]) => ({ gradeId: Number(gid), minSpendHkd: Number(val) }))
+        .filter((t) => Number.isInteger(t.gradeId) && t.gradeId > 0 && Number.isFinite(t.minSpendHkd) && t.minSpendHkd > 0);
+      const sp = new URLSearchParams({
+        tool: "customer_grades",
+        onlyUpgrades: "1",
+        onlyAr: cgOnlyAr ? "1" : "0",
+        limit: "5000",
+      });
+      if (cgFrom) sp.set("from", cgFrom);
+      if (cgTo) sp.set("to", cgTo);
+      if (cgBirthMonth) sp.set("birthdayMonth", cgBirthMonth);
+      if (cgGradeId) sp.set("gradeId", cgGradeId);
+      if (cgQ.trim()) sp.set("q", cgQ.trim());
+      if (thList.length > 0) sp.set("thresholds", JSON.stringify(thList));
+      const fullRes = await fetch(`/api/office-tools?${sp.toString()}`);
+      if (fullRes.ok) {
+        const fullBody = (await fullRes.json()) as CustomerGradeData;
+        if (Array.isArray(fullBody.rows)) sourceRows = fullBody.rows;
+      }
+    }
+    const candidates = sourceRows
       .filter((r) => r.recommendedGradeId !== null)
       .map((r) => ({ customerId: r.customerId, newGradeId: r.recommendedGradeId! }));
     if (candidates.length === 0) return;

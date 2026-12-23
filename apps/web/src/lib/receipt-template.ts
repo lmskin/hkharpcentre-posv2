@@ -7,6 +7,12 @@ export interface ResolvedPrinterFlags {
   deliveryPrintItems: boolean;
 }
 
+export interface ResolvedFxRates {
+  HKD: number;
+  RMB: number;
+  USD: number;
+}
+
 export interface ResolvedReceiptTemplate {
   bankName: string;
   bankAddress: string;
@@ -25,6 +31,7 @@ export interface ResolvedReceiptTemplate {
   email: string;
   messageToCustomerZh: string;
   messageToCustomerEn: string;
+  fxRates: ResolvedFxRates;
   printerFlags: ResolvedPrinterFlags;
 }
 
@@ -80,6 +87,9 @@ export function resolveReceiptTemplate(
   const instAcct = useInst ? nonPlaceholder(inst.accountNumber) : "";
   const instFps = useInst ? nonPlaceholder(inst.fpsId) : "";
   const instNote = useInst ? nonPlaceholder(inst.paymentTermsNote) : "";
+  const rawFx = (settings?.fx_rates ?? {}) as { RMB?: unknown; USD?: unknown };
+  const rmbRate = Number(rawFx.RMB);
+  const usdRate = Number(rawFx.USD);
 
   return {
     bankName: instBank || rt.bankName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankName,
@@ -88,8 +98,8 @@ export function resolveReceiptTemplate(
     bankCode: rt.bankCode?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.bankCode,
     beneficiaryName: instPayee || rt.beneficiaryName?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryName,
     beneficiaryAcct: instAcct || rt.beneficiaryAcct?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.beneficiaryAcct,
-    fpsId: instFps,
-    paymentTermsNote: instNote,
+    fpsId: instFps || rt.fpsId?.trim() || "",
+    paymentTermsNote: instNote || rt.paymentTermsNote?.trim() || "",
     shopDisplayName: sp.displayName?.trim() || sp.nameEn?.trim() || "Hong Kong Harp Centre",
     tel: rt.tel?.trim() || sp.phone?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.tel,
     whatsapp: rt.whatsapp?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.whatsapp,
@@ -99,6 +109,11 @@ export function resolveReceiptTemplate(
     email: rt.email?.trim() || DEFAULT_RECEIPT_TEMPLATE_RAW.email,
     messageToCustomerZh: ep.messageToCustomerZh?.trim() || "歡迎再次光臨",
     messageToCustomerEn: ep.messageToCustomerEn?.trim() || "Thank you for your purchase",
+    fxRates: {
+      HKD: 1,
+      RMB: Number.isFinite(rmbRate) && rmbRate > 0 ? rmbRate : 0.92,
+      USD: Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0.1285,
+    },
     printerFlags: {
       printCashier: adv.printCashier === true,
       printPointsDetail: adv.printPointsDetail === true || det.printBonusDetail === true,

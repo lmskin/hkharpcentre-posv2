@@ -234,7 +234,11 @@ export async function GET(request: Request) {
   if (section === "config") {
     const auth = await requireAuthenticatedSession(1);
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-    return NextResponse.json(await getErunMaintConfig());
+    const cfg = await getErunMaintConfig();
+    if (auth.session.roleLevel < 4) {
+      return NextResponse.json({ ...cfg, coupons: [] });
+    }
+    return NextResponse.json(cfg);
   }
 
   if (section === "customer_crm") {

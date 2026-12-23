@@ -1,16 +1,33 @@
 import { NextResponse } from "next/server";
-import { IssueBillOrInvoiceInputSchema } from "@hkharp/contracts";
+import { eq } from "drizzle-orm";
+import { IssueBillOrInvoiceInputSchema, type BillDocType } from "@hkharp/contracts";
 import {
   authorizeManagerOverride,
+  bills,
   createBillOrInvoiceTx,
   getErunMaintConfig,
   hasRolePermission,
+  redeemCouponAtomically,
   requireSharedDb,
   resolveActiveStoreContext,
-  updateCouponStatus,
   validateCouponForCart,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
+
+const DOC_PERM_MAP: Record<BillDocType, string> = {
+  RETAIL_SALE: "TXN_RETAIL_SALE",
+  SALES_INVOICE: "TXN_SALES_INVOICE",
+  SALES_RETURN: "TXN_SALES_RETURN",
+  GOODS_RECEIPT: "TXN_GOODS_RECEIPT",
+  PURCHASE_RETURN: "TXN_PURCHASE_RETURN",
+  STOCK_TRANSFER_OUT: "TXN_STOCK_TRANSFER",
+  STOCK_TRANSFER_IN: "TXN_STOCK_TRANSFER",
+  WRITE_OFF: "TXN_WRITE_OFF",
+  STOCK_ADJUSTMENT: "TXN_STOCK_ADJUSTMENT",
+  STOCKTAKE: "TXN_STOCKTAKE",
+  PETTY_PAYOUT: "TXN_PETTY_PAYOUT",
+  CRM_POINT_TXN: "MANAGE_CUSTOMERS",
+};
 
 export async function POST(request: Request) {
   const auth = await requireAuthenticatedSession(1);
@@ -23,15 +40,12 @@ export async function POST(request: Request) {
   }
 
   try {
+    const { db } = requireSharedDb();
     const isHeld = parsed.data.status === "held";
     const docType = parsed.data.docType;
     let actorStaffId = auth.session.staffId;
-    const permKey =
-      docType === "SALES_INVOICE"
-        ? "TXN_SALES_INVOICE"
-        : docType === "SALES_RETURN"
-          ? "TXN_SALES_RETURN"
-          : "TXN_RETAIL_SALE";
+    const permKey = DOC_PERM_MAP[docType] ?? "TXN_RETAIL_SALE";
+    let requiredPermLabel = permKey;
 
     const [permOk, erunCfg] = await Promise.all([
       hasRolePermission(auth.session.roleLevel, permKey),
@@ -39,38 +53,80 @@ export async function POST(request: Request) {
     ]);
 
     let needsOverride = !permOk;
+    if (isHeld && auth.session.roleLevel < erunCfg.posParams.authorityThresholds.holdBill) {
+      needsOverride = true;
+      requiredPermLabel = `擱置單據 (L${erunCfg.posParams.authorityThresholds.holdBill}+)`;
+    }
     if (!isHeld && docType === "SALES_INVOICE") {
       const invPermOk = await hasRolePermission(auth.session.roleLevel, "ISSUE_INVOICE");
-      if (!invPermOk) needsOverride = true;
-      if (
-        erunCfg.posParams.authorityThresholds.issueInvoice > 2 &&
-        auth.session.roleLevel < erunCfg.posParams.authorityThresholds.issueInvoice
-      ) {
+      if (!invPermOk || auth.session.roleLevel < erunCfg.posParams.authorityThresholds.issueInvoice) {
         needsOverride = true;
+        requiredPermLabel = "ISSUE_INVOICE";
       }
     }
+
+    // Superseding an already-completed/paid bill voids it — require VOID_BILL unless it is merely a held draft
+    if (parsed.data.supersedeInvoiceNo) {
+      const [origBill] = await db
+        .select({ status: bills.status, shopId: bills.shopId })
+        .from(bills)
+        .where(eq(bills.invoiceNo, parsed.data.supersedeInvoiceNo))
+        .limit(1);
+      if (origBill && origBill.shopId !== (auth.session.shopId || origBill.shopId)) {
+        return NextResponse.json({ error: "不能跨分店作廢重開單據" }, { status: 403 });
+      }
+      if (origBill && origBill.status !== "held") {
+        const canVoid = await hasRolePermission(auth.session.roleLevel, "VOID_BILL");
+        if (!canVoid) {
+          needsOverride = true;
+          requiredPermLabel = "VOID_BILL";
+        }
+      }
+    }
+
+    if (parsed.data.amendInvoiceNo) {
+      const [origBill] = await db
+        .select({ status: bills.status, shopId: bills.shopId })
+        .from(bills)
+        .where(eq(bills.invoiceNo, parsed.data.amendInvoiceNo))
+        .limit(1);
+      if (origBill && origBill.shopId !== (auth.session.shopId || origBill.shopId)) {
+        return NextResponse.json({ error: "不能跨分店修改單據" }, { status: 403 });
+      }
+      if (origBill && origBill.status !== "held") {
+        const canOverridePrice = await hasRolePermission(auth.session.roleLevel, "PRICE_OVERRIDE");
+        if (!canOverridePrice) {
+          needsOverride = true;
+          requiredPermLabel = "PRICE_OVERRIDE";
+        }
+      }
+    }
+
     if (needsOverride) {
       const supervisor = parsed.data.managerPin
         ? await authorizeManagerOverride(parsed.data.managerPin, 4)
         : null;
       if (!supervisor) {
         return NextResponse.json(
-          { error: `權限不足（需要 ${permKey} 權限或經理 PIN 覆核）` },
+          { error: `權限不足（需要 ${requiredPermLabel} 權限或經理 PIN 覆核）` },
           { status: 403 },
         );
       }
       actorStaffId = supervisor.staffId;
     }
 
-    if (!isHeld && parsed.data.couponCode) {
-      const grossBeforeCoupon = parsed.data.lines.reduce(
+    const subtotalForCoupon = Math.max(
+      0,
+      parsed.data.lines.reduce(
         (s, l) => s + l.quantity * l.unitPriceHkd * (1 - (l.discountRate ?? 0)),
         0,
-      );
-      await validateCouponForCart(parsed.data.couponCode, grossBeforeCoupon);
+      ) - (parsed.data.billDiscountHkd ?? 0),
+    );
+
+    if (!isHeld && parsed.data.couponCode) {
+      await validateCouponForCart(parsed.data.couponCode, subtotalForCoupon);
     }
 
-    const { db } = requireSharedDb();
     const storeCtx = await resolveActiveStoreContext();
     const result = await createBillOrInvoiceTx(db, {
       clientIdempotencyKey: parsed.data.clientIdempotencyKey,
@@ -88,11 +144,16 @@ export async function POST(request: Request) {
       customerId: parsed.data.customerId,
       lines: parsed.data.lines,
       initialPayments: parsed.data.initialPayments,
+      billDiscountHkd: parsed.data.billDiscountHkd,
       notes: parsed.data.notes,
     });
 
     if (!isHeld && parsed.data.couponCode && !result.idempotentReplay) {
-      await updateCouponStatus({ code: parsed.data.couponCode, status: "redeemed" }).catch(() => {});
+      await redeemCouponAtomically({
+        code: parsed.data.couponCode,
+        subtotalHkd: subtotalForCoupon,
+        invoiceNo: result.invoiceNo,
+      });
     }
 
     return NextResponse.json(result, { status: result.idempotentReplay ? 200 : 201 });

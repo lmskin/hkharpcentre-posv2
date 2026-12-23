@@ -39,6 +39,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid supplier payload", issues: parsed.error.issues }, { status: 400 });
   }
 
-  const res = await upsertSupplierRecord(parsed.data);
-  return NextResponse.json(res, { status: 201 });
+  try {
+    const res = await upsertSupplierRecord(parsed.data);
+    return NextResponse.json(res, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "儲存供應商資料失敗" },
+      { status: 422 },
+    );
+  }
 }

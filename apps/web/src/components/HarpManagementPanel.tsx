@@ -221,9 +221,6 @@ export function HarpManagementPanel({
   }, [tab, loadHarplist, loadRentals]);
 
   useEffect(() => {
-    fetch("/api/products?q=Salvi&page=1&pageSize=120")
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
     fetch("/api/products?categoryC1=3&page=1&pageSize=400")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { items?: Array<Record<string, unknown>> } | null) => {
@@ -375,6 +372,7 @@ export function HarpManagementPanel({
   }
 
   async function deleteInvRow(id: number) {
+    if (!window.confirm("確定刪除此豎琴紀錄？")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/harps?kind=inventory&id=${id}`, { method: "DELETE" });
@@ -513,6 +511,7 @@ export function HarpManagementPanel({
   }
 
   async function deleteRentalRow(id: number) {
+    if (!window.confirm("確定刪除此租琴/存琴紀錄？")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/harps?kind=rental&id=${id}`, { method: "DELETE" });
@@ -1252,7 +1251,7 @@ export function HarpManagementPanel({
                       />
                     </label>
                     <label className="block">
-                      PO / OV
+                      PO No.
                       <input
                         type="text"
                         value={invModal.poNo}
@@ -1260,6 +1259,103 @@ export function HarpManagementPanel({
                           setInvModal((prev) => (prev ? { ...prev, poNo: e.target.value } : prev))
                         }
                         className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block">
+                      OV No.
+                      <input
+                        type="text"
+                        value={invModal.ovNo}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, ovNo: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                    <label className="block">
+                      D.Invoice
+                      <input
+                        type="text"
+                        value={invModal.dInvoiceNo}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, dInvoiceNo: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                    <label className="block">
+                      到貨日期 (Arrival)
+                      <input
+                        type="text"
+                        value={invModal.arrivalTime}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, arrivalTime: e.target.value } : prev))
+                        }
+                        placeholder="例如：2026-12"
+                        className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block">
+                      老師 (Teacher)
+                      <input
+                        type="text"
+                        value={invModal.teacherName}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, teacherName: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full`}
+                      />
+                    </label>
+                    <label className="block">
+                      船期 / 運輸狀態
+                      <input
+                        type="text"
+                        value={invModal.shippingStatus}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, shippingStatus: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full`}
+                      />
+                    </label>
+                    <label className="block">
+                      售價 (HK$)
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={invModal.sellingPriceText}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, sellingPriceText: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      送貨地址 (Delivery Address)
+                      <input
+                        type="text"
+                        value={invModal.deliveryAddress}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, deliveryAddress: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full`}
+                      />
+                    </label>
+                    <label className="block">
+                      付款備註 (Payment Remark)
+                      <input
+                        type="text"
+                        value={invModal.paymentRemark}
+                        onChange={(e) =>
+                          setInvModal((prev) => (prev ? { ...prev, paymentRemark: e.target.value } : prev))
+                        }
+                        className={`${INPUT_CLS} mt-1 w-full`}
                       />
                     </label>
                   </div>
@@ -1417,6 +1513,54 @@ export function HarpManagementPanel({
                     setRentalModal((prev) => (prev ? { ...prev, dueDateText: e.target.value } : prev))
                   }
                   placeholder="例如：22/1/2027"
+                  className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                />
+              </label>
+              <label className="block">
+                到期日 (ISO Date)
+                <input
+                  type="date"
+                  value={rentalModal.dueDate}
+                  onChange={(e) =>
+                    setRentalModal((prev) => (prev ? { ...prev, dueDate: e.target.value } : prev))
+                  }
+                  className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                />
+              </label>
+              <label className="block">
+                貨品編碼 (SKU)
+                <input
+                  type="text"
+                  value={rentalModal.sku}
+                  onChange={(e) =>
+                    setRentalModal((prev) => (prev ? { ...prev, sku: e.target.value } : prev))
+                  }
+                  className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                />
+              </label>
+              <label className="block">
+                月租 (Monthly Rent HK$)
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={rentalModal.monthlyRentText}
+                  onChange={(e) =>
+                    setRentalModal((prev) => (prev ? { ...prev, monthlyRentText: e.target.value } : prev))
+                  }
+                  className={`${INPUT_CLS} mt-1 w-full font-mono`}
+                />
+              </label>
+              <label className="block">
+                買斷價 (Buyout HK$)
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={rentalModal.buyoutPriceText}
+                  onChange={(e) =>
+                    setRentalModal((prev) => (prev ? { ...prev, buyoutPriceText: e.target.value } : prev))
+                  }
                   className={`${INPUT_CLS} mt-1 w-full font-mono`}
                 />
               </label>

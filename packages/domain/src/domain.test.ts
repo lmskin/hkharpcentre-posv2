@@ -7,10 +7,23 @@ import { validateOctopusAmountHkd, handleOctopusResult, OCTOPUS_INCOMPLETE_TXN_C
 describe("eRunCommon.POSRound parity", () => {
   it("parses V47 CustomerData BillItemRound='1U' as 0.1 Up and matches Up/Down/AwayFromZero modes", () => {
     expect(parsePosRoundSpec("1U")).toEqual({ unit: 0.1, mode: "U" });
+    expect(parsePosRoundSpec("1R")).toEqual({ unit: 0.1, mode: "R" });
+    expect(parsePosRoundSpec("5D")).toEqual({ unit: 0.5, mode: "D" });
+    expect(parsePosRoundSpec("10R")).toEqual({ unit: 1, mode: "R" });
+    expect(parsePosRoundSpec("0.5U")).toEqual({ unit: 0.5, mode: "U" });
     expect(posRound(12.31, 0.1, "U")).toBe(12.4);
     expect(posRound(12.39, 0.1, "D")).toBe(12.3);
     expect(posRound(12.25, 0.1, "R")).toBe(12.3);
     expect(posRound(10.01, 0.5, "U")).toBe(10.5);
+  });
+
+  it("clamps line and bill totals at 0 under 1U rounding when fixed/bill discount exceeds raw amount", () => {
+    const totals = calculateBillTotals(
+      [{ sku: "A", quantity: 1, unitPriceHkd: 10.01, discountRate: 0.05, lineDiscountAmountHkd: 9.6 }],
+      { roundLevel: 1, billItemRound: "1U", billDiscountHkd: 5 },
+    );
+    expect(totals.netAmountHkd).toBe(0);
+    expect(totals.lines[0]?.netHkd).toBe(0);
   });
 });
 

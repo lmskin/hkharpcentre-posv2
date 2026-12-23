@@ -45,6 +45,14 @@ export function createDb(databaseUrl: string) {
     decimalNumbers: false, // Preserve exact DECIMAL(18,4) strings
     timezone: "+08:00",
   });
+  // Pin every pooled MySQL session to HKT (+08:00) regardless of host OS timezone
+  pool.pool.on("connection", (rawConn: { query: (sql: string) => void }) => {
+    try {
+      rawConn.query("SET time_zone = '+08:00'");
+    } catch {
+      // ignore on handshake race
+    }
+  });
   const db = drizzle(pool, { schema, mode: "default" });
   return { db, pool };
 }

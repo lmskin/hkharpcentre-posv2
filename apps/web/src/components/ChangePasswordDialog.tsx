@@ -15,7 +15,7 @@ export function ChangePasswordDialog({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [newPin, setNewPin] = useState("");
-  const [activeField, setActiveField] = useState<"pwd" | "confirm" | "old" | "pin">("pwd");
+  const [activeField, setActiveField] = useState<"pwd" | "confirm" | "old" | "pin">("old");
   const [message, setMessage] = useState<{ code: string; text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,6 +28,10 @@ export function ChangePasswordDialog({
 
   async function submit(event?: React.FormEvent) {
     if (event) event.preventDefault();
+    if (!oldPassword.trim()) {
+      setMessage({ code: "003", text: "請先輸入現有密碼以確認身份", error: true });
+      return;
+    }
     if (!newPassword && !newPin) {
       setMessage({ code: "045", text: "請輸入新密碼或 6 位收銀密碼", error: true });
       return;
@@ -116,39 +120,39 @@ export function ChangePasswordDialog({
             </button>
           </div>
 
+          <label className="grid grid-cols-[44px_64px_1fr] items-center gap-2">
+            <span className="justify-self-center text-[16px]">🔒</span>
+            <span>舊密碼</span>
+            <input
+              name="oldPassword"
+              autoComplete="current-password"
+              type="password"
+              required
+              value={oldPassword}
+              onFocus={() => setActiveField("old")}
+              onChange={(event) => setOldPassword(event.target.value)}
+              placeholder="必填（驗證身份）"
+              className="border border-[#7f9db9] bg-white px-2 py-1"
+            />
+          </label>
+
           {showLockFields ? (
-            <>
-              <label className="grid grid-cols-[44px_64px_1fr] items-center gap-2">
-                <span className="justify-self-center text-[16px]">🔒</span>
-                <span>舊密碼</span>
-                <input
-                  name="oldPassword"
-                  autoComplete="current-password"
-                  type="password"
-                  value={oldPassword}
-                  onFocus={() => setActiveField("old")}
-                  onChange={(event) => setOldPassword(event.target.value)}
-                  placeholder="選填（驗證用）"
-                  className="border border-[#7f9db9] bg-white px-2 py-1"
-                />
-              </label>
-              <label className="grid grid-cols-[44px_64px_1fr] items-center gap-2">
-                <span className="justify-self-center text-[14px]">#</span>
-                <span>6位 PIN</span>
-                <input
-                  name="newPin"
-                  autoComplete="one-time-code"
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={newPin}
-                  onFocus={() => setActiveField("pin")}
-                  onChange={(event) => setNewPin(event.target.value.replace(/\D/g, ""))}
-                  placeholder="6位收銀數字密碼"
-                  className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
-                />
-              </label>
-            </>
+            <label className="grid grid-cols-[44px_64px_1fr] items-center gap-2">
+              <span className="justify-self-center text-[14px]">#</span>
+              <span>6位 PIN</span>
+              <input
+                name="newPin"
+                autoComplete="one-time-code"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={newPin}
+                onFocus={() => setActiveField("pin")}
+                onChange={(event) => setNewPin(event.target.value.replace(/\D/g, ""))}
+                placeholder="6位收銀數字密碼 (選填)"
+                className="border border-[#7f9db9] bg-white px-2 py-1 font-mono"
+              />
+            </label>
           ) : null}
 
           <label className="grid grid-cols-[44px_64px_1fr] items-center gap-2">

@@ -16,8 +16,9 @@ New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 $line = Get-Content "$repo\.env" | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
 if (-not $line) { throw 'DATABASE_URL not found in .env' }
 $uri  = [Uri]($line.Substring('DATABASE_URL='.Length).Trim().Trim('"'))
-$user = $uri.UserInfo.Split(':')[0]
+$user = [Uri]::UnescapeDataString($uri.UserInfo.Split(':')[0])
 $pass = [Uri]::UnescapeDataString($uri.UserInfo.Split(':', 2)[1])
+$port = if ($uri.Port -gt 0) { $uri.Port } else { 3306 }
 $db   = $uri.AbsolutePath.TrimStart('/')
 
 $stamp   = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -29,7 +30,7 @@ try {
     & $mysqldump --single-transaction --routines --triggers --no-tablespaces `
         --compression-algorithms=zlib,zstd,uncompressed --set-gtid-purged=OFF `
         --default-character-set=utf8mb4 `
-        -h $uri.Host -P $uri.Port -u $user $db --result-file="$sqlFile"
+        -h $uri.Host -P $port -u $user $db --result-file="$sqlFile"
     if ($LASTEXITCODE -ne 0) { throw "mysqldump exited with code $LASTEXITCODE" }
 }
 finally {

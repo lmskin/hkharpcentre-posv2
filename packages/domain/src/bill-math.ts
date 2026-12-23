@@ -6,6 +6,8 @@ export interface BillRoundOptions {
   roundLevel?: number;
   billItemRound?: string;
   billTotalRound?: string;
+  /** Optional bill-level monetary discount subtracted before billTotalRound */
+  billDiscountHkd?: number;
 }
 
 export interface DomainBillLine {
@@ -67,9 +69,11 @@ export function calculateBillTotals(
     const lineGrossHkd = line.quantity * line.unitPriceHkd;
     const rate = line.discountRate ?? 0;
     const fixedDisc = line.lineDiscountAmountHkd ?? 0;
-    const rawLineNetHkd = lineGrossHkd * (1 - rate) - fixedDisc;
+    const rawLineNetHkd = Math.max(0, lineGrossHkd * (1 - rate) - fixedDisc);
     const lineNetHkd =
-      itemRule && itemRule.mode !== "NONE" ? posRound(rawLineNetHkd, itemRule.unit, itemRule.mode) : rawLineNetHkd;
+      itemRule && itemRule.mode !== "NONE"
+        ? Math.max(0, posRound(rawLineNetHkd, itemRule.unit, itemRule.mode))
+        : rawLineNetHkd;
 
     const lineGrossScaled = toScaled4(lineGrossHkd);
     const lineNetScaled = toScaled4(lineNetHkd);
@@ -85,10 +89,11 @@ export function calculateBillTotals(
   });
 
   const grossAmountHkd = roundToCents(fromScaled4(grossScaled));
-  const rawNetAmountHkd = roundToCents(fromScaled4(netScaled));
+  const extraBillDisc = Math.max(0, roundOptions?.billDiscountHkd ?? 0);
+  const rawNetAmountHkd = roundToCents(Math.max(0, fromScaled4(netScaled) - extraBillDisc));
   const netAmountHkd =
     totalRule && totalRule.mode !== "NONE"
-      ? roundToCents(posRound(rawNetAmountHkd, totalRule.unit, totalRule.mode))
+      ? roundToCents(Math.max(0, posRound(rawNetAmountHkd, totalRule.unit, totalRule.mode)))
       : rawNetAmountHkd;
   const discountAmountHkd = roundToCents(Math.max(0, grossAmountHkd - netAmountHkd));
 

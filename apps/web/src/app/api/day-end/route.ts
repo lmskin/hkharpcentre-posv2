@@ -22,7 +22,7 @@ const CloseDayEndSchema = z.object({
     .array(
       z.object({
         tenderCode: z.string(),
-        countedAmountHkd: z.number().nonnegative(),
+        countedAmountHkd: z.number(),
       }),
     )
     .default([]),
@@ -53,6 +53,15 @@ export async function POST(request: Request) {
   const shopId = auth.session.shopId || storeCtx.shopId;
 
   if (parsed.data.action === "SET_FLOAT") {
+    const canSetFloat =
+      auth.session.roleLevel >= 2 ||
+      (await hasRolePermission(auth.session.roleLevel, "RUN_DAY_END"));
+    if (!canSetFloat) {
+      const sup = parsed.data.managerPin ? await authorizeManagerOverride(parsed.data.managerPin, 2) : null;
+      if (!sup) {
+        return NextResponse.json({ error: "權限不足（設定銀頭需要收銀員 L2+ 權限）" }, { status: 403 });
+      }
+    }
     const amountHkd = Number(parsed.data.amountHkd ?? 0);
     await upsertAppSetting(
       `opening_float_${parsed.data.businessDate}`,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   deleteCustomerSpecialPrice,
   getDiscountPresets,
+  hasRolePermission,
   listCustomerSpecialPrices,
   saveDiscountPresets,
   upsertCustomerSpecialPrice,
@@ -66,8 +67,22 @@ export async function POST(request: Request) {
 
   try {
     if (parsed.data.kind === "presets") {
+      const canManagePresets =
+        auth.session.roleLevel >= 4 ||
+        (await hasRolePermission(auth.session.roleLevel, "MANAGE_SETTINGS")) ||
+        (await hasRolePermission(auth.session.roleLevel, "MANAGE_CATALOG"));
+      if (!canManagePresets) {
+        return NextResponse.json({ error: "權限不足（修改全域折扣預設需要 L4+ 權限）" }, { status: 403 });
+      }
       const presets = await saveDiscountPresets(parsed.data.presets);
       return NextResponse.json({ ok: true, presets });
+    }
+    const canOverride =
+      auth.session.roleLevel >= 2 &&
+      ((await hasRolePermission(auth.session.roleLevel, "PRICE_OVERRIDE")) ||
+        (await hasRolePermission(auth.session.roleLevel, "MANAGE_CUSTOMERS")));
+    if (!canOverride) {
+      return NextResponse.json({ error: "權限不足（設定客戶專屬特價需要 PRICE_OVERRIDE / MANAGE_CUSTOMERS 權限）" }, { status: 403 });
     }
     const item = await upsertCustomerSpecialPrice({
       customerId: parsed.data.customerId,
@@ -89,6 +104,13 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const canDelete =
+    auth.session.roleLevel >= 2 &&
+    ((await hasRolePermission(auth.session.roleLevel, "PRICE_OVERRIDE")) ||
+      (await hasRolePermission(auth.session.roleLevel, "MANAGE_CUSTOMERS")));
+  if (!canDelete) {
+    return NextResponse.json({ error: "權限不足（刪除客戶專屬特價需要 PRICE_OVERRIDE / MANAGE_CUSTOMERS 權限）" }, { status: 403 });
+  }
 
   const url = new URL(request.url);
   const id = Number(url.searchParams.get("id") ?? "0");

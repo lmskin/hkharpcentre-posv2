@@ -56,6 +56,7 @@ export function InvoiceSettlementClient({
   const [submitting, setSubmitting] = useState(false);
   const [bankTpl, setBankTpl] = useState<ResolvedReceiptTemplate | null>(null);
   const [activePmCodes, setActivePmCodes] = useState<Set<string> | null>(null);
+  const [customTenders, setCustomTenders] = useState<Array<{ code: TenderCode; label: string }>>([]);
 
   useEffect(() => {
     fetch("/api/runtime-config")
@@ -64,12 +65,22 @@ export function InvoiceSettlementClient({
         (
           d: {
             settings?: Record<string, Record<string, unknown>>;
-            payMethods?: Array<{ code: string; active: boolean }>;
+            payMethods?: Array<{ code: string; nameZh?: string; nameEn?: string; active: boolean }>;
           } | null,
         ) => {
           if (d?.settings) setBankTpl(resolveReceiptTemplate(d.settings));
           if (Array.isArray(d?.payMethods) && d.payMethods.length > 0) {
-            setActivePmCodes(new Set(d.payMethods.filter((p) => p.active).map((p) => p.code)));
+            const activeList = d.payMethods.filter((p) => p.active);
+            setActivePmCodes(new Set(activeList.map((p) => p.code)));
+            const builtinCodes = new Set(DEFAULT_AR_TENDERS.map((t) => t.code));
+            setCustomTenders(
+              activeList
+                .filter((p) => !builtinCodes.has(p.code))
+                .map((p) => ({
+                  code: p.code,
+                  label: p.nameZh && p.nameEn && p.nameZh !== p.nameEn ? `${p.nameZh} (${p.nameEn})` : (p.nameEn || p.nameZh || p.code),
+                })),
+            );
           }
         },
       )
@@ -77,7 +88,7 @@ export function InvoiceSettlementClient({
   }, []);
 
   const tenderOptions = activePmCodes
-    ? DEFAULT_AR_TENDERS.filter((t) => activePmCodes.has(t.code))
+    ? [...DEFAULT_AR_TENDERS.filter((t) => activePmCodes.has(t.code)), ...customTenders]
     : DEFAULT_AR_TENDERS;
 
   const activeInvoice = invoices.find((inv) => inv.invoiceNo === selectedNo) ?? invoices[0];
@@ -97,6 +108,7 @@ export function InvoiceSettlementClient({
       setInvoices(data.invoices);
       if (data.invoices.length > 0 && !data.invoices.some((i) => i.invoiceNo === selectedNo)) {
         setSelectedNo(data.invoices[0]!.invoiceNo);
+        setAmountInput("");
       }
     }
   }

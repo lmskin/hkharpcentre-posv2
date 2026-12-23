@@ -5,6 +5,7 @@ import {
   countProducts,
   deleteOrDeactivateProduct,
   findExactProductByCode,
+  getErunMaintConfig,
   hasRolePermission,
   listCategoriesAndUnits,
   searchProducts,
@@ -74,11 +75,23 @@ async function requireL4OrManagerPin(managerPin?: string) {
 }
 
 export async function GET(request: Request) {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  const [permViewCost, erunCfg] = await Promise.all([
+    hasRolePermission(auth.session.roleLevel, "VIEW_COST"),
+    getErunMaintConfig().catch(() => null),
+  ]);
+  const showCostMin = erunCfg?.posParams.authorityThresholds.showCost ?? 4;
+  const canViewCost = permViewCost && auth.session.roleLevel >= showCostMin;
+
   const url = new URL(request.url);
   const exactCode = url.searchParams.get("exactCode");
   if (exactCode !== null) {
     const item = await findExactProductByCode(exactCode);
-    return NextResponse.json({ item });
+    const safeItem =
+      item && !canViewCost ? { ...item, lastPurchaseCostHkd: 0, avgCostHkd: 0 } : item;
+    return NextResponse.json({ item: safeItem });
   }
   const q = url.searchParams.get("q") ?? undefined;
   const c1Raw = url.searchParams.get("categoryC1");
@@ -93,16 +106,19 @@ export async function GET(request: Request) {
   const activeFilter: "all" | "active" | "inactive" =
     activeRaw === "active" || activeRaw === "inactive" ? activeRaw : "all";
   const page = Math.max(1, Number(url.searchParams.get("page") ?? "1") || 1);
-  const pageSize = Math.min(200, Math.max(1, Number(url.searchParams.get("pageSize") ?? url.searchParams.get("limit") ?? "60") || 60));
+  const pageSize = Math.min(500, Math.max(1, Number(url.searchParams.get("pageSize") ?? url.searchParams.get("limit") ?? "60") || 60));
 
   const [items, total, lookups] = await Promise.all([
     searchProducts({ q, categoryC1, categoryC1s1, categoryC2, categoryC3, activeFilter, limit: pageSize, offset: (page - 1) * pageSize }),
     countProducts({ q, categoryC1, categoryC1s1, categoryC2, categoryC3, activeFilter }),
     listCategoriesAndUnits(),
   ]);
+  const safeItems = canViewCost
+    ? items
+    : items.map((it) => ({ ...it, lastPurchaseCostHkd: 0, avgCostHkd: 0 }));
 
   return NextResponse.json({
-    items,
+    items: safeItems,
     total,
     page,
     pageSize,
@@ -116,15 +132,17 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
+  const rawPin =
+    body && typeof body === "object" && typeof (body as { managerPin?: unknown }).managerPin === "string"
+      ? (body as { managerPin: string }).managerPin
+      : undefined;
+  const auth = await requireL4OrManagerPin(rawPin);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   const parsed = UpsertProductSchema.safeParse(body);
   if (!parsed.success) {
-    const auth = await requireAuthenticatedSession(4);
-    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     return NextResponse.json({ error: "Invalid product data", issues: parsed.error.issues }, { status: 400 });
   }
-
-  const auth = await requireL4OrManagerPin(parsed.data.managerPin);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   try {
     const { managerPin: _pin, assignPosButton, ...productData } = parsed.data;

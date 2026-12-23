@@ -145,6 +145,10 @@ export default function SettingsBackOfficePage() {
   const [shopPhone, setShopPhone] = useState("25293039");
   const [shopAddress, setShopAddress] = useState("2016, 2/F, United Center, 95 Queensway, Admiralty, Hong Kong");
 
+  const [fxRmb, setFxRmb] = useState("0.92");
+  const [fxUsd, setFxUsd] = useState("0.1285");
+  const [fxMsg, setFxMsg] = useState("");
+
   const [loaded, setLoaded] = useState(false);
   const dirtyRef = useRef(false);
   const [msg, setMsg] = useState("");
@@ -245,6 +249,11 @@ export default function SettingsBackOfficePage() {
         if (sp.displayName) setShopDisplayName(sp.displayName);
         if (sp.phone) setShopPhone(sp.phone);
         if (sp.address) setShopAddress(sp.address);
+        const fx = (data.settings?.fx_rates ?? {}) as Record<string, unknown>;
+        const rmbNum = Number(fx.RMB);
+        const usdNum = Number(fx.USD);
+        if (Number.isFinite(rmbNum) && rmbNum > 0) setFxRmb(String(rmbNum));
+        if (Number.isFinite(usdNum) && usdNum > 0) setFxUsd(String(usdNum));
         setLoaded(true);
       })
       .catch(() => {
@@ -339,6 +348,31 @@ export default function SettingsBackOfficePage() {
       return;
     }
     setMsg("Saved printed invoice bank transfer instructions to MySQL 8.");
+  }
+
+  async function saveFxRates() {
+    setFxMsg("");
+    const rmb = Number(fxRmb);
+    const usd = Number(fxUsd);
+    if (!Number.isFinite(rmb) || rmb <= 0 || !Number.isFinite(usd) || usd <= 0) {
+      setFxMsg("請輸入大於 0 的有效匯率 (RMB / USD)。");
+      return;
+    }
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: "fx_rates",
+        shopId: 0,
+        value: { HKD: 1, RMB: Number(rmb.toFixed(6)), USD: Number(usd.toFixed(6)) },
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setFxMsg(data.error ?? "儲存外幣匯率失敗");
+      return;
+    }
+    setFxMsg(`已儲存外幣匯率：1 HKD = ${Number(rmb.toFixed(6))} RMB / ${Number(usd.toFixed(6))} USD`);
   }
 
   async function saveReceiptTemplateAndProfile(e: React.FormEvent) {
@@ -649,6 +683,51 @@ export default function SettingsBackOfficePage() {
               {tplMsg ? <div className="rounded bg-slate-50 p-2 text-slate-800">{tplMsg}</div> : null}
             </form>
           </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-12">
+            <div className="flex flex-wrap items-end justify-between gap-4 text-xs">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">外幣顯示匯率設定 (上數落價 · Foreign Currency FX Rates)</h2>
+                <p className="mt-0.5 text-slate-500">
+                  供收銀機預覽及正式發票 A4 / 熱敏收據切換 RMB ¥ / USD $ 時自動換算（預設 1 HKD = 0.92 RMB / 0.1285 USD）。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block font-medium text-slate-600">
+                  1 HKD = RMB ¥
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    aria-label="FX RMB Rate"
+                    value={fxRmb}
+                    onChange={(e) => setFxRmb(e.target.value)}
+                    className="mt-1 block w-32 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                  />
+                </label>
+                <label className="block font-medium text-slate-600">
+                  1 HKD = USD $
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    aria-label="FX USD Rate"
+                    value={fxUsd}
+                    onChange={(e) => setFxUsd(e.target.value)}
+                    className="mt-1 block w-32 rounded border border-slate-300 px-2.5 py-1.5 font-mono"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void saveFxRates()}
+                  className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
+                >
+                  儲存外幣匯率
+                </button>
+              </div>
+            </div>
+            {fxMsg ? <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-800">{fxMsg}</div> : null}
+          </div>
         </div>
       ) : null}
 
@@ -734,6 +813,7 @@ export default function SettingsBackOfficePage() {
                   <th className="py-1.5">名稱</th>
                   <th className="py-1.5">八達通</th>
                   <th className="py-1.5">PAX</th>
+                  <th className="py-1.5">狀態</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -760,6 +840,7 @@ export default function SettingsBackOfficePage() {
                       <td className="py-1.5">{t.name}</td>
                       <td className="py-1.5">{t.octopusEnabled ? "ON" : "OFF"}</td>
                       <td className="py-1.5">{t.integratedPaxEdcEnabled ? "ON" : "OFF"}</td>
+                      <td className="py-1.5">{t.active ? "啟用" : "停用"}</td>
                     </tr>
                   );
                 })}
@@ -794,9 +875,10 @@ export default function SettingsBackOfficePage() {
               <div className="flex flex-wrap gap-3">
                 <label className="flex items-center gap-1"><input type="checkbox" checked={termForm.octopusEnabled} onChange={(e) => setTermForm((f) => ({ ...f, octopusEnabled: e.target.checked }))} />Octopus</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={termForm.integratedPaxEdcEnabled} onChange={(e) => setTermForm((f) => ({ ...f, integratedPaxEdcEnabled: e.target.checked }))} />PAX EDC</label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={termForm.active} onChange={(e) => setTermForm((f) => ({ ...f, active: e.target.checked }))} />啟用</label>
               </div>
               <div className="flex justify-end gap-1.5">
-                {termForm.id ? <button type="button" onClick={() => setTermForm((f) => ({ ...f, id: undefined, legacyMn: "", name: "" }))} className="rounded border border-slate-300 bg-white px-2 py-1">新增</button> : null}
+                {termForm.id ? <button type="button" onClick={() => setTermForm((f) => ({ ...f, id: undefined, legacyMn: "", name: "", active: true }))} className="rounded border border-slate-300 bg-white px-2 py-1">新增</button> : null}
                 <button type="submit" className="rounded bg-slate-900 px-3 py-1 font-semibold text-white">儲存終端</button>
               </div>
             </form>
@@ -947,6 +1029,7 @@ export default function SettingsBackOfficePage() {
                       <td className="py-1 font-mono">{pm.code}</td>
                       <td className="py-1">{pm.nameZh}</td>
                       <td className="py-1 text-slate-500">{pm.nameEn}</td>
+                      <td className="py-1 font-mono text-[10px] text-slate-400">{pm.mode}</td>
                       <td className="py-1">{pm.active ? "啟用" : "停用"}</td>
                       <td className="py-1 text-right">
                         <button type="button" onClick={() => setPmForm({ id: pm.id, code: pm.code, mode: pm.mode, nameZh: pm.nameZh, nameEn: pm.nameEn, active: pm.active })} className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px]">改</button>
@@ -957,8 +1040,16 @@ export default function SettingsBackOfficePage() {
               </table>
             </div>
             <form onSubmit={(e) => { e.preventDefault(); void postBosAdmin({ action: "upsert_pay_method", ...pmForm }, async () => { setPmForm({ code: "", mode: "bank_transfer", nameZh: "", nameEn: "", active: true }); await loadLookups(); }, "已儲存付款方法"); }} className="mt-2 flex flex-wrap gap-1.5 text-xs">
-              <input placeholder="CODE" value={pmForm.code} onChange={(e) => setPmForm((f) => ({ ...f, code: e.target.value }))} required className="w-24 rounded border border-slate-300 px-2 py-1 font-mono" />
-              <input placeholder="中文" value={pmForm.nameZh} onChange={(e) => setPmForm((f) => ({ ...f, nameZh: e.target.value }))} required className="w-24 rounded border border-slate-300 px-2 py-1" />
+              <input placeholder="CODE" value={pmForm.code} onChange={(e) => setPmForm((f) => ({ ...f, code: e.target.value }))} required className="w-20 rounded border border-slate-300 px-2 py-1 font-mono" />
+              <select aria-label="Payment Mode" value={pmForm.mode} onChange={(e) => setPmForm((f) => ({ ...f, mode: e.target.value }))} className="rounded border border-slate-300 bg-white px-1.5 py-1">
+                <option value="bank_transfer">bank_transfer</option>
+                <option value="cash">cash</option>
+                <option value="credit_card_standalone">credit_card_standalone</option>
+                <option value="cheque">cheque</option>
+                <option value="octopus">octopus</option>
+                <option value="edc_card_optional">edc_card_optional</option>
+              </select>
+              <input placeholder="中文" value={pmForm.nameZh} onChange={(e) => setPmForm((f) => ({ ...f, nameZh: e.target.value }))} required className="w-20 rounded border border-slate-300 px-2 py-1" />
               <input placeholder="English" value={pmForm.nameEn} onChange={(e) => setPmForm((f) => ({ ...f, nameEn: e.target.value }))} className="flex-1 rounded border border-slate-300 px-2 py-1" />
               <label className="flex items-center gap-1"><input type="checkbox" checked={pmForm.active} onChange={(e) => setPmForm((f) => ({ ...f, active: e.target.checked }))} />啟用</label>
               <button type="submit" className="rounded bg-slate-900 px-3 py-1 font-semibold text-white">儲存</button>

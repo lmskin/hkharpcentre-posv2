@@ -74,6 +74,7 @@ export function OfficeTxnPanel({
   const [docType, setDocType] = useState<OfficeDocType>(initialType);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [selectedSupplier, setSelectedSupplier] = useState("");
+  const [currentShopId, setCurrentShopId] = useState<number | null>(null);
   const [activeShops, setActiveShops] = useState<Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }>>([]);
   const [effectivePerms, setEffectivePerms] = useState<Record<string, boolean> | null>(null);
   const [lookupPresets, setLookupPresets] = useState<{
@@ -124,7 +125,10 @@ export function OfficeTxnPanel({
       .then(
         (
           d: {
-            storeContext?: { shops?: Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }> };
+            storeContext?: {
+              shopId?: number;
+              shops?: Array<{ id: number; legacySn: number; code: string; nameZh: string; nameEn: string }>;
+            };
             effectivePermissions?: Record<string, boolean>;
             lookupPresets?: {
               returnReasons?: string[];
@@ -133,8 +137,15 @@ export function OfficeTxnPanel({
             };
           } | null,
         ) => {
+          const curId = typeof d?.storeContext?.shopId === "number" ? d.storeContext.shopId : null;
+          setCurrentShopId(curId);
           if (Array.isArray(d?.storeContext?.shops) && d.storeContext.shops.length > 0) {
             setActiveShops(d.storeContext.shops);
+            const others = curId !== null ? d.storeContext.shops.filter((s) => s.id !== curId) : d.storeContext.shops;
+            const firstTarget = others[0] ?? d.storeContext.shops[0];
+            if (firstTarget) {
+              setTransferShop(`${firstTarget.nameEn || firstTarget.nameZh}(${firstTarget.legacySn})`);
+            }
           }
           if (d?.effectivePermissions) setEffectivePerms(d.effectivePermissions);
           if (d?.lookupPresets) {
@@ -299,14 +310,14 @@ export function OfficeTxnPanel({
       products.find((p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower)) ??
       menuButtons.find((p) => p.sku.toLowerCase() === lower || Boolean(p.ubc && p.ubc.toLowerCase() === lower));
     if (!hit) {
-      const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}`);
+      const exactRes = await fetch(`/api/products?exactCode=${encodeURIComponent(code)}&active=active`);
       if (exactRes.ok) {
         const exactData = (await exactRes.json()) as { item: PosProduct | null };
         if (exactData.item) hit = exactData.item;
       }
     }
     if (!hit) {
-      const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&page=1&pageSize=60`);
+      const res = await fetch(`/api/products?q=${encodeURIComponent(code)}&active=active&page=1&pageSize=60`);
       if (res.ok) {
         const data = (await res.json()) as { items: PosProduct[] };
         hit = data.items.find(
@@ -1029,7 +1040,10 @@ export function OfficeTxnPanel({
                     className={`${input} ml-1`}
                   >
                     {activeShops.length > 0 ? (
-                      activeShops.map((s) => {
+                      (currentShopId !== null && activeShops.some((s) => s.id !== currentShopId)
+                        ? activeShops.filter((s) => s.id !== currentShopId)
+                        : activeShops
+                      ).map((s) => {
                         const label = `${s.nameEn || s.nameZh}(${s.legacySn})`;
                         return (
                           <option key={s.id} value={label}>

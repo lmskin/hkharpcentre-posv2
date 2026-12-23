@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { IssueBillOrInvoiceInputSchema } from "@hkharp/contracts";
-import { crmRules, getAppSettings, requireSharedDb } from "@hkharp/db";
+import { crmRules, getAppSettings, requireSharedDb, validateCouponForCart } from "@hkharp/db";
 import {
   applyPromotionRules,
   calculateBillTotals,
@@ -10,8 +10,12 @@ import {
   posRound,
   type PromotionRule,
 } from "@hkharp/domain";
+import { requireAuthenticatedSession } from "@/lib/session";
 
 export async function POST(request: Request) {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   let raw: unknown;
   try {
     raw = await request.json();
@@ -34,7 +38,7 @@ export async function POST(request: Request) {
   };
   try {
     const [settings, ruleRows] = await Promise.all([
-      getAppSettings(),
+      getAppSettings(auth.session.shopId),
       requireSharedDb()
         .db.select({ legacyRid: crmRules.legacyRid, enabled: crmRules.enabled })
         .from(crmRules),
@@ -70,9 +74,30 @@ export async function POST(request: Request) {
       quantity: line.quantity,
       unitPriceHkd: line.unitPriceHkd,
       discountRate: line.discountRate,
+      isFixedPrice: line.isFixedPrice,
     })),
     promoRules,
   );
+
+  let couponDiscountHkd = 0;
+  if (parsed.data.couponCode) {
+    try {
+      const preCoupon = Math.max(
+        0,
+        parsed.data.lines.reduce(
+          (s, l, i) => s + l.quantity * l.unitPriceHkd * (1 - (promoResult.lines[i]?.discountRate ?? l.discountRate)),
+          0,
+        ) - promoResult.billDiscountHkd - (parsed.data.billDiscountHkd ?? 0),
+      );
+      const { coupon } = await validateCouponForCart(parsed.data.couponCode, preCoupon);
+      couponDiscountHkd = Math.min(coupon.faceValueHkd, preCoupon);
+    } catch (err) {
+      return NextResponse.json({ error: err instanceof Error ? err.message : "Invalid coupon" }, { status: 422 });
+    }
+  }
+
+  const combinedBillDiscountHkd =
+    promoResult.billDiscountHkd + (parsed.data.billDiscountHkd ?? 0) + couponDiscountHkd;
 
   const totals = calculateBillTotals(
     parsed.data.lines.map((line, i) => ({
@@ -83,14 +108,15 @@ export async function POST(request: Request) {
       lineDiscountAmountHkd: line.lineDiscountAmountHkd,
       dk: i + 1,
     })),
-    rawBody.roundSpec ? undefined : storedRoundOpts,
+    rawBody.roundSpec
+      ? { billDiscountHkd: combinedBillDiscountHkd }
+      : { ...storedRoundOpts, billDiscountHkd: combinedBillDiscountHkd },
   );
 
-  const preRoundNet = Math.max(0, totals.netAmountHkd - promoResult.billDiscountHkd);
-  let roundedNetAmountHkd = preRoundNet;
+  let roundedNetAmountHkd = totals.netAmountHkd;
   if (rawBody.roundSpec) {
     const roundRule = parsePosRoundSpec(rawBody.roundSpec);
-    roundedNetAmountHkd = posRound(preRoundNet, roundRule.unit, roundRule.mode);
+    roundedNetAmountHkd = Math.max(0, posRound(totals.netAmountHkd, roundRule.unit, roundRule.mode));
   }
 
   const crm = calculateCrmPoints(
@@ -109,25 +135,33 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: crm.redemptionError }, { status: 422 });
   }
 
-  const nowIso = new Date().toISOString();
-  const invoice = createIssuedInvoice({
-    invoiceNo: `${parsed.data.docType === "SALES_INVOICE" ? "INV" : "POS"}-${String(parsed.data.shopId).padStart(2, "0")}${String(parsed.data.terminalId ?? 1).padStart(2, "0")}-PREVIEW`,
-    docType: parsed.data.docType,
-    netAmountHkd: roundedNetAmountHkd,
-    issuedAtIso: nowIso,
-    initialPayments: parsed.data.initialPayments.map((p) => ({
-      tenderCode: p.tenderCode,
-      amountHkd: p.amountHkd,
-      paidAtIso: p.paidAtIso ?? nowIso,
-      referenceNo: p.referenceNo,
-    })),
-  });
+  try {
+    const nowIso = new Date().toISOString();
+    const invoice = createIssuedInvoice({
+      invoiceNo: `${parsed.data.docType === "SALES_INVOICE" ? "INV" : "POS"}-${String(parsed.data.shopId).padStart(2, "0")}${String(parsed.data.terminalId ?? 1).padStart(2, "0")}-PREVIEW`,
+      docType: parsed.data.docType,
+      netAmountHkd: roundedNetAmountHkd,
+      issuedAtIso: nowIso,
+      initialPayments: parsed.data.initialPayments.map((p) => ({
+        tenderCode: p.tenderCode,
+        amountHkd: p.amountHkd,
+        paidAtIso: p.paidAtIso ?? nowIso,
+        referenceNo: p.referenceNo,
+      })),
+    });
 
-  return NextResponse.json({
-    totals,
-    promotions: promoResult,
-    roundedNetAmountHkd,
-    crm,
-    invoice,
-  });
+    return NextResponse.json({
+      totals,
+      promotions: promoResult,
+      couponDiscountHkd,
+      roundedNetAmountHkd,
+      crm,
+      invoice,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to calculate invoice preview" },
+      { status: 422 },
+    );
+  }
 }

@@ -1,14 +1,21 @@
 import { NextResponse } from "next/server";
-import { SettleInvoiceInputSchema, TenderCodeSchema } from "@hkharp/contracts";
+import {
+  BillDocTypeSchema,
+  BillStatusSchema,
+  PaymentStatusSchema,
+  SettleInvoiceInputSchema,
+  TenderCodeSchema,
+} from "@hkharp/contracts";
 import { settleInvoicePayment, type InvoiceState } from "@hkharp/domain";
 import { z } from "zod";
+import { requireAuthenticatedSession } from "@/lib/session";
 
 const SettleBodySchema = SettleInvoiceInputSchema.extend({
   currentInvoice: z.object({
     invoiceNo: z.string(),
-    docType: z.enum(["RETAIL_SALE", "SALES_INVOICE", "SALES_RETURN", "PETTY_PAYOUT"]),
-    status: z.enum(["open", "held", "intraday", "completed", "cancelled"]),
-    paymentStatus: z.enum(["unpaid", "partial", "paid", "voided"]),
+    docType: BillDocTypeSchema,
+    status: BillStatusSchema,
+    paymentStatus: PaymentStatusSchema,
     netAmountHkd: z.number(),
     paidAmountHkd: z.number(),
     balanceDueHkd: z.number(),
@@ -26,6 +33,9 @@ const SettleBodySchema = SettleInvoiceInputSchema.extend({
 });
 
 export async function POST(request: Request) {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   let raw: unknown;
   try {
     raw = await request.json();

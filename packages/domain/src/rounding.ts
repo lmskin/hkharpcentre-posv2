@@ -14,15 +14,27 @@ export interface PosRoundRule {
 
 export function parsePosRoundSpec(spec: string): PosRoundRule {
   const clean = spec.trim().toUpperCase();
-  if (clean === "1U") return { unit: 0.1, mode: "U" }; // eRun CustomerData BillItemRound='1U' (10-cent retail decimal=1)
-  if (clean === "1D") return { unit: 0.1, mode: "D" };
-  if (clean === "10U") return { unit: 1, mode: "U" };
-  if (clean === "10D") return { unit: 1, mode: "D" };
+  // Legacy eRun integer dime-step specs (no decimal point): 1 = $0.10, 5 = $0.50, 10 = $1, 100 = $10, 1000 = $100
+  const intMatch = clean.match(/^(\d+)([DUR])$/);
+  if (intMatch) {
+    const steps = Number(intMatch[1]);
+    const mode = intMatch[2] as PosRoundMode;
+    const dimeMap: Record<number, PosRoundUnit> = {
+      0: 0.01,
+      1: 0.1,
+      5: 0.5,
+      10: 1,
+      100: 10,
+      1000: 100,
+    };
+    return { unit: dimeMap[steps] ?? 0.1, mode };
+  }
 
-  const match = clean.match(/^(\d+(?:\.\d+)?)([DUR])$/);
-  if (!match) return { unit: 0.1, mode: "NONE" };
-  const rawNum = Number(match[1]);
-  const mode = match[2] as PosRoundMode;
+  // Explicit decimal HKD specs (e.g. "0.01R", "0.1U", "0.5D", "1.0R", "10.0U", "100.0D")
+  const decMatch = clean.match(/^(\d+\.\d+)([DUR])$/);
+  if (!decMatch) return { unit: 0.1, mode: "NONE" };
+  const rawNum = Number(decMatch[1]);
+  const mode = decMatch[2] as PosRoundMode;
   const unit: PosRoundUnit =
     rawNum === 0.01 || rawNum === 0.1 || rawNum === 0.5 || rawNum === 1 || rawNum === 10 || rawNum === 100
       ? rawNum

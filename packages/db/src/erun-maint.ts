@@ -3,6 +3,7 @@ import { categories, products } from "./schema/catalog";
 import { customers, memberCards, suppliers } from "./schema/crm";
 import { auditLogs } from "./schema/org-auth";
 import { bills } from "./schema/sales-ar";
+import { appSettings } from "./schema/stock-ops";
 import { getAppSettings, requireSharedDb, upsertAppSetting, upsertProductRecord, upsertSupplierRecord } from "./queries";
 
 // =============================================================================
@@ -155,6 +156,7 @@ export interface StoredCouponRecord {
   minSpendHkd: number;
   expiryDate: string;
   status: "available" | "issued" | "redeemed" | "voided";
+  redeemedInvoiceNo?: string;
   createdAtIso: string;
 }
 
@@ -270,6 +272,39 @@ export async function listCoupons(): Promise<StoredCouponRecord[]> {
   return Array.isArray(raw?.items) ? raw.items : [];
 }
 
+type CouponTx = Pick<ReturnType<typeof requireSharedDb>["db"], "execute" | "select" | "update">;
+
+async function mutateCouponsOnTx<T>(
+  tx: CouponTx,
+  mutator: (current: StoredCouponRecord[]) => { next: StoredCouponRecord[]; result: T },
+): Promise<T> {
+  await tx.execute(
+    sql`INSERT IGNORE INTO app_settings (shop_id, setting_key, setting_value) VALUES (0, 'erun_coupons', JSON_OBJECT('items', JSON_ARRAY()))`,
+  );
+  const rows = await tx
+    .select()
+    .from(appSettings)
+    .where(and(eq(appSettings.shopId, 0), eq(appSettings.settingKey, "erun_coupons")))
+    .for("update");
+  const raw = (rows[0]?.settingValue ?? {}) as { items?: StoredCouponRecord[] };
+  const current = Array.isArray(raw.items) ? raw.items : [];
+  const { next, result } = mutator(current);
+  if (rows[0]) {
+    await tx
+      .update(appSettings)
+      .set({ settingValue: { items: next }, updatedAt: new Date() })
+      .where(eq(appSettings.id, rows[0].id));
+  }
+  return result;
+}
+
+async function mutateCouponsLocked<T>(
+  mutator: (current: StoredCouponRecord[]) => { next: StoredCouponRecord[]; result: T },
+): Promise<T> {
+  const { db } = requireSharedDb();
+  return db.transaction((tx) => mutateCouponsOnTx(tx, mutator));
+}
+
 export async function generateCouponsBatch(input: {
   prefix: string;
   count: number;
@@ -278,47 +313,113 @@ export async function generateCouponsBatch(input: {
   minSpendHkd: number;
   expiryDate: string;
 }) {
-  const current = await listCoupons();
   const count = Math.min(200, Math.max(1, Math.round(input.count)));
   const cleanPrefix = (input.prefix || "CPN").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12) || "CPN";
   const nowIso = new Date().toISOString();
-  const baseSeq = current.length + 1;
-  const generated: StoredCouponRecord[] = [];
-  for (let i = 0; i < count; i++) {
-    const sno = String(baseSeq + i).padStart(5, "0");
-    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-    generated.push({
-      sno,
-      code: `${cleanPrefix}-${sno}-${rand}`,
-      title: input.title.trim() || `${cleanPrefix} HK$${input.faceValueHkd}`,
-      faceValueHkd: Math.max(0, Number(input.faceValueHkd || 0)),
-      minSpendHkd: Math.max(0, Number(input.minSpendHkd || 0)),
-      expiryDate: input.expiryDate,
-      status: "available",
-      createdAtIso: nowIso,
-    });
-  }
-  const next = [...generated, ...current].slice(0, 1000);
-  await upsertAppSetting("erun_coupons", { items: next }, 0);
-  return { ok: true, generated, coupons: next };
+  return mutateCouponsLocked((current) => {
+    const maxSno = current.reduce((m, c) => Math.max(m, Number.parseInt(c.sno, 10) || 0), 0);
+    const baseSeq = Math.max(current.length, maxSno) + 1;
+    const generated: StoredCouponRecord[] = [];
+    for (let i = 0; i < count; i++) {
+      const sno = String(baseSeq + i).padStart(5, "0");
+      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+      generated.push({
+        sno,
+        code: `${cleanPrefix}-${sno}-${rand}`,
+        title: input.title.trim() || `${cleanPrefix} HK$${input.faceValueHkd}`,
+        faceValueHkd: Math.max(0, Number(input.faceValueHkd || 0)),
+        minSpendHkd: Math.max(0, Number(input.minSpendHkd || 0)),
+        expiryDate: input.expiryDate,
+        status: "available",
+        createdAtIso: nowIso,
+      });
+    }
+    const next = [...generated, ...current];
+    return { next, result: { ok: true, generated, coupons: next } };
+  });
 }
 
 export async function updateCouponStatus(input: {
   code: string;
   status: "available" | "issued" | "redeemed" | "voided";
+  redeemedInvoiceNo?: string;
 }) {
-  const current = await listCoupons();
-  let found = false;
-  const next = current.map((c) => {
-    if (c.code === input.code) {
-      found = true;
-      return { ...c, status: input.status };
-    }
-    return c;
+  const cleanCode = input.code.trim().toUpperCase();
+  return mutateCouponsLocked((current) => {
+    let found = false;
+    const next = current.map((c) => {
+      if (c.code.toUpperCase() === cleanCode) {
+        found = true;
+        return {
+          ...c,
+          status: input.status,
+          redeemedInvoiceNo:
+            input.status === "redeemed" ? (input.redeemedInvoiceNo ?? c.redeemedInvoiceNo) : undefined,
+        };
+      }
+      return c;
+    });
+    if (!found) throw new Error(`找不到優惠券：${input.code}`);
+    return { next, result: { ok: true, coupons: next } };
   });
-  if (!found) throw new Error(`找不到優惠券：${input.code}`);
-  await upsertAppSetting("erun_coupons", { items: next }, 0);
-  return { ok: true, coupons: next };
+}
+
+export async function redeemCouponAtomically(input: {
+  code: string;
+  subtotalHkd: number;
+  invoiceNo?: string;
+  asOfDate?: string;
+}): Promise<{ coupon: StoredCouponRecord }> {
+  const cleanCode = input.code.trim().toUpperCase();
+  if (!cleanCode) throw new Error("請輸入優惠券編號");
+  const today = input.asOfDate ?? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
+  return mutateCouponsLocked((current) => {
+    const idx = current.findIndex((c) => c.code.toUpperCase() === cleanCode);
+    if (idx < 0) throw new Error(`找不到優惠券：${cleanCode}`);
+    const coupon = current[idx]!;
+    if (coupon.status === "redeemed") throw new Error(`優惠券 ${coupon.code} 已經使用`);
+    if (coupon.status === "voided") throw new Error(`優惠券 ${coupon.code} 已作廢`);
+    if (coupon.expiryDate && coupon.expiryDate < today) {
+      throw new Error(`優惠券 ${coupon.code} 已於 ${coupon.expiryDate} 過期`);
+    }
+    if (input.subtotalHkd + 1e-6 < coupon.minSpendHkd) {
+      throw new Error(
+        `未達優惠券 ${coupon.code} 最低消費 HK$${coupon.minSpendHkd.toFixed(2)}（現時小計 HK$${input.subtotalHkd.toFixed(2)}）`,
+      );
+    }
+    const updated: StoredCouponRecord = {
+      ...coupon,
+      status: "redeemed",
+      redeemedInvoiceNo: input.invoiceNo,
+    };
+    const next = current.map((c, i) => (i === idx ? updated : c));
+    return { next, result: { coupon: updated } };
+  });
+}
+
+export async function restoreCouponForVoidedInvoice(
+  invoiceNo: string,
+  notes?: string | null,
+  tx?: CouponTx,
+): Promise<void> {
+  const noteMatch = notes?.match(/\[優惠券:([^\]]+)\]/);
+  const noteCode = noteMatch?.[1]?.trim().toUpperCase();
+  const mutator = (current: StoredCouponRecord[]) => {
+    let changed = false;
+    const next = current.map((c) => {
+      if (
+        c.status === "redeemed" &&
+        ((c.redeemedInvoiceNo && c.redeemedInvoiceNo === invoiceNo) ||
+          (noteCode && c.code.toUpperCase() === noteCode))
+      ) {
+        changed = true;
+        return { ...c, status: "available" as const, redeemedInvoiceNo: undefined };
+      }
+      return c;
+    });
+    return { next: changed ? next : current, result: undefined };
+  };
+  await (tx ? mutateCouponsOnTx(tx, mutator) : mutateCouponsLocked(mutator)).catch(() => {});
 }
 
 export async function saveCustomAllStatFavorite(input: {
@@ -539,6 +640,15 @@ export async function bulkImportProducts(
     else updated += 1;
   }
   return { ok: true, created, updated, skipped };
+}
+
+let lastScheduledPriceCheckMs = 0;
+export async function ensureDueScheduledPricesApplied(): Promise<void> {
+  const nowMs = Date.now();
+  if (nowMs - lastScheduledPriceCheckMs < 60_000) return;
+  lastScheduledPriceCheckMs = nowMs;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
+  await applyScheduledProductPrices(today).catch(() => {});
 }
 
 export async function applyScheduledProductPrices(asOfDate: string) {

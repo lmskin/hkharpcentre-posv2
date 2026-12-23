@@ -12,5 +12,8 @@ export async function GET(
   const { invoiceNo } = await context.params;
   const detail = await getInvoiceDetailByNo(decodeURIComponent(invoiceNo));
   if (!detail) return NextResponse.json({ error: "單據不存在" }, { status: 404 });
+  if (auth.session.shopId && detail.bill.shopId && detail.bill.shopId !== auth.session.shopId) {
+    return NextResponse.json({ error: "不能跨分店查閱單據" }, { status: 403 });
+  }
   return NextResponse.json(detail);
 }

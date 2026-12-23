@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   authorizeManagerOverride,
+  bills,
   getErunMaintConfig,
   hasRolePermission,
   requireSharedDb,
@@ -22,6 +24,7 @@ export async function POST(
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { invoiceNo } = await context.params;
+  const decodedNo = decodeURIComponent(invoiceNo);
   const raw = await request.json().catch(() => null);
   const parsed = VoidBodySchema.safeParse(raw);
   if (!parsed.success) {
@@ -54,8 +57,14 @@ export async function POST(
 
   try {
     const { db } = requireSharedDb();
+    if (auth.session.shopId) {
+      const [targetBill] = await db.select({ shopId: bills.shopId }).from(bills).where(eq(bills.invoiceNo, decodedNo)).limit(1);
+      if (targetBill && targetBill.shopId !== auth.session.shopId) {
+        return NextResponse.json({ error: "不能跨分店取消單據" }, { status: 403 });
+      }
+    }
     const res = await voidBillTx(db, {
-      invoiceNo: decodeURIComponent(invoiceNo),
+      invoiceNo: decodedNo,
       staffId: auth.session.staffId,
       reason: reason || "未填取消原因",
       authorizedByStaffId,

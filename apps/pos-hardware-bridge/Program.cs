@@ -29,10 +29,17 @@ var app = builder.Build();
 app.UseCors();
 app.UseWebSockets();
 
-var configuredToken =
-    Environment.GetEnvironmentVariable("HARDWARE_BRIDGE_TOKEN")
-    ?? builder.Configuration["HardwareBridge:Token"]
-    ?? "dev-local-bridge-token-change-me";
+var envToken = Environment.GetEnvironmentVariable("HARDWARE_BRIDGE_TOKEN")?.Trim();
+var cfgToken = builder.Configuration["HardwareBridge:Token"]?.Trim();
+var configuredToken = !string.IsNullOrEmpty(envToken)
+    ? envToken
+    : !string.IsNullOrEmpty(cfgToken)
+        ? cfgToken
+        : app.Environment.IsDevelopment()
+            ? "dev-local-bridge-token-change-me"
+            : "";
+var defaultWindowsQueue = builder.Configuration["Printer:WindowsQueueName"]?.Trim() ?? "";
+var drawerPulsePin = (byte)Math.Clamp(app.Configuration.GetValue("Printer:DrawerPulsePin", 0), 0, 1);
 var rwlDllPath = builder.Configuration["Octopus:RwlDllPath"] ?? @"C:\RWL\rwl.dll";
 var rwlIniPath = builder.Configuration["Octopus:RwlIniPath"] ?? @"C:\RWL\rwl.ini";
 var maxOctopusHkd = app.Configuration.GetValue("Octopus:MaxValueHkd", 3000);
@@ -92,6 +99,8 @@ void PersistState()
 
 bool IsAuthorized(HttpContext ctx)
 {
+    if (string.IsNullOrEmpty(configuredToken)) return false;
+    var expectedBytes = Encoding.UTF8.GetBytes(configuredToken);
     if (ctx.Request.Headers.TryGetValue("Authorization", out var auth))
     {
         var raw = auth.ToString();
@@ -100,14 +109,20 @@ bool IsAuthorized(HttpContext ctx)
             var token = raw["Bearer ".Length..].Trim();
             return CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(token),
-                Encoding.UTF8.GetBytes(configuredToken));
+                expectedBytes);
         }
     }
     if (ctx.Request.Headers.TryGetValue("X-Bridge-Token", out var xtok))
     {
         return CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(xtok.ToString().Trim()),
-            Encoding.UTF8.GetBytes(configuredToken));
+            expectedBytes);
+    }
+    if (ctx.WebSockets.IsWebSocketRequest && ctx.Request.Query.TryGetValue("token", out var qtok))
+    {
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(qtok.ToString().Trim()),
+            expectedBytes);
     }
     return false;
 }
@@ -324,7 +339,17 @@ app.MapPost("/octopus/xfile", (HttpContext ctx) =>
 app.MapPost("/print/receipt", (HttpContext ctx, PrintReceiptRequest req) =>
 {
     if (!IsAuthorized(ctx)) return Results.Unauthorized();
-    var payload = EscPosDrawer.BuildReceiptPayload(req.Lines, req.OpenCashDrawer);
+    var payload = EscPosDrawer.BuildReceiptPayload(req.Lines, req.OpenCashDrawer, drawerPulsePin);
+    var targetQueue = !string.IsNullOrWhiteSpace(req.PrinterName) ? req.PrinterName : defaultWindowsQueue;
+    var spooled = EscPosDrawer.TrySendRawBytesToWindowsPrinter(
+        targetQueue,
+        $"HKHarpPOS Receipt {req.InvoiceNo}",
+        payload,
+        out var spoolError);
+    if (spoolError is not null)
+    {
+        return Results.Problem(detail: spoolError, statusCode: StatusCodes.Status502BadGateway);
+    }
     return Results.Ok(new
     {
         type = "PRINT_COMPLETED",
@@ -332,24 +357,41 @@ app.MapPost("/print/receipt", (HttpContext ctx, PrintReceiptRequest req) =>
         invoiceNo = req.InvoiceNo,
         payloadBytes = payload.Length,
         drawerOpened = req.OpenCashDrawer,
+        spooledToWindowsQueue = spooled,
     });
 });
 
 app.MapPost("/drawer/open", (HttpContext ctx, OpenDrawerRequest req) =>
 {
     if (!IsAuthorized(ctx)) return Results.Unauthorized();
-    var kickBytes = EscPosDrawer.BuildDrawerKickCommand();
+    var kickBytes = EscPosDrawer.BuildDrawerKickCommand(drawerPulsePin);
+    var targetQueue = !string.IsNullOrWhiteSpace(req.PrinterName) ? req.PrinterName : defaultWindowsQueue;
+    var spooled = EscPosDrawer.TrySendRawBytesToWindowsPrinter(
+        targetQueue,
+        $"HKHarpPOS Drawer {req.RequestId}",
+        kickBytes,
+        out var spoolError);
+    if (spoolError is not null)
+    {
+        return Results.Problem(detail: spoolError, statusCode: StatusCodes.Status502BadGateway);
+    }
     return Results.Ok(new
     {
         type = "PRINT_COMPLETED",
         requestId = req.RequestId,
         drawerOpened = true,
         commandBytes = kickBytes.Length,
+        spooledToWindowsQueue = spooled,
     });
 });
 
 app.Map("/ws", async (HttpContext ctx) =>
 {
+    if (!IsAuthorized(ctx))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
     if (!ctx.WebSockets.IsWebSocketRequest)
     {
         ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -378,8 +420,8 @@ app.Run();
 
 public sealed record OctopusDeductRequest(string RequestId, string BillRef, int AmountCents, string? ExpectedRetryCardId);
 public sealed record OctopusSimulateRequest(string RequestId, string BillRef, int AmountCents, string? CardId, string? SimulateOutcome);
-public sealed record PrintReceiptRequest(string RequestId, string InvoiceNo, IReadOnlyList<string> Lines, bool OpenCashDrawer);
-public sealed record OpenDrawerRequest(string RequestId, string Reason);
+public sealed record PrintReceiptRequest(string RequestId, string InvoiceNo, IReadOnlyList<string> Lines, bool OpenCashDrawer, string? PrinterName = null);
+public sealed record OpenDrawerRequest(string RequestId, string Reason, string? PrinterName = null);
 public sealed record OctopusJournalEntry(
     string RequestId,
     string BillRef,

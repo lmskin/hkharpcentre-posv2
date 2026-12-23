@@ -92,6 +92,6 @@ export async function GET(request: Request) {
     statusParam === "paid" || statusParam === "all" || statusParam === "open" ? statusParam : "open";
   const limit = Number(url.searchParams.get("limit") ?? "60");
 
-  const invoices = await listInvoices({ statusFilter, q, limit });
+  const invoices = await listInvoices({ statusFilter, q, limit, shopId: auth.session.shopId || undefined });
   return NextResponse.json({ invoices });
 }

@@ -33,6 +33,7 @@ export function WindowCloseGuard() {
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (window.__POS_ALLOW_UNLOAD__) return;
+      if (!hasPosUnsavedWork()) return;
       e.preventDefault();
       e.returnValue = "確定離開？進行中未儲存的單據將會消失。";
       return e.returnValue;

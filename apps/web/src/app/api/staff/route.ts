@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   authorizeManagerOverride,
   deactivateBosStaff,
+  hasRolePermission,
   listBosStaff,
   listStaffPage,
   upsertBosStaff,
@@ -28,16 +29,19 @@ const DeleteStaffSchema = z.object({
 });
 
 async function requireL5OrManagerPin(managerPin?: string) {
-  const auth = await requireAuthenticatedSession(5);
-  if (auth.ok) return auth;
-  if (auth.status === 403 && managerPin && managerPin.trim() !== "") {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return auth;
+  if (auth.session.roleLevel >= 5 || (await hasRolePermission(auth.session.roleLevel, "MANAGE_STAFF"))) {
+    return auth;
+  }
+  if (managerPin && managerPin.trim() !== "") {
     const override = await authorizeManagerOverride(managerPin, 5);
     if (override) {
       return { ok: true as const, session: { ...override, exp: 0 } };
     }
     return { ok: false as const, status: 403 as const, error: "系統管理員 PIN 無效或權限不足 (需要 L5)" };
   }
-  return auth;
+  return { ok: false as const, status: 403 as const, error: "權限不足 (需要 MANAGE_STAFF / L5)" };
 }
 
 export async function GET(request: Request) {
@@ -60,21 +64,24 @@ export async function GET(request: Request) {
     q: url.searchParams.get("q") ?? undefined,
     page: Number(url.searchParams.get("page") ?? "1"),
     pageSize: Number(url.searchParams.get("pageSize") ?? "12"),
+    activeOnly: true,
   });
   return NextResponse.json(result);
 }
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
+  const rawPin =
+    body && typeof body === "object" && typeof (body as { managerPin?: unknown }).managerPin === "string"
+      ? (body as { managerPin: string }).managerPin
+      : undefined;
+  const auth = await requireL5OrManagerPin(rawPin);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   const parsed = UpsertStaffSchema.safeParse(body);
   if (!parsed.success) {
-    const auth = await requireAuthenticatedSession(4);
-    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     return NextResponse.json({ error: "職員資料格式錯誤", issues: parsed.error.issues }, { status: 400 });
   }
-
-  const auth = await requireL5OrManagerPin(parsed.data.managerPin);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   try {
     const { managerPin: _pin, ...staffData } = parsed.data;

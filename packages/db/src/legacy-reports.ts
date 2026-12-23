@@ -65,7 +65,7 @@ export interface LegacySheetReport {
 }
 
 const COMPLETED_SALES_SQL =
-  "b.status NOT IN ('cancelled', 'held') AND b.doc_type IN ('RETAIL_SALE', 'SALES_INVOICE', 'SALES_RETURN') AND b.legacy_xc NOT IN (22, 23)";
+  "b.status NOT IN ('cancelled', 'held') AND b.doc_type IN ('RETAIL_SALE', 'SALES_INVOICE', 'SALES_RETURN') AND (b.source_table = 'POS_V2' OR b.legacy_xc NOT IN (22, 23))";
 const EFF_FULFILLED_SQL =
   "COALESCE(b.fulfilled_business_date, CASE WHEN b.is_deposit_order = 0 THEN b.business_date ELSE NULL END)";
 

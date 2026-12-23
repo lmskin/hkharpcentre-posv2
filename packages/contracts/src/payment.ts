@@ -15,7 +15,7 @@ export const PaymentModeSchema = z.enum([
 ]);
 export type PaymentMode = z.infer<typeof PaymentModeSchema>;
 
-export const TenderCodeSchema = z.enum([
+export const BUILTIN_TENDER_CODES = [
   "CASH",        // Legacy PM=0
   "OCTOPUS",     // Legacy PM=1 (PC-connected RWL reader via pos-hardware-bridge)
   "VISA",        // Legacy PM=2 (Standalone bank card terminal)
@@ -26,8 +26,16 @@ export const TenderCodeSchema = z.enum([
   "CHEQUE",      // Legacy PM=7 (Cheque settlement)
   "ALIPAY",      // Alipay (支付寶)
   "WECHAT_PAY",  // WeChat Pay
-]);
-export type TenderCode = z.infer<typeof TenderCodeSchema>;
+] as const;
+export type BuiltinTenderCode = (typeof BUILTIN_TENDER_CODES)[number];
+
+export const TenderCodeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(24)
+  .regex(/^[A-Z0-9_-]+$/, "Tender code must contain only uppercase letters, digits, underscores, or hyphens");
+export type TenderCode = BuiltinTenderCode | (string & {});
 
 export const MaskedPanSchema = z
   .string()
@@ -56,8 +64,9 @@ export const RecordPaymentInputSchema = z
   })
   .superRefine((val, ctx) => {
     if (val.tenderCode === "OCTOPUS") {
-      const cents = Math.round(val.amountHkd * 100);
-      if (cents % 10 !== 0) {
+      const exactCents = val.amountHkd * 100;
+      const cents = Math.round(exactCents);
+      if (Math.abs(cents - exactCents) > 1e-4 || cents % 10 !== 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["amountHkd"],

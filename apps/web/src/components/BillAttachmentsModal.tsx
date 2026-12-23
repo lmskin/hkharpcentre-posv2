@@ -25,6 +25,7 @@ export function BillAttachmentsModal({
   const [uploading, setUploading] = useState(false);
   const [caption, setCaption] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [managerPin, setManagerPin] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -77,13 +78,14 @@ export function BillAttachmentsModal({
     if (!window.confirm("確定刪除此單據附件？")) return;
     setErr("");
     setMsg("");
+    const pinSuffix = managerPin.trim() ? `&managerPin=${encodeURIComponent(managerPin.trim())}` : "";
     const res = await fetch(
-      `/api/bills/${encodeURIComponent(invoiceNo)}/attachments?file=${encodeURIComponent(id)}`,
+      `/api/bills/${encodeURIComponent(invoiceNo)}/attachments?file=${encodeURIComponent(id)}${pinSuffix}`,
       { method: "DELETE" },
     );
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
-      setErr(data.error ?? "刪除失敗 (需要 L4+)");
+      setErr(data.error ?? "刪除失敗 (需要 L4+ 或輸入經理 PIN)");
       return;
     }
     setMsg("已刪除附件。");
@@ -129,6 +131,13 @@ export function BillAttachmentsModal({
                 onChange={(e) => setCaption(e.target.value)}
                 placeholder="備註 (例：銀行入數紙 / 簽收單)"
                 className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+              />
+              <input
+                type="password"
+                value={managerPin}
+                onChange={(e) => setManagerPin(e.target.value)}
+                placeholder="刪除用經理 PIN (選填)"
+                className="w-36 rounded border border-slate-300 bg-white px-2 py-1.5 font-mono"
               />
               <button
                 type="submit"

@@ -16,7 +16,7 @@ export function OfficeTransactionClient({
   const [products, setProducts] = useState<PosProduct[]>([]);
 
   async function search(query: string) {
-    const res = await fetch(`/api/products?q=${encodeURIComponent(query)}&page=1&pageSize=60`);
+    const res = await fetch(`/api/products?q=${encodeURIComponent(query)}&active=active&page=1&pageSize=60`);
     if (!res.ok) return;
     const data = await res.json() as { items: PosProduct[] };
     setProducts(data.items);

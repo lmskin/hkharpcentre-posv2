@@ -163,6 +163,7 @@ export async function GET(request: Request) {
         : "in_progress";
     const data = await listBosWorkFolders({
       folder,
+      shopId: auth.session.shopId || undefined,
       q: url.searchParams.get("q") ?? undefined,
       docType: url.searchParams.get("docType") ?? undefined,
       limit: Number(url.searchParams.get("limit") ?? "50") || 50,

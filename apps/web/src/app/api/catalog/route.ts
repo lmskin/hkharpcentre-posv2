@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import {
+  getErunMaintConfig,
+  hasRolePermission,
   listCatalogProducts,
   listStockPage,
   type QueryMatchMode,
@@ -14,10 +16,18 @@ const VALID_STOCK_FILTER = new Set<StockFilterMode>(["all", "positive", "negativ
 const VALID_SORT = new Set<StockSortMode>(["barcode", "name", "qty_desc", "qty_asc"]);
 
 export async function GET(request: Request) {
+  const auth = await requireAuthenticatedSession(1);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  const [permViewCost, erunCfg] = await Promise.all([
+    hasRolePermission(auth.session.roleLevel, "VIEW_COST"),
+    getErunMaintConfig().catch(() => null),
+  ]);
+  const showCostMin = erunCfg?.posParams.authorityThresholds.showCost ?? 4;
+  const canViewCost = permViewCost && auth.session.roleLevel >= showCostMin;
+
   const url = new URL(request.url);
   if (url.searchParams.get("view") === "stock") {
-    const auth = await requireAuthenticatedSession(1);
-    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const c1Raw = url.searchParams.get("categoryC1");
     const categoryC1 = c1Raw !== null && c1Raw !== "" ? Number(c1Raw) : undefined;
     const rawMatch = url.searchParams.get("matchMode") as QueryMatchMode | null;
@@ -33,12 +43,18 @@ export async function GET(request: Request) {
       pageSize: Number(url.searchParams.get("pageSize") ?? "80"),
       shopId: auth.session.shopId,
     });
-    return NextResponse.json({ source: "mysql8", ...result });
+    const safeItems = canViewCost
+      ? result.items
+      : result.items.map((it) => ({ ...it, movingAvgCostHkd: 0, valuationHkd: 0 }));
+    return NextResponse.json({ source: "mysql8", ...result, items: safeItems });
   }
   try {
     const dbItems = await listCatalogProducts(80);
     if (dbItems && dbItems.length > 0) {
-      return NextResponse.json({ source: "mysql8", items: dbItems });
+      const safeDbItems = canViewCost
+        ? dbItems
+        : dbItems.map((it) => ({ ...it, lastPurchaseCostHkd: 0, avgCostHkd: 0 }));
+      return NextResponse.json({ source: "mysql8", items: safeDbItems });
     }
   } catch {
     // Fallback gracefully to starter catalog until MySQL 8 is migrated and ETL-loaded

@@ -36,7 +36,15 @@ export function verifySecret(plain: string, stored: string | null | undefined): 
 }
 
 function getSessionSigningSecret(): string {
-  return process.env.SESSION_SECRET || "dev-local-session-secret-change-in-prod";
+  const secret = process.env.SESSION_SECRET?.trim();
+  if (secret) return secret;
+  if (
+    process.env.NODE_ENV === "production" &&
+    (process.env.AUTH_REQUIRED === "true" || process.env.NEXT_PUBLIC_AUTH_REQUIRED === "true")
+  ) {
+    throw new Error("SESSION_SECRET must be set in production when AUTH_REQUIRED=true");
+  }
+  return "dev-local-session-secret-change-in-prod";
 }
 
 export function signSessionToken(payload: Omit<SessionPayload, "exp">, ttlHours = 16): string {

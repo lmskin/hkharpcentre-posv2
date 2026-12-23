@@ -149,7 +149,13 @@ const DEFAULT_CONFIG: Config = {
   },
 };
 
-export function PrinterSetupDialog({ onClose }: { onClose: () => void }) {
+export function PrinterSetupDialog({
+  onClose,
+  onSaved,
+}: {
+  onClose: () => void;
+  onSaved?: (config: Config) => void;
+}) {
   const [tab, setTab] = useState<"printers" | "details" | "advanced">("printers");
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
   const [message, setMessage] = useState("");
@@ -246,6 +252,7 @@ export function PrinterSetupDialog({ onClose }: { onClose: () => void }) {
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "儲存失敗");
+      onSaved?.(payload);
       setMessage("印表機設定已儲存");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "儲存失敗");

@@ -77,6 +77,8 @@ export function FormalInvoiceSheet({
   const { bill, lines, payments } = detail;
   const tpl = resolveReceiptTemplate(detail.settings);
   const curMeta = INVOICE_CURRENCY_META[currency];
+  const fxRate = currency === "RMB" ? tpl.fxRates.RMB : currency === "USD" ? tpl.fxRates.USD : 1;
+  const fmtCurAmt = (amountHkd: number) => formatInvoiceAmt(Number((amountHkd * fxRate).toFixed(2)));
   const isA5 = paperSize === "a5";
 
   const issuedParts = formatHktDateParts(bill.issuedAtIso);
@@ -230,7 +232,7 @@ export function FormalInvoiceSheet({
                 line.discountRate > 0.000001
                   ? formatDiscountPct(line.discountRate)
                   : (line.lineDiscountAmountHkd ?? 0) > 0.005
-                    ? `-${formatInvoiceAmt(line.lineDiscountAmountHkd!)}`
+                    ? `-${fmtCurAmt(line.lineDiscountAmountHkd!)}`
                     : "";
               return (
                 <tr
@@ -252,7 +254,7 @@ export function FormalInvoiceSheet({
                     ) : null}
                   </td>
                   <td className="py-1.5 pr-2 text-right whitespace-nowrap">
-                    {formatInvoiceAmt(line.unitPriceHkd)}
+                    {fmtCurAmt(line.unitPriceHkd)}
                   </td>
                   <td className="py-1.5 pr-2 text-right whitespace-nowrap">
                     {discountDisplay}
@@ -261,7 +263,7 @@ export function FormalInvoiceSheet({
                     {formatInvoiceQty(line.quantity)}
                   </td>
                   <td className="py-1.5 text-right whitespace-nowrap">
-                    {formatInvoiceAmt(line.lineTotalHkd)}
+                    {fmtCurAmt(line.lineTotalHkd)}
                   </td>
                 </tr>
               );
@@ -293,7 +295,7 @@ export function FormalInvoiceSheet({
                       {refSuffix}
                     </span>
                     <span className="text-right tabular-nums">
-                      {formatInvoiceAmt(p.amountHkd)}
+                      {`${curMeta.subSymbol}${fmtCurAmt(p.amountHkd)}`}
                     </span>
                   </div>
                 );
@@ -345,7 +347,7 @@ export function FormalInvoiceSheet({
                   <div className="flex items-baseline gap-6">
                     <span>Deposit</span>
                     <span className="tabular-nums">
-                      {`${curMeta.subSymbol}${formatInvoiceAmt(bill.paidAmountHkd)}`}
+                      {`${curMeta.subSymbol}${fmtCurAmt(bill.paidAmountHkd)}`}
                     </span>
                   </div>
                 ) : null
@@ -368,7 +370,7 @@ export function FormalInvoiceSheet({
                         {refSuffix}
                       </span>
                       <span className="tabular-nums">
-                        {`${curMeta.subSymbol}${formatInvoiceAmt(p.amountHkd)}`}
+                        {`${curMeta.subSymbol}${fmtCurAmt(p.amountHkd)}`}
                       </span>
                     </div>
                   );
@@ -389,26 +391,34 @@ export function FormalInvoiceSheet({
           >
             <span>Subtotal:</span>
             <span className="text-right tabular-nums">
-              {`${curMeta.subSymbol}${formatInvoiceAmt(bill.grossAmountHkd)}`}
+              {`${curMeta.subSymbol}${fmtCurAmt(bill.grossAmountHkd)}`}
             </span>
             <span>Discount:</span>
             <span className="text-right tabular-nums">
               {bill.discountAmountHkd > 0.005
-                ? `-${curMeta.subSymbol}${formatInvoiceAmt(bill.discountAmountHkd)}`
+                ? `-${curMeta.subSymbol}${fmtCurAmt(bill.discountAmountHkd)}`
                 : `${curMeta.subSymbol}0.0`}
             </span>
             <span className="font-bold">Total:</span>
             <span data-testid="invoice-total-value" className="text-right font-bold tabular-nums">
-              {`${curMeta.totalPrefix}${formatInvoiceAmt(bill.netAmountHkd)}`}
+              {`${curMeta.totalPrefix}${fmtCurAmt(bill.netAmountHkd)}`}
             </span>
             <span>Deposit:</span>
             <span className="text-right tabular-nums">
-              {`${curMeta.subSymbol}${formatInvoiceAmt(bill.paidAmountHkd)}`}
+              {`${curMeta.subSymbol}${fmtCurAmt(bill.paidAmountHkd)}`}
             </span>
             <span>Balance:</span>
             <span className="text-right tabular-nums">
-              {`${curMeta.subSymbol}${formatInvoiceAmt(bill.balanceDueHkd)}`}
+              {`${curMeta.subSymbol}${fmtCurAmt(bill.balanceDueHkd)}`}
             </span>
+            {currency !== "HK" ? (
+              <>
+                <span className="text-[8pt] text-[#555]">FX Rate:</span>
+                <span className="text-right text-[8pt] text-[#555] tabular-nums">
+                  {`1 HKD = ${fxRate} ${currency}`}
+                </span>
+              </>
+            ) : null}
           </div>
         </div>
 

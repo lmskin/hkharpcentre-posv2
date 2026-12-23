@@ -43,7 +43,7 @@ interface StoreMeta {
 }
 
 const CENTER_TABS: Array<{ id: ReportCenterTab; label: string; code: string }> = [
-  { id: "legacy_excel", label: "舊版標準報表 (11份)", code: "POS330" },
+  { id: "legacy_excel", label: "舊版標準報表 (23份)", code: "POS330" },
   { id: "dayend_pack", label: "每日埋數報表 (6份)", code: "POS330G" },
   { id: "hourly", label: "每日時飛 (時報)", code: "fmdhsales" },
   { id: "shift", label: "每日交更埋數", code: "fmshiftreport" },
@@ -62,7 +62,7 @@ const CENTER_TABS: Array<{ id: ReportCenterTab; label: string; code: string }> =
 export function LegacyReportCenter({
   mode = "modal",
   initialTab = "allstat",
-  hideCostTab = false,
+  hideCostTab,
   onClose,
 }: {
   mode?: "modal" | "page";
@@ -72,10 +72,35 @@ export function LegacyReportCenter({
 }) {
   const [tab, setTab] = useState<ReportCenterTab>(initialTab);
   const [meta, setMeta] = useState<StoreMeta | null>(null);
+  const [dynamicHideCost, setDynamicHideCost] = useState(Boolean(hideCostTab));
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (typeof hideCostTab === "boolean") {
+      setDynamicHideCost(hideCostTab);
+      return;
+    }
+    fetch("/api/runtime-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            roleLevel?: number;
+            effectivePermissions?: Record<string, boolean>;
+            posParams?: { authorityThresholds?: { vdaShowCost?: number } };
+          } | null,
+        ) => {
+          const level = d?.roleLevel ?? 5;
+          const threshold = d?.posParams?.authorityThresholds?.vdaShowCost ?? 4;
+          const allowed = level >= threshold && d?.effectivePermissions?.VIEW_COST !== false;
+          setDynamicHideCost(!allowed);
+        },
+      )
+      .catch(() => {});
+  }, [hideCostTab]);
 
   useEffect(() => {
     fetch("/api/reports?view=meta")
@@ -88,7 +113,7 @@ export function LegacyReportCenter({
 
   const shopLabel = meta ? `${meta.shopNameEn}(${meta.legacySn})` : "Central(1)";
   const categories = meta?.categories ?? [];
-  const visibleTabs = hideCostTab ? CENTER_TABS.filter((t) => t.id !== "cost") : CENTER_TABS;
+  const visibleTabs = dynamicHideCost ? CENTER_TABS.filter((t) => t.id !== "cost") : CENTER_TABS;
   const activeMeta = visibleTabs.find((t) => t.id === tab) ?? visibleTabs[0]!;
 
   const content = (

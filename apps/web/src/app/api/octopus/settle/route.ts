@@ -49,7 +49,18 @@ export async function POST(request: Request) {
 
   const storeCtx = await resolveActiveStoreContext();
   const shopId = auth.session.shopId || storeCtx.shopId;
-  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
+  const hktParts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Hong_Kong",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const partMap = Object.fromEntries(hktParts.map((p) => [p.type, p.value]));
+  const stamp = `${partMap.year}${partMap.month}${partMap.day}${partMap.hour}${partMap.minute}${partMap.second}`;
   const xfileName = parsed.data.xfileName || `XFILE-${stamp}.DAT`;
   const txnCount = Number(xfileSummary.journalTransactions ?? 0);
   const totalCents = Number(xfileSummary.totalCents ?? 0);

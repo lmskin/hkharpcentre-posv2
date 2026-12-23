@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { auditLogs, getInvoiceDetailByNo, requireSharedDb } from "@hkharp/db";
+import { auditLogs, authorizeManagerOverride, getInvoiceDetailByNo, requireSharedDb } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -16,6 +16,35 @@ const ALLOWED_MIME: Readonly<Record<string, string>> = {
   "image/gif": ".gif",
   "application/pdf": ".pdf",
 };
+
+function matchesMagicBytes(buf: Buffer, mime: string): boolean {
+  if (buf.length < 8) return false;
+  if (mime === "image/png") {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (mime === "image/jpeg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === "image/gif") {
+    const head = buf.subarray(0, 6).toString("ascii");
+    return head === "GIF87a" || head === "GIF89a";
+  }
+  if (mime === "image/webp") {
+    return buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  if (mime === "application/pdf") {
+    return buf.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+  return false;
+}
+
+const metaLocks = new Map<string, Promise<unknown>>();
+async function withMetaLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = metaLocks.get(dir) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  metaLocks.set(dir, run.catch(() => {}));
+  return run;
+}
 
 interface AttachmentMeta {
   id: string;
@@ -53,7 +82,9 @@ async function readMetaList(dir: string): Promise<AttachmentMeta[]> {
 
 async function writeMetaList(dir: string, list: AttachmentMeta[]): Promise<void> {
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(path.join(dir, "meta.json"), JSON.stringify(list, null, 2), "utf8");
+  const tmpPath = path.join(dir, `meta.${crypto.randomBytes(4).toString("hex")}.tmp`);
+  await fs.writeFile(tmpPath, JSON.stringify(list, null, 2), "utf8");
+  await fs.rename(tmpPath, path.join(dir, "meta.json"));
 }
 
 export async function GET(
@@ -70,6 +101,11 @@ export async function GET(
     return NextResponse.json({ error: "無效的單號格式" }, { status: 400 });
   }
 
+  const detail = await getInvoiceDetailByNo(invoiceNo);
+  if (detail && auth.session.shopId && detail.bill.shopId && detail.bill.shopId !== auth.session.shopId) {
+    return NextResponse.json({ error: "不能跨分店查閱單據附件" }, { status: 403 });
+  }
+
   const baseDir = getStorageBaseDir();
   const billDir = path.join(baseDir, safeDir);
   const items = await readMetaList(billDir);
@@ -84,11 +120,13 @@ export async function GET(
     const fullPath = path.join(billDir, safeStored);
     try {
       const buf = await fs.readFile(fullPath);
+      const isPdf = entry.mimeType === "application/pdf";
       return new NextResponse(buf, {
         status: 200,
         headers: {
           "Content-Type": entry.mimeType || "application/octet-stream",
-          "Content-Disposition": `inline; filename="${encodeURIComponent(entry.originalName)}"`,
+          "Content-Disposition": `${isPdf ? "attachment" : "inline"}; filename="${encodeURIComponent(entry.originalName)}"`,
+          "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:;",
           "X-Content-Type-Options": "nosniff",
           "Cache-Control": "private, max-age=300",
         },
@@ -114,6 +152,11 @@ export async function POST(
   const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (contentLength > MAX_FILE_BYTES + 256 * 1024) {
+    return NextResponse.json({ error: "上載內容超過 10 MB 上限" }, { status: 413 });
+  }
+
   const { invoiceNo: rawInv } = await context.params;
   const invoiceNo = decodeURIComponent(rawInv);
   const safeDir = sanitizeInvoiceDir(invoiceNo);
@@ -125,8 +168,16 @@ export async function POST(
   if (!detail) {
     return NextResponse.json({ error: `找不到單據：${invoiceNo}` }, { status: 404 });
   }
+  if (auth.session.shopId && detail.bill.shopId && detail.bill.shopId !== auth.session.shopId) {
+    return NextResponse.json({ error: "不能跨分店上載單據附件" }, { status: 403 });
+  }
 
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "請以 multipart/form-data 格式上載檔案" }, { status: 400 });
+  }
   const file = form.get("file");
   const caption = String(form.get("caption") ?? "").trim().slice(0, 200);
 
@@ -142,15 +193,17 @@ export async function POST(
     return NextResponse.json({ error: "僅支援 PNG、JPG、WebP、GIF 或 PDF 檔案" }, { status: 400 });
   }
 
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (!matchesMagicBytes(bytes, file.type)) {
+    return NextResponse.json({ error: "檔案內容與宣告格式不符（僅支援真實 PNG、JPG、WebP、GIF 或 PDF）" }, { status: 400 });
+  }
+
   const id = crypto.randomBytes(8).toString("hex");
   const storedName = `${id}${ext}`;
   const billDir = path.join(getStorageBaseDir(), safeDir);
   await fs.mkdir(billDir, { recursive: true });
-
-  const bytes = Buffer.from(await file.arrayBuffer());
   await fs.writeFile(path.join(billDir, storedName), bytes);
 
-  const items = await readMetaList(billDir);
   const entry: AttachmentMeta = {
     id,
     originalName: path.basename(file.name || `attachment${ext}`).slice(0, 120),
@@ -161,8 +214,10 @@ export async function POST(
     uploadedBy: auth.session.displayName,
     uploadedAtIso: new Date().toISOString(),
   };
-  const next = [entry, ...items];
-  await writeMetaList(billDir, next);
+  await withMetaLock(billDir, async () => {
+    const items = await readMetaList(billDir);
+    await writeMetaList(billDir, [entry, ...items]);
+  });
 
   const conn = requireSharedDb();
   await conn.db.insert(auditLogs).values({
@@ -187,32 +242,50 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ invoiceNo: string }> },
 ) {
-  const auth = await requireAuthenticatedSession(4);
+  const auth = await requireAuthenticatedSession(1);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  const url = new URL(request.url);
+  let actorStaffId = auth.session.staffId;
+  if (auth.session.roleLevel < 4) {
+    const pin = url.searchParams.get("managerPin") ?? "";
+    const sup = pin ? await authorizeManagerOverride(pin, 4) : null;
+    if (!sup) {
+      return NextResponse.json({ error: "刪除附件需要 L4+ 權限或經理 PIN 覆核" }, { status: 403 });
+    }
+    actorStaffId = sup.staffId;
+  }
 
   const { invoiceNo: rawInv } = await context.params;
   const invoiceNo = decodeURIComponent(rawInv);
   const safeDir = sanitizeInvoiceDir(invoiceNo);
-  const fileId = new URL(request.url).searchParams.get("file");
+  const fileId = url.searchParams.get("file");
   if (!safeDir || !fileId) {
     return NextResponse.json({ error: "缺少單號或附件編號" }, { status: 400 });
   }
 
+  const detail = await getInvoiceDetailByNo(invoiceNo);
+  if (detail && auth.session.shopId && detail.bill.shopId && detail.bill.shopId !== auth.session.shopId) {
+    return NextResponse.json({ error: "不能跨分店刪除單據附件" }, { status: 403 });
+  }
+
   const billDir = path.join(getStorageBaseDir(), safeDir);
-  const items = await readMetaList(billDir);
-  const target = items.find((i) => i.id === fileId);
+  const target = await withMetaLock(billDir, async () => {
+    const items = await readMetaList(billDir);
+    const hit = items.find((i) => i.id === fileId);
+    if (!hit) return null;
+    await fs.unlink(path.join(billDir, path.basename(hit.storedName))).catch(() => {});
+    await writeMetaList(billDir, items.filter((i) => i.id !== fileId));
+    return hit;
+  });
   if (!target) {
     return NextResponse.json({ error: "找不到指定附件" }, { status: 404 });
   }
 
-  await fs.unlink(path.join(billDir, path.basename(target.storedName))).catch(() => {});
-  const next = items.filter((i) => i.id !== fileId);
-  await writeMetaList(billDir, next);
-
   const conn = requireSharedDb();
   await conn.db.insert(auditLogs).values({
     shopId: auth.session.shopId,
-    staffId: auth.session.staffId,
+    staffId: actorStaffId,
     action: "DELETE_BILL_ATTACHMENT",
     entityType: "bills",
     entityId: invoiceNo,
