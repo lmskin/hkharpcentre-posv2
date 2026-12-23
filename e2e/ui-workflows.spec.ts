@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import type { Connection } from "mysql2/promise";
-import { captureDbSnapshot, openE2eMysqlConnection, restoreDbSnapshot, type DbSnapshot } from "./helpers/cleanup";
+import {
+  captureDbSnapshot,
+  openE2eMysqlConnection,
+  restoreDbSnapshot,
+  temporarilyUnsealTodayForE2e,
+  type DbSnapshot,
+} from "./helpers/cleanup";
 
 const BRIDGE_URL = "http://127.0.0.1:17889";
 const unloadHandledPages = new WeakSet<Page>();
@@ -32,6 +38,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
   test.beforeAll(async () => {
     conn = await openE2eMysqlConnection();
     snapshot = await captureDbSnapshot(conn);
+    await temporarilyUnsealTodayForE2e(conn, snapshot);
     await fetch(`${BRIDGE_URL}/test/reset`, { method: "POST" });
   });
 
@@ -1724,11 +1731,32 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     }
     await expect(cartRows).toHaveCount(4);
 
-    // 1A. Shift+Click range multi-select & batch delete via 取消項目
+    // 1A. Shift+Click range multi-select, multi-item drag-and-drop & 下移, then batch delete via 取消項目
     await cartRows.filter({ hasText: "HCSPN005" }).first().click();
     await cartRows.filter({ hasText: "210810" }).first().click({ modifiers: ["Shift"] });
     const multiBar = page.getByTestId("multi-select-bar");
     await expect(multiBar).toContainText("已選取 2 項");
+
+    // Drag the 2 selected rows (HCSPN005, 210810) onto the top row (HCSPN003) -> both move to top together
+    await cartRows
+      .filter({ hasText: "HCSPN005" })
+      .first()
+      .dragTo(cartRows.filter({ hasText: "HCSPN003" }).first(), {
+        targetPosition: { x: 40, y: 4 },
+      });
+    await expect(cartRows.nth(0)).toContainText("HCSPN005");
+    await expect(cartRows.nth(1)).toContainText("210810");
+    await expect(cartRows.nth(2)).toContainText("HCSPN003");
+    await expect(cartRows.nth(3)).toContainText("HCSPN004");
+    await expect(multiBar).toContainText("已選取 2 項");
+
+    // Clicking 下移 moves both selected rows down together
+    await page.locator('button[title="下移項目 (Alt+↓)"]').click();
+    await expect(cartRows.nth(0)).toContainText("HCSPN003");
+    await expect(cartRows.nth(1)).toContainText("HCSPN005");
+    await expect(cartRows.nth(2)).toContainText("210810");
+    await expect(cartRows.nth(3)).toContainText("HCSPN004");
+
     await page.locator('button[title="取消項目"]').click();
 
     await expect(cartRows).toHaveCount(2);

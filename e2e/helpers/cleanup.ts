@@ -212,6 +212,7 @@ export interface DbSnapshot {
     onHandQty: string;
     movingAvgCost: string;
   }>;
+  todaySealedBatchIds: number[];
 }
 
 export async function openE2eMysqlConnection(): Promise<Connection> {
@@ -766,7 +767,21 @@ export async function captureDbSnapshot(conn: Connection): Promise<DbSnapshot> {
       onHandQty: r.on_hand_qty,
       movingAvgCost: r.moving_avg_cost,
     })),
+    todaySealedBatchIds: (
+      (
+        await conn.query(
+          "SELECT id FROM day_end_batches WHERE business_date = ? AND closed = 1",
+          [new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date())],
+        )
+      )[0] as Array<{ id: number }>
+    ).map((r) => Number(r.id)),
   };
+}
+
+export async function temporarilyUnsealTodayForE2e(conn: Connection, snap: DbSnapshot): Promise<void> {
+  if (snap.todaySealedBatchIds.length === 0) return;
+  const ph = snap.todaySealedBatchIds.map(() => "?").join(",");
+  await conn.query(`UPDATE day_end_batches SET closed = 0 WHERE id IN (${ph})`, snap.todaySealedBatchIds);
 }
 
 export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Promise<void> {
@@ -796,6 +811,10 @@ export async function restoreDbSnapshot(conn: Connection, snap: DbSnapshot): Pro
   await conn.query("DELETE FROM day_end_batches WHERE id > ? OR business_date = '2099-12-31'", [
     m.dayEndBatches,
   ]);
+  if (snap.todaySealedBatchIds.length > 0) {
+    const ph = snap.todaySealedBatchIds.map(() => "?").join(",");
+    await conn.query(`UPDATE day_end_batches SET closed = 1 WHERE id IN (${ph})`, snap.todaySealedBatchIds);
+  }
   await conn.query("DELETE FROM daily_hourly_sales WHERE business_date = '2099-12-31'");
   await conn.query("DELETE FROM bill_payments WHERE id > ? OR bill_id > ?", [m.billPayments, m.bills]);
   await conn.query("DELETE FROM bill_lines WHERE id > ? OR bill_id > ?", [m.billLines, m.bills]);

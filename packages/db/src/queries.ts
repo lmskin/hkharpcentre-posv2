@@ -2291,6 +2291,187 @@ export async function listStockMovements(productId: number, shopId: number, limi
   }));
 }
 
+export interface ResolvedOpeningFloat {
+  businessDate: string;
+  amountHkd: number;
+  carriedForward: boolean;
+  anchorDate: string | null;
+  anchorAmountHkd: number;
+  carriedNetCashHkd: number;
+  carriedVarianceHkd: number;
+  carriedBankInCashHkd: number;
+}
+
+function parseJsonSettingObject(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+}
+
+function roundMoney2(n: number): number {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+}
+
+export async function resolveBankInCashForDate(shopId: number, businessDate: string): Promise<number> {
+  const { pool } = requireSharedDb();
+  const [rows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT setting_value FROM app_settings WHERE shop_id = ? AND setting_key = ? LIMIT 1`,
+    [shopId, `day_end_bank_in_${businessDate}`],
+  );
+  const obj = parseJsonSettingObject(rows[0]?.setting_value);
+  return roundMoney2(Number(obj.amountHkd ?? 0));
+}
+
+/**
+ * Resolve effective Cash Open (銀頭) for (shopId, businessDate).
+ * - If an explicit `opening_float_YYYY-MM-DD` exists for `businessDate`, returns that exact anchor.
+ * - Otherwise carries forward from the most recent earlier `opening_float_YYYY-MM-DD` anchor:
+ *   anchor + net CASH receipts (less CASH refunds & CASH/legacy petty payouts)
+ *          + closed day-end CASH variance
+ *          - recorded day-end Bank-In cash
+ *   across all dates in [anchorDate, businessDate).
+ */
+export async function resolveOpeningFloatForDate(
+  shopId: number,
+  businessDate: string,
+): Promise<ResolvedOpeningFloat> {
+  const { pool } = requireSharedDb();
+  const maxKey = `opening_float_${businessDate}`;
+  const [anchorRows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT setting_key, setting_value
+     FROM app_settings
+     WHERE shop_id = ?
+       AND setting_key >= 'opening_float_0000-00-00'
+       AND setting_key <= ?
+       AND setting_key REGEXP '^opening_float_[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     ORDER BY setting_key DESC
+     LIMIT 1`,
+    [shopId, maxKey],
+  );
+
+  const anchorRow = anchorRows[0];
+  if (!anchorRow) {
+    return {
+      businessDate,
+      amountHkd: 0,
+      carriedForward: false,
+      anchorDate: null,
+      anchorAmountHkd: 0,
+      carriedNetCashHkd: 0,
+      carriedVarianceHkd: 0,
+      carriedBankInCashHkd: 0,
+    };
+  }
+
+  const anchorDate = String(anchorRow.setting_key).slice("opening_float_".length);
+  const anchorObj = parseJsonSettingObject(anchorRow.setting_value);
+  const anchorAmountHkd = roundMoney2(Number(anchorObj.amountHkd ?? 0));
+
+  if (anchorDate === businessDate) {
+    return {
+      businessDate,
+      amountHkd: anchorAmountHkd,
+      carriedForward: false,
+      anchorDate,
+      anchorAmountHkd,
+      carriedNetCashHkd: 0,
+      carriedVarianceHkd: 0,
+      carriedBankInCashHkd: 0,
+    };
+  }
+
+  const [[cashPmtRows], [legacyPayoutRows], [cashVarRows], [bankInRows]] = await Promise.all([
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT COALESCE(SUM(
+         CASE WHEN b.doc_type IN ('SALES_RETURN', 'PETTY_PAYOUT') THEN -bp.amount ELSE bp.amount END
+       ), 0) AS net_cash
+       FROM bill_payments bp
+       INNER JOIN bills b ON b.id = bp.bill_id
+       WHERE b.shop_id = ?
+         AND bp.business_date >= ?
+         AND bp.business_date < ?
+         AND bp.tender_code = 'CASH'
+         AND bp.voided = 0
+         AND b.status NOT IN ('cancelled', 'held')`,
+      [shopId, anchorDate, businessDate],
+    ),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT COALESCE(SUM(b.net_amount), 0) AS legacy_payout
+       FROM bills b
+       WHERE b.shop_id = ?
+         AND b.doc_type = 'PETTY_PAYOUT'
+         AND b.business_date >= ?
+         AND b.business_date < ?
+         AND b.status NOT IN ('cancelled', 'held')
+         AND NOT EXISTS (
+           SELECT 1 FROM bill_payments bp
+           WHERE bp.bill_id = b.id AND bp.voided = 0
+         )`,
+      [shopId, anchorDate, businessDate],
+    ),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT COALESCE(SUM(tc.variance_amount), 0) AS cash_var
+       FROM day_end_tender_counts tc
+       INNER JOIN day_end_batches db ON db.id = tc.batch_id
+       WHERE db.shop_id = ?
+         AND db.closed = 1
+         AND db.business_date >= ?
+         AND db.business_date < ?
+         AND tc.tender_code = 'CASH'`,
+      [shopId, anchorDate, businessDate],
+    ),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT setting_value
+       FROM app_settings
+       WHERE shop_id = ?
+         AND setting_key >= ?
+         AND setting_key < ?
+         AND setting_key REGEXP '^day_end_bank_in_[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
+      [shopId, `day_end_bank_in_${anchorDate}`, `day_end_bank_in_${businessDate}`],
+    ),
+  ]);
+
+  const netCashPmts = Number(cashPmtRows[0]?.net_cash ?? 0);
+  const legacyPayout = Number(legacyPayoutRows[0]?.legacy_payout ?? 0);
+  const carriedNetCashHkd = roundMoney2(netCashPmts - legacyPayout);
+  const carriedVarianceHkd = roundMoney2(Number(cashVarRows[0]?.cash_var ?? 0));
+  const carriedBankInCashHkd = roundMoney2(
+    bankInRows.reduce((sum, row) => sum + Number(parseJsonSettingObject(row.setting_value).amountHkd ?? 0), 0),
+  );
+  const amountHkd = roundMoney2(
+    anchorAmountHkd + carriedNetCashHkd + carriedVarianceHkd - carriedBankInCashHkd,
+  );
+
+  return {
+    businessDate,
+    amountHkd,
+    carriedForward: true,
+    anchorDate,
+    anchorAmountHkd,
+    carriedNetCashHkd,
+    carriedVarianceHkd,
+    carriedBankInCashHkd,
+  };
+}
+
+export async function resolveOpeningFloatsForDates(
+  shopId: number,
+  businessDates: string[],
+): Promise<Map<string, ResolvedOpeningFloat>> {
+  const uniqueDates = Array.from(new Set(businessDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))));
+  const entries = await Promise.all(
+    uniqueDates.map(async (d) => [d, await resolveOpeningFloatForDate(shopId, d)] as const),
+  );
+  return new Map(entries);
+}
+
 export async function getDayEndPreview(businessDate: string, shopId?: number) {
   const conn = requireSharedDb();
   const targetShopId = shopId ?? (await resolveActiveStoreContext()).shopId;
@@ -2330,25 +2511,22 @@ export async function getDayEndPreview(businessDate: string, shopId?: number) {
     )
     .groupBy(billPayments.tenderCode);
 
-  const [recentBatches, floatRows] = await Promise.all([
+  const [recentBatches, resolvedFloat, bankInCashHkd] = await Promise.all([
     conn.db
       .select()
       .from(dayEndBatches)
       .where(eq(dayEndBatches.shopId, targetShopId))
       .orderBy(desc(dayEndBatches.businessDate), desc(dayEndBatches.batchNo), desc(dayEndBatches.id))
       .limit(12),
-    conn.db
-      .select()
-      .from(appSettings)
-      .where(and(eq(appSettings.shopId, targetShopId), eq(appSettings.settingKey, `opening_float_${businessDate}`)))
-      .limit(1),
+    resolveOpeningFloatForDate(targetShopId, businessDate),
+    resolveBankInCashForDate(targetShopId, businessDate),
   ]);
-
-  const floatVal = (floatRows[0]?.settingValue ?? {}) as { amountHkd?: number };
 
   return {
     businessDate,
-    openingFloatHkd: Number(floatVal.amountHkd ?? 0),
+    openingFloatHkd: resolvedFloat.amountHkd,
+    openingFloatInfo: resolvedFloat,
+    bankInCashHkd,
     billCount: Number(salesAgg?.billCount ?? 0),
     issuedSalesTotalHkd: Number(salesAgg?.issuedTotal ?? 0),
     unpaidIssuedBalanceHkd: Number(salesAgg?.unpaidIssuedTotal ?? 0),

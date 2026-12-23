@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import {
+  formatHktBusinessDate,
   getAppSettings,
   getDiscountPresets,
   getEffectivePermissionsForLevel,
   getErunMaintConfig,
   listBosMasterLookups,
   resolveActiveStoreContext,
+  resolveOpeningFloatForDate,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
 
@@ -18,12 +20,13 @@ export async function GET() {
   const roleLevel = session.roleLevel;
   const storeContext = await resolveActiveStoreContext();
   const targetShopId = session.shopId || storeContext.shopId;
-  const [erunCfg, lookups, rawSettings, discountPresets, effectivePermissions] = await Promise.all([
+  const [erunCfg, lookups, rawSettings, discountPresets, effectivePermissions, openingFloat] = await Promise.all([
     getErunMaintConfig(),
     listBosMasterLookups(),
     getAppSettings(targetShopId),
     getDiscountPresets(),
     getEffectivePermissionsForLevel(roleLevel),
+    resolveOpeningFloatForDate(targetShopId, formatHktBusinessDate()),
   ]);
   const { erun_coupons: _redactedCoupons, google_contacts: _redactedGc, ...settings } = rawSettings;
   const rawFx = (settings.fx_rates ?? {}) as { RMB?: unknown; USD?: unknown; updatedAtIso?: unknown };
@@ -49,6 +52,7 @@ export async function GET() {
     storeContext,
     printerConfig: settings.printers ?? null,
     fxRates,
+    openingFloat,
     settings,
     discountPresets,
     effectivePermissions,

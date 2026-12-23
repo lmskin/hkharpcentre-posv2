@@ -1,5 +1,10 @@
 import type mysql from "mysql2/promise";
-import { requireSharedDb, resolveActiveStoreContext } from "./queries";
+import {
+  requireSharedDb,
+  resolveActiveStoreContext,
+  resolveBankInCashForDate,
+  resolveOpeningFloatForDate,
+} from "./queries";
 import { formatHktBusinessDate, formatLegacyByBill } from "./transactions";
 
 type SqlRow = mysql.RowDataPacket;
@@ -2191,6 +2196,9 @@ const SIMPLE_DAY_END_TENDER_SLOTS: ReadonlyArray<{ code: string; label: string; 
   { code: "POINTS", label: "積分" },
 ];
 
+const EFF_PMT_DATE_SQL =
+  "(CASE WHEN bp.client_idempotency_key IS NOT NULL THEN bp.business_date ELSE DATE_FORMAT(bp.paid_at, '%Y-%m-%d') END)";
+
 async function buildScopeReport(params: {
   businessDate: string;
   shopId: number;
@@ -2216,7 +2224,8 @@ async function buildScopeReport(params: {
     [cancelledLineRows],
     [dlyAdjRows],
     [dlyDocRows],
-    [floatRows],
+    resolvedFloat,
+    bankInCashHkd,
     [batchRows],
   ] = await Promise.all([
     // 1. Fulfilled sales bills on businessDate
@@ -2289,7 +2298,7 @@ async function buildScopeReport(params: {
        GROUP BY item_name`,
       [...baseArgs, businessDate],
     ),
-    // 5. Payments collected today (paid_at date = businessDate) on sales/deposit bills
+    // 5. Payments collected today (effective payment business date = businessDate) on sales/deposit bills
     pool.query<SqlRow[]>(
       `SELECT
          bp.tender_code,
@@ -2301,7 +2310,7 @@ async function buildScopeReport(params: {
        WHERE b.shop_id = ?${termFilter}
          AND ${COMPLETED_SALES_SQL}
          AND bp.voided = 0
-         AND DATE_FORMAT(bp.paid_at, '%Y-%m-%d') = ?
+         AND ${EFF_PMT_DATE_SQL} = ?
        GROUP BY bp.tender_code`,
       [businessDate, ...baseArgs, businessDate],
     ),
@@ -2315,7 +2324,7 @@ async function buildScopeReport(params: {
          AND ${COMPLETED_SALES_SQL}
          AND ${EFF_FULFILLED_SQL} = ?
          AND bp.voided = 0
-         AND DATE_FORMAT(bp.paid_at, '%Y-%m-%d') < ?`,
+         AND ${EFF_PMT_DATE_SQL} < ?`,
       [...baseArgs, businessDate, businessDate],
     ),
     // 7. New deposit orders created on businessDate
@@ -2330,7 +2339,7 @@ async function buildScopeReport(params: {
        LEFT JOIN (
          SELECT bp.bill_id, SUM(bp.amount) AS paid_to_date
          FROM bill_payments bp
-         WHERE bp.voided = 0 AND DATE_FORMAT(bp.paid_at, '%Y-%m-%d') <= ?
+         WHERE bp.voided = 0 AND ${EFF_PMT_DATE_SQL} <= ?
          GROUP BY bp.bill_id
        ) pmt ON pmt.bill_id = b.id
        WHERE b.shop_id = ?${termFilter}
@@ -2351,7 +2360,7 @@ async function buildScopeReport(params: {
        LEFT JOIN (
          SELECT bp.bill_id, SUM(bp.amount) AS paid_to_date
          FROM bill_payments bp
-         WHERE bp.voided = 0 AND DATE_FORMAT(bp.paid_at, '%Y-%m-%d') <= ?
+         WHERE bp.voided = 0 AND ${EFF_PMT_DATE_SQL} <= ?
          GROUP BY bp.bill_id
        ) pmt ON pmt.bill_id = b.id
        WHERE b.shop_id = ?${termFilter}
@@ -2403,11 +2412,10 @@ async function buildScopeReport(params: {
          AND COALESCE(d.delivered_date, DATE_FORMAT(d.scheduled_date, '%Y-%m-%d'), b.business_date) = ?`,
       [...baseArgs, businessDate],
     ),
-    // 13. Opening float
-    pool.query<SqlRow[]>(
-      "SELECT setting_value FROM app_settings WHERE shop_id = ? AND setting_key = ? LIMIT 1",
-      [shopId, `opening_float_${businessDate}`],
-    ),
+    // 13. Opening float (carried forward from prior day closing drawer cash if not explicitly set today)
+    resolveOpeningFloatForDate(shopId, businessDate),
+    // 13b. Day-end bank-in cash (入銀行 Cash)
+    resolveBankInCashForDate(shopId, businessDate),
     // 14. Day-end batch (for counted variance if closed)
     pool.query<SqlRow[]>(
       `SELECT id, collected_payments_total, closed
@@ -2418,12 +2426,7 @@ async function buildScopeReport(params: {
     ),
   ]);
 
-  const rawFloatVal = floatRows[0]?.setting_value;
-  const parsedFloatObj =
-    typeof rawFloatVal === "string"
-      ? (JSON.parse(rawFloatVal) as { amountHkd?: number } | null)
-      : (rawFloatVal as { amountHkd?: number } | null);
-  const openingFloatHkd = round2(num(parsedFloatObj?.amountHkd));
+  const openingFloatHkd = round2(resolvedFloat.amountHkd);
 
   const totalSalesBillCount = fulfilledBills.length;
   let grossSalesHkd = 0;
@@ -2549,16 +2552,22 @@ async function buildScopeReport(params: {
   const totalDrawerCountHkd = round2(openingFloatHkd + totalCollectedHkd);
   const nonCashHkd = round2(totalCollectedHkd - cashIncomeHkd);
   let varianceHkd = 0;
+  let cashVarianceHkd = 0;
   const batch = batchRows[0];
   if (batch?.closed) {
     const [tcRows] = await pool.query<SqlRow[]>(
-      "SELECT COALESCE(SUM(variance_amount), 0) AS var_sum FROM day_end_tender_counts WHERE batch_id = ?",
+      `SELECT
+         COALESCE(SUM(variance_amount), 0) AS var_sum,
+         COALESCE(SUM(CASE WHEN tender_code = 'CASH' THEN variance_amount ELSE 0 END), 0) AS cash_var_sum
+       FROM day_end_tender_counts
+       WHERE batch_id = ?`,
       [num(batch.id)],
     );
     varianceHkd = round2(num(tcRows[0]?.var_sum));
+    cashVarianceHkd = round2(num(tcRows[0]?.cash_var_sum));
   }
   const countedTotalDrawer = round2(totalDrawerCountHkd + varianceHkd);
-  const nextFloatHkd = round2(drawerCashHkd + varianceHkd);
+  const nextFloatHkd = round2(drawerCashHkd + cashVarianceHkd - bankInCashHkd);
 
   // Order stats
   const no = newOrderRows[0];
@@ -2653,7 +2662,7 @@ async function buildScopeReport(params: {
         totalDrawerCountHkd,
         varianceHkd,
         nonCashHkd,
-        bankInCashHkd: 0,
+        bankInCashHkd,
         nextFloatHkd,
         firstCountHkd: countedTotalDrawer,
         secondCountHkd: countedTotalDrawer,

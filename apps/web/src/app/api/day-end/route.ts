@@ -9,6 +9,7 @@ import {
   hasRolePermission,
   requireSharedDb,
   resolveActiveStoreContext,
+  resolveOpeningFloatForDate,
   upsertAppSetting,
 } from "@hkharp/db";
 import { requireAuthenticatedSession } from "@/lib/session";
@@ -17,6 +18,7 @@ const CloseDayEndSchema = z.object({
   action: z.enum(["CLOSE", "SET_FLOAT"]).default("CLOSE"),
   businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   amountHkd: z.number().nonnegative().optional(),
+  bankInCashHkd: z.number().nonnegative().optional(),
   managerPin: z.string().trim().max(16).optional(),
   countedByTender: z
     .array(
@@ -105,7 +107,30 @@ export async function POST(request: Request) {
       countedByTender: parsed.data.countedByTender,
       authorizedByStaffId,
     });
-    return NextResponse.json(res, { status: 201 });
+    const bankInCashHkd = Number(parsed.data.bankInCashHkd ?? 0);
+    if (Number.isFinite(bankInCashHkd) && bankInCashHkd > 0) {
+      await upsertAppSetting(
+        `day_end_bank_in_${parsed.data.businessDate}`,
+        { amountHkd: bankInCashHkd, staffId: auth.session.staffId, updatedAtIso: new Date().toISOString() },
+        shopId,
+      );
+      await db.insert(auditLogs).values({
+        shopId,
+        staffId: auth.session.staffId,
+        action: "SET_DAY_END_BANK_IN",
+        entityType: "app_settings",
+        entityId: `day_end_bank_in_${parsed.data.businessDate}`,
+        details: { businessDate: parsed.data.businessDate, bankInCashHkd },
+      });
+    }
+    const nextDateObj = new Date(`${parsed.data.businessDate}T00:00:00Z`);
+    nextDateObj.setUTCDate(nextDateObj.getUTCDate() + 1);
+    const nextBusinessDate = nextDateObj.toISOString().slice(0, 10);
+    const nextFloat = await resolveOpeningFloatForDate(shopId, nextBusinessDate);
+    return NextResponse.json(
+      { ...res, bankInCashHkd, nextBusinessDate, nextFloatHkd: nextFloat.amountHkd },
+      { status: 201 },
+    );
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "日結失敗" }, { status: 422 });
   }

@@ -8,6 +8,16 @@ import { LegacyDayEndPackView } from "@/components/reports/LegacyDayEndPackView"
 interface DayEndPreview {
   businessDate: string;
   openingFloatHkd?: number;
+  openingFloatInfo?: {
+    amountHkd: number;
+    carriedForward: boolean;
+    anchorDate: string | null;
+    anchorAmountHkd: number;
+    carriedNetCashHkd: number;
+    carriedVarianceHkd: number;
+    carriedBankInCashHkd: number;
+  };
+  bankInCashHkd?: number;
   billCount: number;
   issuedSalesTotalHkd: number;
   unpaidIssuedBalanceHkd: number;
@@ -23,6 +33,7 @@ export default function DayEndBackOfficePage() {
   const [date, setDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date()));
   const [preview, setPreview] = useState<DayEndPreview | null>(null);
   const [counted, setCounted] = useState<Record<string, string>>({});
+  const [bankInCashInput, setBankInCashInput] = useState("0");
   const [managerPin, setManagerPin] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,7 +58,9 @@ export default function DayEndBackOfficePage() {
     const res = await fetch(`/api/day-end?date=${encodeURIComponent(value)}`);
     const data = (await res.json()) as DayEndPreview & { error?: string };
     if (!res.ok) { setMessage(data.error ?? "未能讀取日結資料"); return; }
-    setPreview(data); setMessage("");
+    setPreview(data);
+    setBankInCashInput(String(data.bankInCashHkd ?? 0));
+    setMessage("");
   }
 
   useEffect(() => { setCounted({}); void loadPreview(date); }, [date]);
@@ -72,6 +85,8 @@ export default function DayEndBackOfficePage() {
   const expectedCash = cashOpen + cashSales;
   const countedCash = counted.CASH === undefined || counted.CASH === "" ? expectedCash : Number(counted.CASH) + cashOpen;
   const cashDiscrepancy = Number((countedCash - expectedCash).toFixed(2));
+  const bankInCashNum = Math.max(0, Number(bankInCashInput) || 0);
+  const nextCashOpen = Number((countedCash - bankInCashNum).toFixed(2));
 
   async function closeShift() {
     if (!preview || closedBatch) return;
@@ -83,6 +98,7 @@ export default function DayEndBackOfficePage() {
         body: JSON.stringify({
           action: "CLOSE",
           businessDate: date,
+          bankInCashHkd: bankInCashNum,
           managerPin: managerPin.trim() || undefined,
           countedByTender: preview.collectedByTender.map((row) => ({
             tenderCode: row.tenderCode,
@@ -90,11 +106,13 @@ export default function DayEndBackOfficePage() {
           })),
         }),
       });
-      const data = (await res.json()) as { ok?: boolean; batchNo?: number; error?: string };
+      const data = (await res.json()) as { ok?: boolean; batchNo?: number; nextFloatHkd?: number; error?: string };
       if (!res.ok) throw new Error(data.error ?? "日結失敗（需要 L4+ 權限）");
       setConfirmClose(false);
       setManagerPin("");
-      setMessage(`批次 #${data.batchNo} 已完成，${date} 單據已封存`);
+      setMessage(
+        `批次 #${data.batchNo} 已完成，${date} 單據已封存${typeof data.nextFloatHkd === "number" ? `（下更銀頭承轉：${formatHkd(data.nextFloatHkd)}）` : ""}`,
+      );
       if (dePrintShopBills) setShowDayEndReports(true);
       await loadPreview(date);
     } catch (error) {
@@ -147,17 +165,46 @@ export default function DayEndBackOfficePage() {
       {preview ? (
         <>
           <div className="grid grid-cols-4 gap-px border-b border-[#aca899] bg-[#aca899]">
-            <div className="bg-white p-3"><div className="text-[11px]">開櫃銀頭</div><div className="mt-1 font-mono text-[20px]">{formatHkd(preview.openingFloatHkd ?? 0)}</div></div>
+            <div className="bg-white p-3">
+              <div className="flex items-center justify-between text-[11px]">
+                <span>開櫃銀頭</span>
+                {preview.openingFloatInfo?.carriedForward && preview.openingFloatInfo.anchorDate ? (
+                  <span className="rounded bg-[#e8f0fe] px-1 text-[10px] text-[#0a246a]">
+                    承前結餘 ({preview.openingFloatInfo.anchorDate})
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-1 font-mono text-[20px]">{formatHkd(preview.openingFloatHkd ?? 0)}</div>
+            </div>
             <div className="bg-white p-3"><div className="text-[11px]">已開單據 ({preview.billCount})</div><div className="mt-1 font-mono text-[20px]">{formatHkd(preview.issuedSalesTotalHkd)}</div></div>
             <div className="bg-white p-3"><div className="text-[11px]">未收發票餘額</div><div className="mt-1 font-mono text-[20px] text-[#9c6500]">{formatHkd(preview.unpaidIssuedBalanceHkd)}</div></div>
             <div className="bg-white p-3"><div className="text-[11px]">已收款項</div><div className="mt-1 font-mono text-[20px] text-[#0a7a2f]">{formatHkd(expectedTotal)}</div></div>
           </div>
-          <div className="grid grid-cols-5 gap-px border-b border-[#aca899] bg-[#aca899] text-[11px]">
-            <div className="bg-[#f8f9fb] px-3 py-1.5"><span>銀頭 Cash Open：</span><span className="font-mono font-bold">{formatHkd(cashOpen)}</span></div>
-            <div className="bg-[#f8f9fb] px-3 py-1.5"><span>現金銷售 Cash Sales：</span><span className="font-mono font-bold">{formatHkd(cashSales)}</span></div>
-            <div className="bg-[#f8f9fb] px-3 py-1.5"><span>機數 Expected Cash：</span><span className="font-mono font-bold">{formatHkd(expectedCash)}</span></div>
-            <div className="bg-[#f8f9fb] px-3 py-1.5"><span>實點金額 Counted：</span><span className="font-mono font-bold">{formatHkd(countedCash)}</span></div>
-            <div className="bg-[#f8f9fb] px-3 py-1.5"><span>誤差 Discrepancy：</span><span className={`font-mono font-bold ${cashDiscrepancy === 0 ? "text-[#0a7a2f]" : "text-[#c00000]"}`}>{formatHkd(cashDiscrepancy)}</span></div>
+          <div className="grid grid-cols-6 gap-px border-b border-[#aca899] bg-[#aca899] text-[11px]">
+            <div className="bg-[#f8f9fb] px-2.5 py-1.5"><span>銀頭 Cash Open：</span><span className="font-mono font-bold">{formatHkd(cashOpen)}</span></div>
+            <div className="bg-[#f8f9fb] px-2.5 py-1.5"><span>現金銷售 Cash Sales：</span><span className="font-mono font-bold">{formatHkd(cashSales)}</span></div>
+            <div className="bg-[#f8f9fb] px-2.5 py-1.5"><span>機數 Expected Cash：</span><span className="font-mono font-bold">{formatHkd(expectedCash)}</span></div>
+            <div className="bg-[#f8f9fb] px-2.5 py-1.5"><span>實點金額 Counted：</span><span className="font-mono font-bold">{formatHkd(countedCash)}</span></div>
+            <div className="flex items-center gap-1 bg-[#f8f9fb] px-2.5 py-1">
+              <span>入銀行 Cash：</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={Boolean(closedBatch)}
+                aria-label="入銀行 Cash"
+                value={bankInCashInput}
+                onChange={(e) => setBankInCashInput(e.target.value)}
+                className="w-20 border border-[#7f9db9] bg-white px-1 py-0.5 text-right font-mono disabled:bg-[#e8e8e8] print:border-0 print:bg-transparent"
+              />
+            </div>
+            <div className="bg-[#f8f9fb] px-2.5 py-1.5">
+              <span>下更銀頭：</span>
+              <span className="font-mono font-bold text-[#0a246a]">{formatHkd(nextCashOpen)}</span>
+              {cashDiscrepancy !== 0 ? (
+                <span className="ml-1 font-mono text-[#c00000]">(差 {formatHkd(cashDiscrepancy)})</span>
+              ) : null}
+            </div>
           </div>
         </>
       ) : null}
@@ -177,7 +224,7 @@ export default function DayEndBackOfficePage() {
         <span className="font-mono">收銀員簽署 : ____________________　　店主管核實 : ____________________</span>
       </div>
       </div>
-      {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><form onSubmit={(e) => { e.preventDefault(); if (!busy) void closeShift(); }} className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">系統訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]">應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="submit" disabled={busy} className={button}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></form></div> : null}
+      {confirmClose ? <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20" role="alertdialog" aria-modal="true"><form onSubmit={(e) => { e.preventDefault(); if (!busy) void closeShift(); }} className="w-[450px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl"><div className="text-[13px] font-bold text-[#2e7ec2]">系統訊息 - 056</div><div className="mt-2 text-[13px]">確定完成 {date} 日結？完成後當日單據將會封存。</div><div className="mt-2 bg-white p-2 font-mono text-[12px]"><div>應收 {formatHkd(expectedTotal)} · 實點 {formatHkd(countedTotal)} · 差額 {formatHkd(countedTotal - expectedTotal)}</div><div className="mt-1 text-[#0a246a]">入銀行 Cash {formatHkd(bankInCashNum)} · 下更銀頭 {formatHkd(nextCashOpen)}</div></div><label className="mt-3 block text-[12px]">經理覆核密碼 (6位 PIN，非 L4+ 時填寫)<input name="managerPin" autoComplete="one-time-code" type="password" inputMode="numeric" maxLength={6} value={managerPin} onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ""))} placeholder="L4+ 免填" className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono" /></label><div className="mt-4 flex justify-end gap-2"><button type="submit" disabled={busy} className={button}>{busy ? "處理中…" : "確定日結"}</button><button type="button" autoFocus className={`${button} bg-[#e1dfff]`} onClick={() => setConfirmClose(false)}>離開</button></div></form></div> : null}
       {showDayEndReports ? (
         <div
           className="fixed inset-0 z-[80] flex flex-col bg-black/25 p-3 print:static print:bg-white print:p-0"

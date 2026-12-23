@@ -1,5 +1,10 @@
 import type mysql from "mysql2/promise";
-import { requireSharedDb, resolveActiveStoreContext } from "./queries";
+import {
+  requireSharedDb,
+  resolveActiveStoreContext,
+  resolveOpeningFloatForDate,
+  resolveOpeningFloatsForDates,
+} from "./queries";
 import { formatHktBusinessDate } from "./transactions";
 
 type SqlRow = mysql.RowDataPacket;
@@ -129,7 +134,7 @@ export interface HourlyReportRow {
 /** Legacy fmdhsales / dhsales 24-hour + 4 business-period + tender + void breakdown report. */
 export async function getHourlySalesReport(businessDate: string, shopId: number) {
   const { pool } = requireSharedDb();
-  const [billRows, pmtRows, voidRows, voidLineRows, floatRows] = await Promise.all([
+  const [billRows, pmtRows, voidRows, voidLineRows, resolvedFloat] = await Promise.all([
     pool.query<SqlRow[]>(
       `SELECT
         HOUR(b.issued_at) AS hr,
@@ -183,18 +188,10 @@ export async function getHourlySalesReport(businessDate: string, shopId: number)
         AND (b.status = 'cancelled' OR bl.cancelled = 1)`,
       [shopId, businessDate],
     ),
-    pool.query<SqlRow[]>(
-      `SELECT setting_value FROM app_settings WHERE shop_id = ? AND setting_key = ? LIMIT 1`,
-      [shopId, `opening_float_${businessDate}`],
-    ),
+    resolveOpeningFloatForDate(shopId, businessDate),
   ]);
 
-  const rawFloatVal = floatRows[0][0]?.setting_value;
-  const parsedFloatObj =
-    typeof rawFloatVal === "string"
-      ? (JSON.parse(rawFloatVal) as { amountHkd?: number } | null)
-      : (rawFloatVal as { amountHkd?: number } | null);
-  const openingFloatHkd = round2(num(parsedFloatObj?.amountHkd));
+  const openingFloatHkd = round2(resolvedFloat.amountHkd);
 
   const byHour = new Map<number, SqlRow>();
   for (const r of billRows[0]) byHour.set(num(r.hr), r);
@@ -336,8 +333,7 @@ export async function getShiftDayEndReport(params: {
 
   if (datesToEnrich.length > 0) {
     const placeholders = datesToEnrich.map(() => "?").join(",");
-    const floatKeys = datesToEnrich.map((d) => `opening_float_${d}`);
-    const [[billAggRows], [floatRows]] = await Promise.all([
+    const [[billAggRows], resolvedFloats] = await Promise.all([
       pool.query<SqlRow[]>(
         `SELECT
           b.business_date,
@@ -352,13 +348,7 @@ export async function getShiftDayEndReport(params: {
         GROUP BY b.business_date`,
         [params.shopId, ...datesToEnrich],
       ),
-      pool.query<SqlRow[]>(
-        `SELECT setting_key, setting_value
-        FROM app_settings
-        WHERE shop_id = ?
-          AND setting_key IN (${placeholders})`,
-        [params.shopId, ...floatKeys],
-      ),
+      resolveOpeningFloatsForDates(params.shopId, datesToEnrich),
     ]);
 
     for (const r of billAggRows) {
@@ -369,10 +359,8 @@ export async function getShiftDayEndReport(params: {
         payoutHkd: round2(num(r.payout_total)),
       });
     }
-    for (const r of floatRows) {
-      const key = str(r.setting_key).replace("opening_float_", "");
-      const rawVal = typeof r.setting_value === "string" ? JSON.parse(r.setting_value) : r.setting_value;
-      floatByDate.set(key, round2(num((rawVal as { amountHkd?: number } | null)?.amountHkd)));
+    for (const [dKey, info] of resolvedFloats.entries()) {
+      floatByDate.set(dKey, round2(info.amountHkd));
     }
   }
 

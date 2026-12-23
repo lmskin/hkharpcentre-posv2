@@ -5,7 +5,13 @@ import { promisify } from "node:util";
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { BridgeEventSchema } from "@hkharp/contracts";
 import type { Connection } from "mysql2/promise";
-import { captureDbSnapshot, openE2eMysqlConnection, restoreDbSnapshot, type DbSnapshot } from "./helpers/cleanup";
+import {
+  captureDbSnapshot,
+  openE2eMysqlConnection,
+  restoreDbSnapshot,
+  temporarilyUnsealTodayForE2e,
+  type DbSnapshot,
+} from "./helpers/cleanup";
 import { loadRootDotEnv } from "./helpers/env";
 
 const execFileAsync = promisify(execFile);
@@ -57,6 +63,7 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
   test.beforeAll(async () => {
     conn = await openE2eMysqlConnection();
     snapshot = await captureDbSnapshot(conn);
+    await temporarilyUnsealTodayForE2e(conn, snapshot);
     await fetch(`${BRIDGE_URL}/test/reset`, { method: "POST" });
   });
 
@@ -580,11 +587,12 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     const opsJson = (await opsRes.json()) as { salesByTender: Array<{ tenderCode: string; totalHkd: number }> };
     expect(opsJson.salesByTender.find((t) => t.tenderCode === "CASH")?.totalHkd).toBe(120);
 
-    // Close Day-End batch
+    // Close Day-End batch (with $20 Bank-In Cash -> Next Cash Open = 1500 + 120 - 20 = 1600)
     const closeRes = await request.post("/api/day-end", {
       data: {
         action: "CLOSE",
         businessDate: testDate,
+        bankInCashHkd: 20,
         countedByTender: [
           { tenderCode: "CASH", countedAmountHkd: 120 },
           { tenderCode: "BANK_XFER", countedAmountHkd: 100 },
@@ -592,6 +600,70 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
       },
     });
     expect(closeRes.status()).toBe(201);
+    const closeBody = (await closeRes.json()) as { nextFloatHkd?: number; bankInCashHkd?: number };
+    expect(closeBody.bankInCashHkd).toBe(20);
+    expect(closeBody.nextFloatHkd).toBe(1600);
+
+    // Cash Open carries forward automatically to the next day (2100-01-01) without resetting
+    const nextDay = "2100-01-01";
+    const nextPreviewRes = await request.get(`/api/day-end?date=${nextDay}`);
+    expect(nextPreviewRes.status()).toBe(200);
+    const nextPreview = (await nextPreviewRes.json()) as {
+      openingFloatHkd: number;
+      openingFloatInfo?: { carriedForward: boolean; anchorDate: string | null };
+    };
+    expect(nextPreview.openingFloatHkd).toBe(1600);
+    expect(nextPreview.openingFloatInfo?.carriedForward).toBe(true);
+    expect(nextPreview.openingFloatInfo?.anchorDate).toBe(testDate);
+
+    const nextHourlyRes = await request.get(`/api/reports/hourly?date=${nextDay}`);
+    expect(((await nextHourlyRes.json()) as { openingFloatHkd: number }).openingFloatHkd).toBe(1600);
+
+    const prevPackRes = await request.get(`/api/reports/day-end-pack?date=${testDate}`);
+    const prevPack = (await prevPackRes.json()) as {
+      m1s: { fullDayEnd: { cashDrawer: { bankInCashHkd: number; nextFloatHkd: number } } };
+    };
+    expect(prevPack.m1s.fullDayEnd.cashDrawer.bankInCashHkd).toBe(20);
+    expect(prevPack.m1s.fullDayEnd.cashDrawer.nextFloatHkd).toBe(1600);
+
+    const nextPackRes = await request.get(`/api/reports/day-end-pack?date=${nextDay}`);
+    const nextPack = (await nextPackRes.json()) as {
+      m1s: { fullDayEnd: { cashDrawer: { openingFloatHkd: number } } };
+    };
+    expect(nextPack.m1s.fullDayEnd.cashDrawer.openingFloatHkd).toBe(1600);
+
+    // Even if 2100-01-01 is NOT closed at day-end, a $75 CASH sale carries forward to 2100-01-02 ($1,675)
+    await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-de-carry-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        businessDateOverride: nextDay,
+        lines: [{ sku: "210810", nameZh: "CD", categoryC1: 0, quantity: 1, unitPriceHkd: 75 }],
+        initialPayments: [{ clientIdempotencyKey: `e2e-de-carry-p-${Date.now()}`, tenderCode: "CASH", amountHkd: 75 }],
+      },
+    });
+    const day2 = "2100-01-02";
+    const day2Res = await request.get(`/api/day-end?date=${day2}`);
+    expect(((await day2Res.json()) as { openingFloatHkd: number }).openingFloatHkd).toBe(1675);
+
+    // Manual override on 2100-01-02 becomes the new anchor for 2100-01-02 and 2100-01-03
+    const overrideRes = await request.post("/api/day-end", {
+      data: { action: "SET_FLOAT", businessDate: day2, amountHkd: 2000 },
+    });
+    expect(overrideRes.status()).toBe(200);
+    const day2After = (await (await request.get(`/api/day-end?date=${day2}`)).json()) as {
+      openingFloatHkd: number;
+      openingFloatInfo?: { carriedForward: boolean; anchorDate: string | null };
+    };
+    expect(day2After.openingFloatHkd).toBe(2000);
+    expect(day2After.openingFloatInfo?.carriedForward).toBe(false);
+    const day3After = (await (await request.get(`/api/day-end?date=2100-01-03`)).json()) as {
+      openingFloatHkd: number;
+      openingFloatInfo?: { carriedForward: boolean; anchorDate: string | null };
+    };
+    expect(day3After.openingFloatHkd).toBe(2000);
+    expect(day3After.openingFloatInfo?.carriedForward).toBe(true);
+    expect(day3After.openingFloatInfo?.anchorDate).toBe(day2);
 
     // Sealed date rejects new bills & voids
     const blockedBill = await request.post("/api/bills", {

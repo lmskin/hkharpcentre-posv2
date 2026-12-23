@@ -456,7 +456,12 @@ export function PosClassicClient({
   const [showDepositManagerNo, setShowDepositManagerNo] = useState<string | null>(null);
   const [showDeliverySetupModal, setShowDeliverySetupModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const [draggedLineId, setDraggedLineId] = useState<string | null>(null);
+  const [draggedLineIds, setDraggedLineIds] = useState<string[]>([]);
+  const draggedLineSet = useMemo(() => new Set(draggedLineIds), [draggedLineIds]);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    lineId: string;
+    position: "before" | "after";
+  } | null>(null);
   const [appliedSplits, setAppliedSplits] = useState<SplitPaymentEntry[]>([]);
   const [promoRules, setPromoRules] = useState<PromotionRule[]>(() => initialPromoRules ?? []);
   const [printerOnOff, setPrinterOnOff] = useState(false);
@@ -494,7 +499,17 @@ export function PosClassicClient({
   const [couponBusy, setCouponBusy] = useState(false);
   const [outboxCount, setOutboxCount] = useState(0);
   const [showFloatModal, setShowFloatModal] = useState(false);
-  const [floatInput, setFloatInput] = useState("2000");
+  const [floatInput, setFloatInput] = useState("0");
+  const [openingFloatInfo, setOpeningFloatInfo] = useState<{
+    amountHkd: number;
+    carriedForward: boolean;
+    anchorDate: string | null;
+    anchorAmountHkd: number;
+    carriedNetCashHkd: number;
+    carriedVarianceHkd: number;
+    carriedBankInCashHkd: number;
+  } | null>(null);
+  const floatDirtyRef = useRef(false);
   const [showFxModal, setShowFxModal] = useState(false);
   const [fxRmbInput, setFxRmbInput] = useState("0.92");
   const [fxUsdInput, setFxUsdInput] = useState("0.1285");
@@ -542,6 +557,15 @@ export function PosClassicClient({
               detailSettings?: { printOnComplete?: boolean };
             } | null;
             fxRates?: { RMB?: number; USD?: number };
+            openingFloat?: {
+              amountHkd: number;
+              carriedForward: boolean;
+              anchorDate: string | null;
+              anchorAmountHkd: number;
+              carriedNetCashHkd: number;
+              carriedVarianceHkd: number;
+              carriedBankInCashHkd: number;
+            };
             discountPresets?: DiscountPresetItem[];
             storeContext?: { octopusEnabled?: boolean; integratedPaxEdcEnabled?: boolean };
             settings?: Record<string, Record<string, unknown>> & { shop_profile?: { displayName?: string } };
@@ -587,10 +611,17 @@ export function PosClassicClient({
           }
           const customName = data.settings?.shop_profile?.displayName?.trim();
           if (customName) setShopDisplayName(customName);
-          const todayKey = `opening_float_${getTodayHkt()}`;
-          const savedFloat = (data.settings?.[todayKey] as { amountHkd?: unknown } | undefined)?.amountHkd;
-          if (typeof savedFloat === "number" && Number.isFinite(savedFloat)) {
-            setFloatInput(String(savedFloat));
+          if (data.openingFloat && typeof data.openingFloat.amountHkd === "number" && Number.isFinite(data.openingFloat.amountHkd)) {
+            setOpeningFloatInfo(data.openingFloat);
+            if (!floatDirtyRef.current) {
+              setFloatInput(String(data.openingFloat.amountHkd));
+            }
+          } else {
+            const todayKey = `opening_float_${getTodayHkt()}`;
+            const savedFloat = (data.settings?.[todayKey] as { amountHkd?: unknown } | undefined)?.amountHkd;
+            if (typeof savedFloat === "number" && Number.isFinite(savedFloat) && !floatDirtyRef.current) {
+              setFloatInput(String(savedFloat));
+            }
           }
         },
       )
@@ -1850,33 +1881,113 @@ export function PosClassicClient({
     selectSingleLine(cart[nextIdx]!.lineId);
   }
 
+  const canMoveSelectedUp = useMemo(
+    () =>
+      selectedLineIds.length > 0 &&
+      cart.some((c, i) => i > 0 && selectedLineSet.has(c.lineId) && !selectedLineSet.has(cart[i - 1]!.lineId)),
+    [cart, selectedLineIds.length, selectedLineSet],
+  );
+
+  const canMoveSelectedDown = useMemo(
+    () =>
+      selectedLineIds.length > 0 &&
+      cart.some(
+        (c, i) =>
+          i < cart.length - 1 && selectedLineSet.has(c.lineId) && !selectedLineSet.has(cart[i + 1]!.lineId),
+      ),
+    [cart, selectedLineIds.length, selectedLineSet],
+  );
+
   function moveCartLineOrder(delta: -1 | 1) {
-    if (!primaryLineId || cart.length < 2) return;
+    if (selectedLineIds.length === 0 || cart.length < 2) return;
+    if (delta < 0 ? !canMoveSelectedUp : !canMoveSelectedDown) return;
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.lineId === primaryLineId);
-      const targetIdx = idx + delta;
-      if (idx < 0 || targetIdx < 0 || targetIdx >= prev.length) return prev;
       const copy = [...prev];
-      const [moved] = copy.splice(idx, 1);
-      copy.splice(targetIdx, 0, moved!);
-      return copy;
+      let moved = false;
+      if (delta < 0) {
+        for (let i = 1; i < copy.length; i++) {
+          if (selectedLineSet.has(copy[i]!.lineId) && !selectedLineSet.has(copy[i - 1]!.lineId)) {
+            const tmp = copy[i - 1]!;
+            copy[i - 1] = copy[i]!;
+            copy[i] = tmp;
+            moved = true;
+          }
+        }
+      } else {
+        for (let i = copy.length - 2; i >= 0; i--) {
+          if (selectedLineSet.has(copy[i]!.lineId) && !selectedLineSet.has(copy[i + 1]!.lineId)) {
+            const tmp = copy[i + 1]!;
+            copy[i + 1] = copy[i]!;
+            copy[i] = tmp;
+            moved = true;
+          }
+        }
+      }
+      return moved ? copy : prev;
     });
-    setStatusMessage(delta < 0 ? "已上移項目次序" : "已下移項目次序");
+    if (selectedLineIds.length > 1) {
+      setStatusMessage(
+        delta < 0
+          ? `已上移 ${selectedLineIds.length} 項貨品次序`
+          : `已下移 ${selectedLineIds.length} 項貨品次序`,
+      );
+    } else {
+      setStatusMessage(delta < 0 ? "已上移項目次序" : "已下移項目次序");
+    }
   }
 
-  function reorderCartByDrop(sourceLineId: string, targetLineId: string) {
-    if (!sourceLineId || !targetLineId || sourceLineId === targetLineId) return;
+  function resolveDropPosition(
+    clientY: number,
+    rect: DOMRect,
+    movingIds: string[],
+    targetIdx: number,
+  ): "before" | "after" {
+    const midY = rect.top + rect.height / 2;
+    if (Math.abs(clientY - midY) <= 1.5 && movingIds.length > 0) {
+      const movingSet = new Set(movingIds);
+      const firstMovedIdx = cart.findIndex((c) => movingSet.has(c.lineId));
+      if (firstMovedIdx >= 0 && firstMovedIdx < targetIdx) {
+        return "after";
+      }
+      return "before";
+    }
+    return clientY < midY ? "before" : "after";
+  }
+
+  function reorderCartByDrop(
+    movingIds: string[],
+    targetLineId: string | null,
+    position: "before" | "after" = "before",
+  ) {
+    if (movingIds.length === 0) return;
+    const movingSet = new Set(movingIds);
+    if (targetLineId && movingSet.has(targetLineId)) return;
+
+    const orderedMovingIds = cart.filter((c) => movingSet.has(c.lineId)).map((c) => c.lineId);
+    if (orderedMovingIds.length === 0) return;
+
     setCart((prev) => {
-      const fromIdx = prev.findIndex((c) => c.lineId === sourceLineId);
-      const toIdx = prev.findIndex((c) => c.lineId === targetLineId);
-      if (fromIdx < 0 || toIdx < 0) return prev;
-      const copy = [...prev];
-      const [moved] = copy.splice(fromIdx, 1);
-      copy.splice(toIdx, 0, moved!);
-      return copy;
+      const movedItems = prev.filter((c) => movingSet.has(c.lineId));
+      if (movedItems.length === 0) return prev;
+      const remaining = prev.filter((c) => !movingSet.has(c.lineId));
+      let insertIdx = remaining.length;
+      if (targetLineId) {
+        const targetIdx = remaining.findIndex((c) => c.lineId === targetLineId);
+        if (targetIdx < 0) return prev;
+        insertIdx = position === "after" ? targetIdx + 1 : targetIdx;
+      }
+      const next = [...remaining];
+      next.splice(insertIdx, 0, ...movedItems);
+      return next;
     });
-    selectSingleLine(sourceLineId);
-    setStatusMessage("已調整項目次序");
+
+    if (orderedMovingIds.length > 1) {
+      setSelectedLineIds(orderedMovingIds);
+      setStatusMessage(`已調整 ${orderedMovingIds.length} 項貨品次序`);
+    } else {
+      selectSingleLine(orderedMovingIds[0]!);
+      setStatusMessage("已調整項目次序");
+    }
   }
 
   function sortCartByCode() {
@@ -2541,6 +2652,38 @@ export function PosClassicClient({
     }
   }
 
+  async function openFloatModal() {
+    floatDirtyRef.current = false;
+    setShowFloatModal(true);
+    try {
+      const today = getTodayHkt();
+      const res = await fetch(`/api/day-end?date=${encodeURIComponent(today)}`);
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        openingFloatHkd?: number;
+        openingFloatInfo?: {
+          amountHkd: number;
+          carriedForward: boolean;
+          anchorDate: string | null;
+          anchorAmountHkd: number;
+          carriedNetCashHkd: number;
+          carriedVarianceHkd: number;
+          carriedBankInCashHkd: number;
+        };
+      };
+      if (d.openingFloatInfo) {
+        setOpeningFloatInfo(d.openingFloatInfo);
+        if (!floatDirtyRef.current) {
+          setFloatInput(String(d.openingFloatInfo.amountHkd));
+        }
+      } else if (typeof d.openingFloatHkd === "number" && Number.isFinite(d.openingFloatHkd) && !floatDirtyRef.current) {
+        setFloatInput(String(d.openingFloatHkd));
+      }
+    } catch {
+      // keep existing value when offline
+    }
+  }
+
   async function saveOpeningFloat() {
     const amountHkd = Number(floatInput);
     if (!Number.isFinite(amountHkd) || amountHkd < 0) return;
@@ -2552,6 +2695,16 @@ export function PosClassicClient({
         body: JSON.stringify({ action: "SET_FLOAT", businessDate: today, amountHkd }),
       });
       if (res.ok) {
+        setOpeningFloatInfo({
+          amountHkd,
+          carriedForward: false,
+          anchorDate: today,
+          anchorAmountHkd: amountHkd,
+          carriedNetCashHkd: 0,
+          carriedVarianceHkd: 0,
+          carriedBankInCashHkd: 0,
+        });
+        floatDirtyRef.current = false;
         setShowFloatModal(false);
         setStatusMessage(`今日銀頭已設定為 ${formatHkd(amountHkd)}`);
       } else {
@@ -3415,7 +3568,7 @@ export function PosClassicClient({
           <button
             type="button"
             className={`${panelBtn} flex items-center gap-1`}
-            onClick={() => setShowFloatModal(true)}
+            onClick={() => void openFloatModal()}
           >
             <LegacyIcon name="cashier" className="h-4 w-4 shrink-0" />
             <span>銀頭</span>
@@ -4072,7 +4225,7 @@ export function PosClassicClient({
                   </button>
                   <button
                     type="button"
-                    disabled={!selectedLine || cart.findIndex((c) => c.lineId === primaryLineId) <= 0}
+                    disabled={!canMoveSelectedUp}
                     onClick={() => moveCartLineOrder(-1)}
                     className="border border-[#aca899] bg-[#f0f0f0] px-1.5 py-1 text-[11px] hover:bg-white disabled:opacity-40"
                     title="上移項目 (Alt+↑)"
@@ -4081,10 +4234,7 @@ export function PosClassicClient({
                   </button>
                   <button
                     type="button"
-                    disabled={
-                      !selectedLine ||
-                      cart.findIndex((c) => c.lineId === primaryLineId) >= cart.length - 1
-                    }
+                    disabled={!canMoveSelectedDown}
                     onClick={() => moveCartLineOrder(1)}
                     className="border border-[#aca899] bg-[#f0f0f0] px-1.5 py-1 text-[11px] hover:bg-white disabled:opacity-40"
                     title="下移項目 (Alt+↓)"
@@ -4195,7 +4345,7 @@ export function PosClassicClient({
                     data-testid="multi-select-bar"
                     className="flex flex-wrap items-center justify-between gap-2 border-b border-[#316ac5] bg-[#dbeafe] px-2 py-1 text-[11px] text-[#0a246a]"
                   >
-                    <span className="font-bold">已選取 {selectedLineIds.length} 項（Ctrl+Click / Shift+Click）</span>
+                    <span className="font-bold">已選取 {selectedLineIds.length} 項（可拖曳調整位置 / Ctrl+Click / Shift+Click）</span>
                     <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
@@ -4236,7 +4386,35 @@ export function PosClassicClient({
                 ) : null}
 
                 {/* item grid — 條碼 | 貨品 | 顏色 | 尺碼 | 數量 | 單價 | % | 價錢 */}
-                <div className="min-h-0 flex-1 overflow-auto bg-[#dfe7f0]">
+                <div
+                  className="min-h-0 flex-1 overflow-auto bg-[#dfe7f0]"
+                  onDragOver={(e) => {
+                    if (draggedLineIds.length === 0) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (e.clientY - rect.top < 48) {
+                      e.currentTarget.scrollTop -= 14;
+                    } else if (rect.bottom - e.clientY < 36) {
+                      e.currentTarget.scrollTop += 14;
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const rawIds = e.dataTransfer.getData("text/plain");
+                    const movingIds =
+                      draggedLineIds.length > 0
+                        ? draggedLineIds
+                        : rawIds
+                          ? rawIds.split(",").filter(Boolean)
+                          : [];
+                    if (movingIds.length > 0) {
+                      reorderCartByDrop(movingIds, null, "after");
+                    }
+                    setDraggedLineIds([]);
+                    setDragOverTarget(null);
+                  }}
+                >
                   <table className="w-full border-collapse text-[12px]">
                     <thead className="sticky top-0">
                       <tr className="bg-[#e8eef5] text-left text-black">
@@ -4254,17 +4432,90 @@ export function PosClassicClient({
                       {cart.map((line, idx) => {
                         const net = totals.lines[idx]?.netHkd ?? 0;
                         const active = selectedLineSet.has(line.lineId);
+                        const isDragged = draggedLineSet.has(line.lineId);
+                        const isDropBefore =
+                          dragOverTarget?.lineId === line.lineId && dragOverTarget.position === "before";
+                        const isDropAfter =
+                          dragOverTarget?.lineId === line.lineId && dragOverTarget.position === "after";
                         return (
                           <tr
                             key={line.lineId}
                             data-line-id={line.lineId}
                             data-selected={active ? "true" : "false"}
                             draggable
-                            onDragStart={() => setDraggedLineId(line.lineId)}
-                            onDragOver={(e) => e.preventDefault()}
-                            onDrop={() => {
-                              if (draggedLineId) reorderCartByDrop(draggedLineId, line.lineId);
-                              setDraggedLineId(null);
+                            onDragStart={(e) => {
+                              const movingIds = selectedLineSet.has(line.lineId)
+                                ? cart.filter((c) => selectedLineSet.has(c.lineId)).map((c) => c.lineId)
+                                : [line.lineId];
+                              setDraggedLineIds(movingIds);
+                              setDragOverTarget(null);
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", movingIds.join(","));
+                              if (movingIds.length > 1) {
+                                const ghost = document.createElement("div");
+                                ghost.textContent = `移動已選取 ${movingIds.length} 項貨品`;
+                                ghost.style.position = "fixed";
+                                ghost.style.top = "-9999px";
+                                ghost.style.left = "-9999px";
+                                ghost.style.padding = "6px 12px";
+                                ghost.style.background = "#1d4ed8";
+                                ghost.style.color = "#ffffff";
+                                ghost.style.fontSize = "12px";
+                                ghost.style.fontWeight = "700";
+                                ghost.style.borderRadius = "4px";
+                                ghost.style.boxShadow = "0 4px 12px rgba(0,0,0,0.28)";
+                                ghost.style.whiteSpace = "nowrap";
+                                ghost.style.pointerEvents = "none";
+                                document.body.appendChild(ghost);
+                                e.dataTransfer.setDragImage(ghost, 16, 16);
+                                window.requestAnimationFrame(() => ghost.remove());
+                              }
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = "move";
+                              if (draggedLineSet.has(line.lineId)) {
+                                if (dragOverTarget) setDragOverTarget(null);
+                                return;
+                              }
+                              const pos = resolveDropPosition(
+                                e.clientY,
+                                e.currentTarget.getBoundingClientRect(),
+                                draggedLineIds,
+                                idx,
+                              );
+                              if (dragOverTarget?.lineId !== line.lineId || dragOverTarget.position !== pos) {
+                                setDragOverTarget({ lineId: line.lineId, position: pos });
+                              }
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rawIds = e.dataTransfer.getData("text/plain");
+                              const movingIds =
+                                draggedLineIds.length > 0
+                                  ? draggedLineIds
+                                  : rawIds
+                                    ? rawIds.split(",").filter(Boolean)
+                                    : [];
+                              if (movingIds.length > 0) {
+                                const pos =
+                                  dragOverTarget?.lineId === line.lineId
+                                    ? dragOverTarget.position
+                                    : resolveDropPosition(
+                                        e.clientY,
+                                        e.currentTarget.getBoundingClientRect(),
+                                        movingIds,
+                                        idx,
+                                      );
+                                reorderCartByDrop(movingIds, line.lineId, pos);
+                              }
+                              setDraggedLineIds([]);
+                              setDragOverTarget(null);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedLineIds([]);
+                              setDragOverTarget(null);
                             }}
                             onMouseDown={(e) => {
                               if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault();
@@ -4281,8 +4532,8 @@ export function PosClassicClient({
                                 serialNo: line.serialNo ?? "",
                               })
                             }
-                            title={`點選單行；Ctrl+點選多選；Shift+點選連選；拖曳調整次序；雙擊修改（條碼: ${line.item.sku}）`}
-                            className={`cursor-pointer ${active ? "bg-[#316ac5] text-white" : idx % 2 ? "bg-[#e9eff6]" : "bg-[#dfe7f0]"}`}
+                            title={`點選單行；Ctrl+點選多選；Shift+點選連選；拖曳單項或多項調整次序；雙擊修改（條碼: ${line.item.sku}）`}
+                            className={`cursor-grab active:cursor-grabbing ${active ? "bg-[#316ac5] text-white" : idx % 2 ? "bg-[#e9eff6]" : "bg-[#dfe7f0]"} ${isDragged ? "opacity-50" : ""} ${isDropBefore ? "shadow-[inset_0_3px_0_0_#1d4ed8]" : ""} ${isDropAfter ? "shadow-[inset_0_-3px_0_0_#1d4ed8]" : ""}`}
                           >
                             <td className="px-2 py-1 font-mono" title={`條碼: ${line.item.sku}`}>
                               <div>{line.item.ubc || line.item.sku}</div>
@@ -6131,6 +6382,29 @@ export function PosClassicClient({
             className="w-[360px] border border-[#808080] bg-[#f0f0f0] p-4 shadow-xl text-[12px] text-black"
           >
             <div className="font-bold">本更銀頭 (Cash Open)</div>
+            {openingFloatInfo?.carriedForward && openingFloatInfo.anchorDate ? (
+              <div className="mt-2 border border-[#7f9db9] bg-[#e8f0fe] px-2 py-1.5 text-[11px] leading-4 text-[#0a246a]">
+                <div>
+                  已自動承上日銀櫃結餘（自 {openingFloatInfo.anchorDate} 銀頭{" "}
+                  <span className="font-mono font-bold">{formatHkd(openingFloatInfo.anchorAmountHkd)}</span>
+                  {openingFloatInfo.carriedNetCashHkd !== 0
+                    ? ` ${openingFloatInfo.carriedNetCashHkd >= 0 ? "+" : ""}${formatHkd(openingFloatInfo.carriedNetCashHkd)} 現金收支`
+                    : ""}
+                  {openingFloatInfo.carriedVarianceHkd !== 0
+                    ? ` ${openingFloatInfo.carriedVarianceHkd >= 0 ? "+" : ""}${formatHkd(openingFloatInfo.carriedVarianceHkd)} 補差`
+                    : ""}
+                  {openingFloatInfo.carriedBankInCashHkd > 0
+                    ? ` - ${formatHkd(openingFloatInfo.carriedBankInCashHkd)} 入銀行`
+                    : ""}
+                  ）。
+                </div>
+                <div className="mt-0.5 text-[#334155]">如需調整今日銀頭，可直接修改並按「儲存」。</div>
+              </div>
+            ) : openingFloatInfo?.anchorDate ? (
+              <div className="mt-2 text-[11px] text-[#475569]">
+                今日銀頭已設定；明日將自動承接此銀頭及今日現金淨額。
+              </div>
+            ) : null}
             <label className="mt-3 block">
               本更銀頭 (Cash Open) — HKD
               <input
@@ -6139,7 +6413,10 @@ export function PosClassicClient({
                 step="0.01"
                 autoFocus
                 value={floatInput}
-                onChange={(e) => setFloatInput(e.target.value)}
+                onChange={(e) => {
+                  floatDirtyRef.current = true;
+                  setFloatInput(e.target.value);
+                }}
                 className="mt-1 w-full border border-[#7f9db9] bg-white px-2 py-1 font-mono"
               />
             </label>
