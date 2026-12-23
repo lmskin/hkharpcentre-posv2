@@ -606,6 +606,7 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
       paidAmount: invoiceState.paidAmountHkd.toFixed(4),
       balanceDue: invoiceState.balanceDueHkd.toFixed(4),
       issuedAt: now,
+      updatedAt: now,
       paidAt: !isHeld && invoiceState.paymentStatus === "paid" ? now : null,
       fulfilledBusinessDate,
       pickupDate: null,

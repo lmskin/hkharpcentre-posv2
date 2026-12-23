@@ -71,6 +71,13 @@
       "when": 1798017000000,
       "tag": "0009_normalize_legacy_invoice_no",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1798022500000,
+      "tag": "0010_fix_bills_updated_at_tz",
+      "breakpoints": true
     }
   ]
 }

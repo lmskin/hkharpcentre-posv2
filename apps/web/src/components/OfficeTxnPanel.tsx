@@ -102,11 +102,10 @@ export function OfficeTxnPanel({
   const [message, setMessage] = useState("");
   const [completedNo, setCompletedNo] = useState("");
 
-  // Legacy 報銷 (WRITE_OFF) quick-pick & keypad state
+  // Legacy 報銷 (WRITE_OFF) & 到貨 (GOODS_RECEIPT) quick-pick & keypad state
   const retailMenus = useMemo(() => menus.filter((m) => m.code !== "BBG_92"), [menus]);
   const [activeMenuId, setActiveMenuId] = useState<number | null>(() => retailMenus[0]?.id ?? null);
   const [activeFt, setActiveFt] = useState<number>(() => getMinFtForMenu(retailMenus[0]));
-  const [buttonCatPage, setButtonCatPage] = useState(0);
   const [selectedLineIdx, setSelectedLineIdx] = useState<number | null>(null);
   const [entryBuffer, setEntryBuffer] = useState("");
   const [pendingQty, setPendingQty] = useState(1);
@@ -213,15 +212,14 @@ export function OfficeTxnPanel({
       ? activeQuickMenu.buttons.filter((b) => (b.ft ?? 0) === activeFt)
       : products.slice(0, 25);
     const hasBli = tabButtons.some((b) => typeof b.bli === "number" && b.bli > 0);
-    return Array.from({ length: 25 }, (_, idx) => {
+    const maxBli = hasBli ? Math.max(...tabButtons.map((b) => b.bli ?? 0), 25) : Math.max(tabButtons.length, 25);
+    const slotCount = Math.ceil(maxBli / 5) * 5;
+    return Array.from({ length: slotCount }, (_, idx) => {
       const slot = idx + 1;
       const item = hasBli ? (tabButtons.find((b) => b.bli === slot) ?? null) : (tabButtons[idx] ?? null);
       return { slot, item };
     });
   }, [activeQuickMenu, activeFt, products]);
-
-  const maxCatPage = Math.max(0, Math.ceil(retailMenus.length / 9) - 1);
-  const pagedMenus = retailMenus.slice(buttonCatPage * 9, (buttonCatPage + 1) * 9);
 
   function selectQuickPickMenu(menu: PosMenuGroup) {
     setActiveMenuId(menu.id);
@@ -229,7 +227,8 @@ export function OfficeTxnPanel({
   }
 
   function addProduct(product: PosProduct, qtyOverride?: number) {
-    const addQty = Math.max(0.0001, qtyOverride ?? (docType === "WRITE_OFF" ? pendingQty : 1));
+    const usesLegacySplit = docType === "WRITE_OFF" || docType === "GOODS_RECEIPT";
+    const addQty = Math.max(0.0001, qtyOverride ?? (usesLegacySplit ? pendingQty : 1));
     setCompletedNo("");
     setMessage("");
     const displaySize =
@@ -264,7 +263,7 @@ export function OfficeTxnPanel({
         },
       ];
     });
-    if (docType === "WRITE_OFF") {
+    if (usesLegacySplit) {
       setPendingQty(1);
       setEntryBuffer("");
     }
@@ -393,14 +392,14 @@ export function OfficeTxnPanel({
       setMessage(`已更新 ${lines[selectedLineIdx]!.sku} 數量為 ${n}`);
     } else {
       setPendingQty(n);
-      setMessage(`報銷數量設定為 ${n}（點選下一貨品）`);
+      setMessage(`${type.label}數量設定為 ${n}（點選下一貨品）`);
     }
     setEntryBuffer("");
   }
 
   function overrideWriteOffPrice() {
     if (selectedLineIdx === null || !lines[selectedLineIdx]) {
-      setMessage("請先點選要改價的報銷項目");
+      setMessage(`請先點選要改價的${type.label}項目`);
       return;
     }
     const raw = entryBuffer.trim();
@@ -410,7 +409,7 @@ export function OfficeTxnPanel({
     }
     const nextPrice = Number(raw);
     if (!Number.isFinite(nextPrice) || nextPrice < 0) {
-      setMessage("請輸入有效的報銷單價");
+      setMessage(`請輸入有效的${type.label}單價`);
       return;
     }
     updateLine(selectedLineIdx, { unitPriceHkd: Number(nextPrice.toFixed(2)) });
@@ -434,6 +433,8 @@ export function OfficeTxnPanel({
 
   const isPettyPayout = docType === "PETTY_PAYOUT";
   const isWriteOff = docType === "WRITE_OFF";
+  const isGoodsReceipt = docType === "GOODS_RECEIPT";
+  const usesLegacySplitLayout = isWriteOff || isGoodsReceipt;
   const pettyAmountNum = Number(pettyAmount);
   const total = isPettyPayout
     ? Number.isFinite(pettyAmountNum) && pettyAmountNum > 0
@@ -550,19 +551,19 @@ export function OfficeTxnPanel({
           ))}
         </div>
 
-        {isWriteOff ? (
+        {usesLegacySplitLayout ? (
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Left column: Legacy green 報銷 banner, sage header info, item grid, totals & bottom buttons */}
+            {/* Left column: Legacy green 報銷/到貨 banner, sage header info, item grid, totals & bottom buttons */}
             <div className="flex min-w-0 flex-1 flex-col bg-[#f0f0f0]">
-              {/* Top Barcode + Green 報銷 Banner + Product Search */}
+              {/* Top Barcode + Green Banner + Product Search */}
               <div className="flex items-center gap-1.5 border-b border-[#aca899] bg-[#f0f0f0] p-1 text-[12px] text-black">
                 <AutoSuggestInput
                   theme="legacy"
                   type="text"
-                  aria-label="報銷條碼"
+                  aria-label={`${type.label}條碼`}
                   suggestKind="product"
                   minChars={2}
-                  historyKey="office_writeoff_bc"
+                  historyKey={isGoodsReceipt ? "office_goods_receipt_bc" : "office_writeoff_bc"}
                   value={entryBuffer}
                   onChange={(e) => setEntryBuffer(e.target.value)}
                   onValueSelect={(val) => {
@@ -578,10 +579,10 @@ export function OfficeTxnPanel({
                   className="w-28 border border-[#7f9db9] bg-white px-1.5 py-1 text-[12px]"
                 />
                 <div
-                  data-testid="writeoff-legacy-banner"
+                  data-testid={isGoodsReceipt ? "goods-receipt-legacy-banner" : "writeoff-legacy-banner"}
                   className="flex flex-1 items-center justify-center border border-[#14532d] bg-[#1e6b34] py-1 text-[15px] font-bold tracking-[0.2em] text-white shadow-inner"
                 >
-                  報銷
+                  {type.label}
                 </div>
                 <input
                   type="search"
@@ -603,7 +604,7 @@ export function OfficeTxnPanel({
                 />
               </div>
 
-              {/* Legacy Sage-Green Header Info Panel (image4.png) */}
+              {/* Legacy Sage-Green Header Info Panel */}
               <div className="grid grid-cols-12 gap-2 border-b border-[#7fa07f] bg-[#c8dfc8] px-2.5 py-1.5 text-[12px] text-[#003399]">
                 <div className="col-span-5 space-y-0.5 border-r border-[#93b393] pr-2">
                   <div className="flex items-center justify-between">
@@ -630,47 +631,111 @@ export function OfficeTxnPanel({
                   </div>
                 </div>
                 <div className="col-span-7 flex flex-col justify-between gap-1">
-                  <label className="flex items-center gap-2">
-                    <span className="shrink-0">附註：</span>
-                    <AutoSuggestInput
-                      theme="legacy"
-                      name="officeNotes"
-                      autoComplete="on"
-                      suggestions={reasonChips.length > 0 ? reasonChips : ["破損報銷", "斷弦更換", "陳列老化", "過期/失竊", "經理批核"]}
-                      historyKey="office_notes_writeoff"
-                      value={notes}
-                      onChange={(event) => {
-                        setCompletedNo("");
-                        setNotes(event.target.value);
-                      }}
-                      placeholder="輸入報銷原因（如：斷弦、破損）"
-                      className="w-full border border-[#7fa07f] bg-white px-2 py-1 text-[12px] text-black"
-                    />
-                  </label>
-                  {reasonChips.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      {reasonChips.map((chip) => (
-                        <button
-                          key={chip}
-                          type="button"
-                          onClick={() => {
+                  {isGoodsReceipt ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex items-center gap-1">
+                          <span className="shrink-0">供應商：</span>
+                          <select
+                            aria-label="供應商"
+                            value={selectedSupplier}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSelectedSupplier(val);
+                              const sup = suppliers.find((s) => s.legacyId === val);
+                              if (sup) setReference(`${sup.legacyId} - ${sup.nameZh || sup.nameEn}`);
+                            }}
+                            className="min-w-0 flex-1 border border-[#7fa07f] bg-white px-1 py-0.5 text-[11px] text-black"
+                          >
+                            <option value="">-- 供應商 ({suppliers.length}) --</option>
+                            {suppliers.map((s) => (
+                              <option key={s.id} value={s.legacyId}>
+                                {s.legacyId} - {s.nameZh || s.nameEn}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <span className="shrink-0">來貨單：</span>
+                          <AutoSuggestInput
+                            theme="legacy"
+                            name="officeReference"
+                            autoComplete="on"
+                            suggestKind="supplier"
+                            historyKey="office_ref_GOODS_RECEIPT"
+                            value={reference}
+                            onChange={(event) => {
+                              setCompletedNo("");
+                              setReference(event.target.value);
+                            }}
+                            placeholder="供應商 / 來貨單號"
+                            className="min-w-0 flex-1 border border-[#7fa07f] bg-white px-1.5 py-0.5 text-[11px] text-black"
+                          />
+                        </label>
+                      </div>
+                      <label className="flex items-center gap-2">
+                        <span className="shrink-0">附註：</span>
+                        <AutoSuggestInput
+                          theme="legacy"
+                          name="officeNotes"
+                          autoComplete="on"
+                          suggestions={["門市即時點收", "供應商直送", "已核對裝箱單", "經理批核"]}
+                          historyKey="office_notes_goods_receipt"
+                          value={notes}
+                          onChange={(event) => {
                             setCompletedNo("");
-                            setNotes(chip);
-                            setReference(chip);
+                            setNotes(event.target.value);
                           }}
-                          className={`border px-1.5 py-0.5 text-[10px] ${
-                            notes === chip
-                              ? "border-[#14532d] bg-[#ffe6a0] font-bold text-[#14532d]"
-                              : "border-[#7fa07f] bg-white text-[#14532d] hover:bg-[#eef8ee]"
-                          }`}
-                        >
-                          {chip}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
+                          placeholder="輸入到貨備註（如：供應商直送、裝箱單號）"
+                          className="w-full border border-[#7fa07f] bg-white px-2 py-0.5 text-[12px] text-black"
+                        />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="flex items-center gap-2">
+                        <span className="shrink-0">附註：</span>
+                        <AutoSuggestInput
+                          theme="legacy"
+                          name="officeNotes"
+                          autoComplete="on"
+                          suggestions={reasonChips.length > 0 ? reasonChips : ["破損報銷", "斷弦更換", "陳列老化", "過期/失竊", "經理批核"]}
+                          historyKey="office_notes_writeoff"
+                          value={notes}
+                          onChange={(event) => {
+                            setCompletedNo("");
+                            setNotes(event.target.value);
+                          }}
+                          placeholder="輸入報銷原因（如：斷弦、破損）"
+                          className="w-full border border-[#7fa07f] bg-white px-2 py-1 text-[12px] text-black"
+                        />
+                      </label>
+                      {reasonChips.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {reasonChips.map((chip) => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => {
+                                setCompletedNo("");
+                                setNotes(chip);
+                                setReference(chip);
+                              }}
+                              className={`border px-1.5 py-0.5 text-[10px] ${
+                                notes === chip
+                                  ? "border-[#14532d] bg-[#ffe6a0] font-bold text-[#14532d]"
+                                  : "border-[#7fa07f] bg-white text-[#14532d] hover:bg-[#eef8ee]"
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </>
+                  )}
                   <div className="flex items-center justify-between text-[11px] text-[#14532d]">
-                    <span>請從右方琴弦分類／八度按鈕直接點選，或掃描條碼加入報銷項目</span>
+                    <span>請從右方琴弦分類／八度按鈕直接點選，或掃描條碼加入{type.label}項目</span>
                     <span className="font-mono font-bold">項目：{lines.length}</span>
                   </div>
                 </div>
@@ -684,7 +749,9 @@ export function OfficeTxnPanel({
                       <th className="border-r border-[#c8c8c8] px-2 py-1 font-normal">條碼</th>
                       <th className="border-r border-[#c8c8c8] px-2 py-1 font-normal">項目</th>
                       <th className="border-r border-[#c8c8c8] px-2 py-1 text-right font-normal">數量</th>
-                      <th className="border-r border-[#c8c8c8] px-2 py-1 text-right font-normal">單價</th>
+                      <th className="border-r border-[#c8c8c8] px-2 py-1 text-right font-normal">
+                        {isGoodsReceipt ? "單位成本" : "單價"}
+                      </th>
                       <th className="border-r border-[#c8c8c8] px-2 py-1 text-right font-normal">折扣</th>
                       <th className="border-r border-[#c8c8c8] px-2 py-1 text-right font-normal">共銀</th>
                       <th className="px-1.5 py-1 font-normal" />
@@ -693,6 +760,12 @@ export function OfficeTxnPanel({
                   <tbody>
                     {lines.map((line, index) => {
                       const active = selectedLineIdx === index;
+                      const slotCount = Math.min(20, Math.max(1, Math.round(line.quantity)));
+                      const needsSnUi =
+                        isGoodsReceipt &&
+                        (line.categoryC1 === 3 ||
+                          line.showSerialInputs ||
+                          (line.serialNumbers?.length ?? 0) > 0);
                       return (
                         <tr
                           key={`${line.sku}-${index}`}
@@ -701,42 +774,86 @@ export function OfficeTxnPanel({
                             active ? "bg-[#316ac5] text-white" : index % 2 ? "bg-[#f4f7fb] text-black" : "bg-white text-black"
                           }`}
                         >
-                          <td className="px-2 py-1 font-mono">{line.ubc || line.sku}</td>
-                          <td className="px-2 py-1">
+                          <td className="px-2 py-1 align-top font-mono">
+                            <div>{line.sku}</div>
+                            {line.ubc && line.ubc !== line.sku ? (
+                              <div className={`text-[10px] ${active ? "text-[#dbeafe]" : "text-[#666]"}`}>
+                                {line.ubc}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-2 py-1 align-top">
                             <div>{line.nameZh || line.nameEn}</div>
                             {line.sizeName ? (
                               <div className={`text-[10px] ${active ? "text-[#dbeafe]" : "text-[#555]"}`}>
                                 {line.sizeName}
                               </div>
                             ) : null}
+                            {isGoodsReceipt ? (
+                              needsSnUi ? (
+                                <div
+                                  className="mt-1 flex flex-wrap items-center gap-1"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {Array.from({ length: slotCount }, (_, snIdx) => (
+                                    <input
+                                      key={snIdx}
+                                      type="text"
+                                      maxLength={80}
+                                      aria-label={`琴身序號 ${line.sku} #${snIdx + 1}`}
+                                      placeholder={`琴身 S/N #${snIdx + 1} (如 L12345)`}
+                                      value={line.serialNumbers?.[snIdx] ?? ""}
+                                      onChange={(e) => {
+                                        const nextArr = Array.from({ length: slotCount }, (__, j) =>
+                                          j === snIdx ? e.target.value : (line.serialNumbers?.[j] ?? ""),
+                                        );
+                                        updateLine(index, { serialNumbers: nextArr, showSerialInputs: true });
+                                      }}
+                                      className="w-36 border border-[#0a246a] bg-[#fffef2] px-1.5 py-0.5 font-mono text-[11px] text-black"
+                                    />
+                                  ))}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateLine(index, { showSerialInputs: true });
+                                  }}
+                                  className="mt-0.5 border border-[#aca899] bg-white px-1.5 py-0.5 text-[10px] text-[#333] hover:bg-[#e5e1d5]"
+                                >
+                                  + 輸入琴身 S/N
+                                </button>
+                              )
+                            ) : null}
                           </td>
-                          <td className="px-1 py-0.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-1 py-0.5 align-top text-right" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="number"
                               min="0.0001"
                               step="1"
-                              aria-label={`報銷數量 ${line.sku}`}
+                              aria-label={`${type.label}數量 ${line.sku}`}
                               value={line.quantity}
                               onChange={(event) => updateLine(index, { quantity: Number(event.target.value) })}
                               className="w-16 border border-[#7f9db9] bg-white px-1 py-0.5 text-right font-mono text-black"
                             />
                           </td>
-                          <td className="px-1 py-0.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-1 py-0.5 align-top text-right" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="number"
                               min="0"
                               step="0.01"
-                              aria-label={`報銷單價 ${line.sku}`}
+                              aria-label={`${type.label}單價 ${line.sku}`}
                               value={line.unitPriceHkd}
                               onChange={(event) => updateLine(index, { unitPriceHkd: Number(event.target.value) })}
                               className="w-20 border border-[#7f9db9] bg-white px-1 py-0.5 text-right font-mono text-black"
                             />
                           </td>
-                          <td className="px-2 py-1 text-right font-mono">0.0</td>
-                          <td className="px-2 py-1 text-right font-mono font-bold">
+                          <td className="px-2 py-1 align-top text-right font-mono">0.0</td>
+                          <td className="px-2 py-1 align-top text-right font-mono font-bold">
                             {formatHkd(line.quantity * line.unitPriceHkd)}
                           </td>
-                          <td className="px-1 py-0.5 text-center" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-1 py-0.5 align-top text-center" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => removeLineAt(index)}
@@ -852,7 +969,7 @@ export function OfficeTxnPanel({
                 {query.trim() !== "" ? (
                   <div className="mb-2 border border-[#7f9db9] bg-[#f8fbff] p-1.5">
                     <div className="mb-1 flex items-center justify-between text-[11px] font-bold text-[#0a246a]">
-                      <span>搜尋結果（點選加入報銷）</span>
+                      <span>搜尋結果（點選加入{type.label}）</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -1033,7 +1150,7 @@ export function OfficeTxnPanel({
               </div>
             </div>
 
-            {/* Far-Right Category Rail (image5.png) */}
+            {/* Far-Right Category Rail: all categories on one page (matching POS main screen) */}
             <div className="flex w-[124px] shrink-0 flex-col gap-1 border-l border-[#aca899] bg-[#f0f0f0] p-1">
               <button
                 type="button"
@@ -1042,23 +1159,16 @@ export function OfficeTxnPanel({
               >
                 返回
               </button>
-              <button
-                type="button"
-                aria-label="上一頁報銷分類"
-                disabled={buttonCatPage === 0}
-                onClick={() => setButtonCatPage((p) => Math.max(0, p - 1))}
-                className={`${panelBtn} flex items-center justify-between text-[11px] disabled:opacity-40`}
+              <div
+                data-testid="office-category-list"
+                className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"
               >
-                <span className="truncate">更多的分…</span>
-                <LegacyIcon name="upArrow" className="h-3.5 w-3.5 shrink-0" />
-              </button>
-              <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-                {pagedMenus.map((m) => (
+                {retailMenus.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => selectQuickPickMenu(m)}
-                    className={`w-full border px-1.5 py-2 text-left text-[11px] leading-tight ${
+                    className={`w-full shrink-0 border px-1.5 py-1 text-left text-[10.5px] leading-tight ${
                       activeQuickMenu?.id === m.id
                         ? "border-[#316ac5] bg-[#316ac5] font-bold text-white"
                         : "border-[#aca899] bg-[#e4e2da] text-black hover:bg-[#fff8dc]"
@@ -1068,16 +1178,6 @@ export function OfficeTxnPanel({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                aria-label="下一頁報銷分類"
-                disabled={buttonCatPage >= maxCatPage}
-                onClick={() => setButtonCatPage((p) => Math.min(maxCatPage, p + 1))}
-                className={`${panelBtn} flex items-center justify-between text-[11px] disabled:opacity-40`}
-              >
-                <span className="truncate">更多的分…</span>
-                <LegacyIcon name="downArrow" className="h-3.5 w-3.5 shrink-0" />
-              </button>
             </div>
           </div>
         ) : (
@@ -1124,7 +1224,7 @@ export function OfficeTxnPanel({
                   </select>
                 </label>
               ) : null}
-              {docType === "GOODS_RECEIPT" || docType === "PURCHASE_RETURN" ? (
+              {docType === "PURCHASE_RETURN" ? (
                 <label>
                   供應商
                   <select
@@ -1157,7 +1257,7 @@ export function OfficeTxnPanel({
                     theme="legacy"
                     name="officeReference"
                     autoComplete="on"
-                    suggestKind={docType === "GOODS_RECEIPT" || docType === "PURCHASE_RETURN" ? "supplier" : "payment_ref"}
+                    suggestKind={docType === "PURCHASE_RETURN" ? "supplier" : "payment_ref"}
                     suggestions={reasonChips.length > 0 ? reasonChips : (docType === "STOCK_ADJUSTMENT" ? ["盤點修正", "入帳更正"] : undefined)}
                     historyKey={`office_ref_${docType}`}
                     value={reference}
@@ -1289,22 +1389,13 @@ export function OfficeTxnPanel({
                         <th className="px-2 py-1 font-normal">貨品 / 說明</th>
                         <th className="px-2 py-1 text-right font-normal">數量</th>
                         {docType === "STOCK_ADJUSTMENT" ? <th className="px-2 py-1 font-normal">方向</th> : null}
-                        <th className="px-2 py-1 text-right font-normal">
-                          {docType === "GOODS_RECEIPT" ? "單位成本" : "單價"}
-                        </th>
+                        <th className="px-2 py-1 text-right font-normal">單價</th>
                         <th className="px-2 py-1 text-right font-normal">金額</th>
                         <th className="px-2 py-1" />
                       </tr>
                     </thead>
                     <tbody>
-                      {lines.map((line, index) => {
-                        const slotCount = Math.min(20, Math.max(1, Math.round(line.quantity)));
-                        const needsSnUi =
-                          docType === "GOODS_RECEIPT" &&
-                          (line.categoryC1 === 3 ||
-                            line.showSerialInputs ||
-                            (line.serialNumbers?.length ?? 0) > 0);
-                        return (
+                      {lines.map((line, index) => (
                           <tr
                             key={`${line.sku}-${index}`}
                             className={index % 2 ? "bg-[#e9eff6] text-black" : "bg-[#dfe7f0] text-black"}
@@ -1312,37 +1403,6 @@ export function OfficeTxnPanel({
                             <td className="px-2 py-1 font-mono align-top">{line.sku}</td>
                             <td className="px-2 py-1 align-top">
                               <div>{line.nameZh}</div>
-                              {docType === "GOODS_RECEIPT" ? (
-                                needsSnUi ? (
-                                  <div className="mt-1 flex flex-wrap items-center gap-1">
-                                    {Array.from({ length: slotCount }, (_, snIdx) => (
-                                      <input
-                                        key={snIdx}
-                                        type="text"
-                                        maxLength={80}
-                                        aria-label={`琴身序號 ${line.sku} #${snIdx + 1}`}
-                                        placeholder={`琴身 S/N #${snIdx + 1} (如 L12345)`}
-                                        value={line.serialNumbers?.[snIdx] ?? ""}
-                                        onChange={(e) => {
-                                          const nextArr = Array.from({ length: slotCount }, (__, j) =>
-                                            j === snIdx ? e.target.value : (line.serialNumbers?.[j] ?? ""),
-                                          );
-                                          updateLine(index, { serialNumbers: nextArr, showSerialInputs: true });
-                                        }}
-                                        className="w-36 border border-[#0a246a] bg-[#fffef2] px-1.5 py-0.5 font-mono text-[11px] text-black"
-                                      />
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => updateLine(index, { showSerialInputs: true })}
-                                    className="mt-0.5 border border-[#aca899] bg-white px-1.5 py-0.5 text-[10px] text-[#333] hover:bg-[#e5e1d5]"
-                                  >
-                                    + 輸入琴身 S/N
-                                  </button>
-                                )
-                              ) : null}
                             </td>
                             <td className="px-1 py-0.5 text-right align-top">
                             <input
@@ -1387,8 +1447,7 @@ export function OfficeTxnPanel({
                             </button>
                           </td>
                         </tr>
-                        );
-                      })}
+                      ))}
                     </tbody>
                   </table>
                   {lines.length === 0 ? (

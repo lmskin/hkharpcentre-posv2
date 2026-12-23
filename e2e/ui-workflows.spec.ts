@@ -1695,6 +1695,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     const officeDlg = page.getByRole("dialog", { name: "其他交易" });
     await expect(officeDlg).toBeVisible();
     await expect(officeDlg.getByTestId("writeoff-legacy-banner")).toHaveText("報銷");
+    await expect(officeDlg.getByRole("button", { name: "下一頁報銷分類" })).toHaveCount(0);
+    expect(await officeDlg.getByTestId("office-category-list").getByRole("button").count()).toBeGreaterThanOrEqual(17);
     await expect(officeDlg.getByRole("button", { name: "BOW BRAND PEDAL GUT", exact: true })).toBeVisible();
     await expect(officeDlg.getByRole("button", { name: "Burgundy", exact: true })).toBeVisible();
 
@@ -1776,6 +1778,8 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await page.getByRole("button", { name: "到貨", exact: true }).click();
     const officeDlg = page.getByRole("dialog", { name: "其他交易" });
     await expect(officeDlg).toBeVisible();
+    await expect(officeDlg.getByTestId("goods-receipt-legacy-banner")).toHaveText("到貨");
+    expect(await officeDlg.getByTestId("office-category-list").getByRole("button").count()).toBeGreaterThanOrEqual(17);
 
     const searchBox = officeDlg.getByPlaceholder("搜尋條碼 / 貨品");
     await searchBox.fill("HCSVL140");
