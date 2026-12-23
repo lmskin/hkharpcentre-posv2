@@ -154,8 +154,13 @@ export default function SettingsBackOfficePage() {
   const [gcClientId, setGcClientId] = useState("");
   const [gcClientSecret, setGcClientSecret] = useState("");
   const [gcRefreshToken, setGcRefreshToken] = useState("");
+  const [gcHasClientSecret, setGcHasClientSecret] = useState(false);
+  const [gcHasRefreshToken, setGcHasRefreshToken] = useState(false);
+  const [gcConnectedAtIso, setGcConnectedAtIso] = useState<string | null>(null);
   const [gcConfigured, setGcConfigured] = useState(false);
   const [gcMsg, setGcMsg] = useState("");
+  const [gcTesting, setGcTesting] = useState(false);
+  const [gcRedirectUri, setGcRedirectUri] = useState("http://localhost:3501/api/google-contacts/oauth/callback");
 
   const [loaded, setLoaded] = useState(false);
   const dirtyRef = useRef(false);
@@ -266,12 +271,34 @@ export default function SettingsBackOfficePage() {
         if (typeof gc.enabled === "boolean") setGcEnabled(gc.enabled);
         if (typeof gc.accountEmail === "string" && gc.accountEmail) setGcAccountEmail(gc.accountEmail);
         if (typeof gc.clientId === "string") setGcClientId(gc.clientId);
+        if (typeof gc.hasClientSecret === "boolean") setGcHasClientSecret(gc.hasClientSecret);
+        if (typeof gc.hasRefreshToken === "boolean") setGcHasRefreshToken(gc.hasRefreshToken);
+        if (typeof gc.connectedAtIso === "string") setGcConnectedAtIso(gc.connectedAtIso);
         if (typeof gc.configured === "boolean") setGcConfigured(gc.configured);
         setLoaded(true);
       })
       .catch(() => {
         if (!cancelled) setLoaded(true);
       });
+    if (typeof window !== "undefined") {
+      setGcRedirectUri(`${window.location.origin}/api/google-contacts/oauth/callback`);
+      const sp = new URLSearchParams(window.location.search);
+      const oauthResult = sp.get("google_oauth");
+      if (oauthResult === "connected") {
+        setGcMsg("已完成 Google OAuth 2 授權連結！新加會員將自動同步至 Google Contacts。");
+        sp.delete("google_oauth");
+        sp.delete("reason");
+        const nextUrl = sp.toString() ? `${window.location.pathname}?${sp.toString()}` : window.location.pathname;
+        window.history.replaceState({}, "", nextUrl);
+      } else if (oauthResult === "error") {
+        const reason = sp.get("reason") || "授權失敗";
+        setGcMsg(`Google OAuth 2 授權失敗：${reason}`);
+        sp.delete("google_oauth");
+        sp.delete("reason");
+        const nextUrl = sp.toString() ? `${window.location.pathname}?${sp.toString()}` : window.location.pathname;
+        window.history.replaceState({}, "", nextUrl);
+      }
+    }
     return () => {
       cancelled = true;
     };
@@ -799,20 +826,44 @@ export default function SettingsBackOfficePage() {
                   type="password"
                   value={gcClientSecret}
                   onChange={(e) => setGcClientSecret(e.target.value)}
-                  placeholder={gcConfigured ? "已儲存（留空保持不變）" : "GOCSPX-..."}
+                  placeholder={gcHasClientSecret ? "已儲存（留空保持不變）" : "GOCSPX-..."}
                   className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
                 />
               </label>
               <label className="block font-medium text-slate-600">
-                OAuth Refresh Token (contacts scope)
+                OAuth Refresh Token（授權後自動填入）
                 <input
                   type="password"
                   value={gcRefreshToken}
                   onChange={(e) => setGcRefreshToken(e.target.value)}
-                  placeholder={gcConfigured ? "已儲存（留空保持不變）" : "1//0..."}
+                  placeholder={gcHasRefreshToken ? "已透過 OAuth 2 取得並儲存" : "點擊下方「授權連結」自動取得"}
                   className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
                 />
               </label>
+            </div>
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-slate-900">Google Cloud Console Authorized Redirect URI：</span>
+                  <code className="ml-1 rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-900 ring-1 ring-slate-200">
+                    {gcRedirectUri}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(gcRedirectUri);
+                    setGcMsg(`已複製 Redirect URI：${gcRedirectUri}`);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  複製 URI
+                </button>
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-500">
+                設定步驟：① 於 Google Cloud Console 建立專案並啟用 <strong>Google People API</strong> → ② 設定 OAuth 同意畫面並加入測試使用者 <span className="font-mono">{gcAccountEmail || "hk.harpcentre@gmail.com"}</span> → ③ 建立 <strong>Web application</strong> OAuth 2.0 Client ID 並加入上方 Redirect URI → ④ 貼上 Client ID / Client Secret 後點擊下方「一鍵 OAuth 2 授權連結」。
+                {gcConnectedAtIso ? `（最近授權時間：${gcConnectedAtIso.slice(0, 19).replace("T", " ")} UTC）` : ""}
+              </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <label className="inline-flex items-center gap-2 font-medium text-slate-700">
@@ -823,40 +874,108 @@ export default function SettingsBackOfficePage() {
                 />
                 啟用新加會員自動同步至 Google Contacts
               </label>
-              <button
-                type="button"
-                onClick={async () => {
-                  setGcMsg("儲存中...");
-                  const res = await fetch("/api/settings", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      key: "google_contacts",
-                      shopId: 0,
-                      value: {
-                        enabled: gcEnabled,
-                        accountEmail: gcAccountEmail.trim() || "hk.harpcentre@gmail.com",
-                        clientId: gcClientId.trim(),
-                        clientSecret: gcClientSecret.trim(),
-                        refreshToken: gcRefreshToken.trim(),
-                      },
-                    }),
-                  });
-                  if (res.ok) {
-                    const hasAll = Boolean(gcClientId.trim() && (gcConfigured || (gcClientSecret.trim() && gcRefreshToken.trim())));
-                    setGcConfigured(hasAll);
-                    setGcClientSecret("");
-                    setGcRefreshToken("");
-                    setGcMsg("已儲存 Google Contacts 自動同步設定");
-                  } else {
-                    const d = (await res.json().catch(() => ({}))) as { error?: string };
-                    setGcMsg(d.error ?? "儲存失敗");
-                  }
-                }}
-                className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
-              >
-                儲存 Google Contacts 設定
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!gcClientId.trim() || (!gcHasClientSecret && !gcClientSecret.trim())) {
+                      setGcMsg("請先填寫 OAuth Client ID 及 Client Secret，再進行授權連結。");
+                      return;
+                    }
+                    setGcMsg("正在儲存憑證並跳轉至 Google OAuth 2 授權頁...");
+                    const saveRes = await fetch("/api/settings", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        key: "google_contacts",
+                        shopId: 0,
+                        value: {
+                          enabled: gcEnabled,
+                          accountEmail: gcAccountEmail.trim() || "hk.harpcentre@gmail.com",
+                          clientId: gcClientId.trim(),
+                          clientSecret: gcClientSecret.trim(),
+                          refreshToken: gcRefreshToken.trim(),
+                        },
+                      }),
+                    });
+                    if (!saveRes.ok) {
+                      const d = (await saveRes.json().catch(() => ({}))) as { error?: string };
+                      setGcMsg(d.error ?? "儲存憑證失敗，無法啟動授權");
+                      return;
+                    }
+                    window.location.href = "/api/google-contacts/oauth/start";
+                  }}
+                  className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700"
+                >
+                  一鍵 OAuth 2 授權連結 ({gcAccountEmail || "hk.harpcentre@gmail.com"})
+                </button>
+                <button
+                  type="button"
+                  disabled={gcTesting || !gcConfigured}
+                  onClick={async () => {
+                    setGcTesting(true);
+                    setGcMsg("正在測試 Google People API 連線...");
+                    try {
+                      const res = await fetch("/api/google-contacts/test", { method: "POST" });
+                      const d = (await res.json().catch(() => ({}))) as {
+                        ok?: boolean;
+                        account?: string;
+                        totalContacts?: number;
+                        error?: string;
+                      };
+                      if (res.ok && d.ok) {
+                        setGcMsg(
+                          `連線成功！已連結 ${d.account ?? gcAccountEmail}（現有 ${d.totalContacts ?? 0} 位聯絡人）。`,
+                        );
+                      } else {
+                        setGcMsg(`測試失敗：${d.error ?? "無法連線"}`);
+                      }
+                    } finally {
+                      setGcTesting(false);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {gcTesting ? "測試中..." : "測試連線"}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setGcMsg("儲存中...");
+                    const res = await fetch("/api/settings", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        key: "google_contacts",
+                        shopId: 0,
+                        value: {
+                          enabled: gcEnabled,
+                          accountEmail: gcAccountEmail.trim() || "hk.harpcentre@gmail.com",
+                          clientId: gcClientId.trim(),
+                          clientSecret: gcClientSecret.trim(),
+                          refreshToken: gcRefreshToken.trim(),
+                        },
+                      }),
+                    });
+                    if (res.ok) {
+                      const nextHasSecret = gcHasClientSecret || Boolean(gcClientSecret.trim());
+                      const nextHasRefresh = gcHasRefreshToken || Boolean(gcRefreshToken.trim());
+                      setGcHasClientSecret(nextHasSecret);
+                      setGcHasRefreshToken(nextHasRefresh);
+                      setGcConfigured(Boolean(gcClientId.trim() && nextHasSecret && nextHasRefresh));
+                      setGcClientSecret("");
+                      setGcRefreshToken("");
+                      setGcMsg("已儲存 Google Contacts 自動同步設定");
+                    } else {
+                      const d = (await res.json().catch(() => ({}))) as { error?: string };
+                      setGcMsg(d.error ?? "儲存失敗");
+                    }
+                  }}
+                  className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800"
+                >
+                  儲存設定
+                </button>
+              </div>
             </div>
             {gcMsg ? <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-800">{gcMsg}</div> : null}
           </div>

@@ -1,11 +1,14 @@
 import { getAppSettings } from "@hkharp/db";
 
+export const GOOGLE_CONTACTS_OAUTH_SCOPE = "https://www.googleapis.com/auth/contacts";
+
 export interface GoogleContactsConfig {
   enabled: boolean;
   accountEmail: string;
   clientId: string;
   clientSecret: string;
   refreshToken: string;
+  connectedAtIso: string | null;
 }
 
 export interface GoogleContactSyncResult {
@@ -13,6 +16,76 @@ export interface GoogleContactSyncResult {
   account: string;
   resourceName?: string;
   reason?: string;
+}
+
+export function resolveRequestOrigin(request: Request): string {
+  const url = new URL(request.url);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host")?.trim() || url.host;
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwardedProto || url.protocol.replace(/:$/, "") || "http";
+  return `${proto}://${host}`;
+}
+
+export function buildGoogleOAuthRedirectUri(request: Request): string {
+  return `${resolveRequestOrigin(request)}/api/google-contacts/oauth/callback`;
+}
+
+export function buildGoogleOAuthAuthorizeUrl(params: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  loginHint?: string;
+}): string {
+  const qs = new URLSearchParams({
+    client_id: params.clientId,
+    redirect_uri: params.redirectUri,
+    response_type: "code",
+    scope: GOOGLE_CONTACTS_OAUTH_SCOPE,
+    access_type: "offline",
+    include_granted_scopes: "true",
+    prompt: "consent",
+    state: params.state,
+  });
+  if (params.loginHint?.trim()) {
+    qs.set("login_hint", params.loginHint.trim());
+  }
+  return `https://accounts.google.com/o/oauth2/v2/auth?${qs.toString()}`;
+}
+
+export async function exchangeGoogleOAuthCode(params: {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}): Promise<{ accessToken: string; refreshToken: string | null; scope: string }> {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret,
+      redirect_uri: params.redirectUri,
+      grant_type: "authorization_code",
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    access_token?: string;
+    refresh_token?: string;
+    scope?: string;
+    error?: string;
+    error_description?: string;
+  };
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || `Google OAuth token exchange failed (${res.status})`);
+  }
+  return {
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token.trim() ? data.refresh_token.trim() : null,
+    scope: typeof data.scope === "string" ? data.scope : "",
+  };
 }
 
 export async function resolveGoogleContactsConfig(): Promise<GoogleContactsConfig> {
@@ -35,9 +108,11 @@ export async function resolveGoogleContactsConfig(): Promise<GoogleContactsConfi
     (typeof gc.refreshToken === "string" && gc.refreshToken.trim()) ||
     process.env.GOOGLE_CONTACTS_REFRESH_TOKEN?.trim() ||
     "";
+  const connectedAtIso =
+    typeof gc.connectedAtIso === "string" && gc.connectedAtIso.trim() ? gc.connectedAtIso.trim() : null;
   const enabled = gc.enabled !== false;
 
-  return { enabled, accountEmail, clientId, clientSecret, refreshToken };
+  return { enabled, accountEmail, clientId, clientSecret, refreshToken, connectedAtIso };
 }
 
 async function fetchGoogleAccessToken(cfg: GoogleContactsConfig): Promise<string> {
@@ -57,6 +132,55 @@ async function fetchGoogleAccessToken(cfg: GoogleContactsConfig): Promise<string
     throw new Error(data.error_description || data.error || `Google OAuth token error (${res.status})`);
   }
   return data.access_token;
+}
+
+export async function testGoogleContactsConnection(): Promise<{
+  ok: boolean;
+  account: string;
+  totalContacts?: number;
+  error?: string;
+}> {
+  const cfg = await resolveGoogleContactsConfig();
+  if (!cfg.clientId || !cfg.clientSecret || !cfg.refreshToken) {
+    return {
+      ok: false,
+      account: cfg.accountEmail,
+      error: "尚未完成 Google OAuth 2 憑證設定（請填寫 Client ID、Client Secret 並授權連結 Google 帳號）",
+    };
+  }
+  try {
+    const accessToken = await fetchGoogleAccessToken(cfg);
+    const res = await fetch(
+      "https://people.googleapis.com/v1/people/me/connections?pageSize=1&personFields=names",
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      totalPeople?: number;
+      totalItems?: number;
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        account: cfg.accountEmail,
+        error: data.error?.message || `Google People API error (${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      account: cfg.accountEmail,
+      totalContacts: Number(data.totalPeople ?? data.totalItems ?? 0),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      account: cfg.accountEmail,
+      error: err instanceof Error ? err.message : "無法連線至 Google People API",
+    };
+  }
 }
 
 export async function syncNewCustomerToGoogleContacts(customer: {

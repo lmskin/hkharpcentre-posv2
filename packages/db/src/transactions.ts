@@ -238,6 +238,30 @@ async function applyStockAndCrmForBillLinesInTx(
   }
 }
 
+async function resolveHarpCustomerLabelInTx(
+  tx: DbTransaction,
+  customerId: number | null | undefined,
+): Promise<{ customerName: string; customerTel: string }> {
+  if (!customerId) return { customerName: "", customerTel: "" };
+  const [cRow] = await tx
+    .select({
+      nameZh: customers.nameZh,
+      nameEn: customers.nameEn,
+      legacyId: customers.legacyId,
+      phone: customers.phone,
+      phone2: customers.phone2,
+    })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  if (!cRow) return { customerName: "", customerTel: "" };
+  const displayName = (cRow.nameEn || cRow.nameZh || "").trim();
+  const lid = (cRow.legacyId || "").trim();
+  const customerName = displayName && lid ? `${displayName} (${lid})` : displayName || (lid ? `(${lid})` : "");
+  const customerTel = (cRow.phone || cRow.phone2 || "").trim();
+  return { customerName, customerTel };
+}
+
 async function promoteHeldBillOnPaymentInTx(
   tx: DbTransaction,
   bill: typeof bills.$inferSelect,
@@ -287,12 +311,15 @@ async function promoteHeldBillOnPaymentInTx(
 
   const serials = activeLines.map((l) => l.serialNo).filter((s) => s.length > 0);
   if (serials.length > 0 && (bill.docType === "RETAIL_SALE" || bill.docType === "SALES_INVOICE")) {
+    const { customerName, customerTel } = await resolveHarpCustomerLabelInTx(tx, bill.customerId);
     for (const sn of serials) {
       await tx
         .update(harpInventory)
         .set({
           hInvoiceNo: bill.invoiceNo,
           customerId: bill.customerId ?? null,
+          ...(customerName ? { customerName } : {}),
+          ...(customerTel ? { customerTel } : {}),
           inventoryStatus: "SOLD_PENDING_DELIVERY",
           paymentRemark: "Deposit",
           updatedAt: now,
@@ -859,19 +886,10 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
         .map((l) => (l.serialNo ?? "").trim())
         .filter((s) => s.length > 0);
       if (serialLines.length > 0) {
-        let custName = "";
-        let custTel = "";
-        if (input.customerId) {
-          const [cRow] = await tx
-            .select({ nameZh: customers.nameZh, nameEn: customers.nameEn, legacyId: customers.legacyId, phone: customers.phone })
-            .from(customers)
-            .where(eq(customers.id, input.customerId))
-            .limit(1);
-          if (cRow) {
-            custName = `${cRow.nameEn || cRow.nameZh} (${cRow.legacyId})`;
-            custTel = cRow.phone || "";
-          }
-        }
+        const { customerName: custName, customerTel: custTel } = await resolveHarpCustomerLabelInTx(
+          tx,
+          input.customerId,
+        );
         const nextHarpStatus =
           input.createDeliveryOrder || invoiceState.paymentStatus !== "paid"
             ? "SOLD_PENDING_DELIVERY"
@@ -900,6 +918,9 @@ export async function createBillOrInvoiceTx(db: HarpDb, input: CreateBillOrInvoi
           .set({
             inventoryStatus: "IN_STOCK",
             hInvoiceNo: "",
+            customerId: null,
+            customerName: "",
+            customerTel: "",
             paymentRemark: "",
             updatedAt: now,
           })
@@ -1573,6 +1594,9 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         .set({
           inventoryStatus: "IN_STOCK",
           hInvoiceNo: "",
+          customerId: null,
+          customerName: "",
+          customerTel: "",
           paymentRemark: "",
           updatedAt: now,
         })
@@ -1584,19 +1608,10 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
         .map((l) => (l.serialNo ?? "").trim())
         .filter((s) => s.length > 0);
       if (serialLines.length > 0) {
-        let custName = "";
-        let custTel = "";
-        if (input.customerId) {
-          const [cRow] = await tx
-            .select({ nameZh: customers.nameZh, nameEn: customers.nameEn, legacyId: customers.legacyId, phone: customers.phone })
-            .from(customers)
-            .where(eq(customers.id, input.customerId))
-            .limit(1);
-          if (cRow) {
-            custName = `${cRow.nameEn || cRow.nameZh} (${cRow.legacyId})`;
-            custTel = cRow.phone || "";
-          }
-        }
+        const { customerName: custName, customerTel: custTel } = await resolveHarpCustomerLabelInTx(
+          tx,
+          input.customerId,
+        );
         const nextHarpStatus =
           hasDeliveryOrder || nextPaymentStatus !== "paid"
             ? "SOLD_PENDING_DELIVERY"
@@ -1625,6 +1640,9 @@ export async function amendBillOrInvoiceInPlaceTx(db: HarpDb, input: CreateBillO
           .set({
             inventoryStatus: "IN_STOCK",
             hInvoiceNo: "",
+            customerId: null,
+            customerName: "",
+            customerTel: "",
             paymentRemark: "",
             updatedAt: now,
           })
@@ -1716,6 +1734,17 @@ async function recalculateBillPaymentTotalsInTx(
       pickupDate: nextPickupDate,
     })
     .where(eq(bills.id, bill.id));
+
+  if (bill.docType === "RETAIL_SALE" || bill.docType === "SALES_INVOICE") {
+    await tx
+      .update(harpInventory)
+      .set({
+        paymentRemark: paymentStatus === "paid" ? "Full paid" : "Deposit",
+        inventoryStatus: paymentStatus === "paid" && !hasPendingDelivery ? "COMPLETED" : "SOLD_PENDING_DELIVERY",
+        updatedAt: now,
+      })
+      .where(eq(harpInventory.hInvoiceNo, bill.invoiceNo));
+  }
 
   return { paymentStatus, paidAmountHkd, balanceDueHkd };
 }
@@ -1998,6 +2027,9 @@ async function voidLockedBillInsideTx(
       .set({
         inventoryStatus: "IN_STOCK",
         hInvoiceNo: "",
+        customerId: null,
+        customerName: "",
+        customerTel: "",
         paymentRemark: "",
         updatedAt: new Date(),
       })

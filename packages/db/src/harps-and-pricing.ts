@@ -1,7 +1,9 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import type mysql from "mysql2/promise";
 import { products } from "./schema/catalog";
 import { customers, customerSpecialPrices } from "./schema/crm";
 import { harpInventory, harpRentals } from "./schema/harps";
+import { bills } from "./schema/sales-ar";
 import { getAppSettings, requireSharedDb, upsertAppSetting } from "./queries";
 
 export type HarpRentalLocationStatus =
@@ -182,6 +184,18 @@ function mapRentalRow(r: typeof harpRentals.$inferSelect): HarpRentalRecord {
   };
 }
 
+function formatHarpCustomerName(c: {
+  nameEn?: string | null;
+  nameZh?: string | null;
+  legacyId?: string | null;
+}): string {
+  const base = (c.nameEn || c.nameZh || "").trim();
+  const lid = (c.legacyId || "").trim();
+  if (base && lid) return `${base} (${lid})`;
+  if (base) return base;
+  return lid ? `(${lid})` : "";
+}
+
 function mapInventoryRow(r: typeof harpInventory.$inferSelect): HarpInventoryRecord {
   return {
     id: r.id,
@@ -229,58 +243,63 @@ export async function listHarpInventory(filters?: {
   total: number;
   statusCounts: Record<string, number>;
 }> {
-  const { db, pool } = requireSharedDb();
+  const { pool } = requireSharedDb();
   const limit = Math.min(500, Math.max(1, filters?.limit ?? 200));
   const offset = Math.max(0, filters?.offset ?? 0);
 
-  const conditions = [];
+  const whereParts: string[] = [];
+  const params: Array<string | number> = [];
+
   if (filters?.status && filters.status !== "ALL") {
-    conditions.push(eq(harpInventory.inventoryStatus, filters.status));
+    whereParts.push("hi.inventory_status = ?");
+    params.push(filters.status);
   }
   if (filters?.sku?.trim()) {
-    conditions.push(eq(harpInventory.sku, filters.sku.trim()));
+    whereParts.push("hi.sku = ?");
+    params.push(filters.sku.trim());
   }
   if (filters?.onlySecondhand) {
-    conditions.push(eq(harpInventory.isSecondhand, true));
+    whereParts.push("hi.is_secondhand = 1");
   }
   const q = (filters?.q ?? "").trim();
   if (q) {
     const like = `%${q}%`;
-    conditions.push(
-      or(
-        sql`${harpInventory.model} LIKE ${like}`,
-        sql`${harpInventory.brand} LIKE ${like}`,
-        sql`${harpInventory.serialNo} LIKE ${like}`,
-        sql`${harpInventory.color} LIKE ${like}`,
-        sql`${harpInventory.sku} LIKE ${like}`,
-        sql`${harpInventory.ubc} LIKE ${like}`,
-        sql`${harpInventory.customerName} LIKE ${like}`,
-        sql`${harpInventory.customerTel} LIKE ${like}`,
-        sql`${harpInventory.hInvoiceNo} LIKE ${like}`,
-        sql`${harpInventory.poNo} LIKE ${like}`,
-        sql`${harpInventory.ovNo} LIKE ${like}`,
-      )!,
+    whereParts.push(
+      `(hi.model LIKE ? OR hi.brand LIKE ? OR hi.serial_no LIKE ? OR hi.color LIKE ? OR hi.sku LIKE ? OR hi.ubc LIKE ? OR hi.customer_name LIKE ? OR hi.customer_tel LIKE ? OR hi.h_invoice_no LIKE ? OR hi.po_no LIKE ? OR hi.ov_no LIKE ? OR c.name_en LIKE ? OR c.name_zh LIKE ? OR c.legacy_id LIKE ? OR c.phone LIKE ? OR c.phone2 LIKE ?)`,
     );
+    for (let i = 0; i < 16; i++) params.push(like);
   }
 
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  const fromJoin = `
+    FROM harp_inventory hi
+    LEFT JOIN bills b ON hi.h_invoice_no <> '' AND b.invoice_no = hi.h_invoice_no
+    LEFT JOIN customers c ON c.id = COALESCE(hi.customer_id, b.customer_id)
+  `;
+  const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
 
-  const [rows, countRows, statusRows] = await Promise.all([
-    db
-      .select()
-      .from(harpInventory)
-      .where(whereClause)
-      .orderBy(
-        sql`FIELD(${harpInventory.inventoryStatus}, 'IN_STOCK', 'PREORDER_IN_TRANSIT', 'IN_TRANSIT_UNRESERVED', 'SOLD_PENDING_DELIVERY', 'COMPLETED')`,
-        desc(harpInventory.id),
-      )
-      .limit(limit)
-      .offset(offset),
-    db
-      .select({ total: sql<number>`COUNT(*)` })
-      .from(harpInventory)
-      .where(whereClause),
-    pool.query(
+  const [[rows], [countRows], [statusRows]] = await Promise.all([
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT
+         hi.*,
+         COALESCE(hi.customer_id, b.customer_id) AS resolved_customer_id,
+         c.name_en AS cust_name_en,
+         c.name_zh AS cust_name_zh,
+         c.legacy_id AS cust_legacy_id,
+         c.phone AS cust_phone,
+         c.phone2 AS cust_phone2
+       ${fromJoin}
+       ${whereSql}
+       ORDER BY
+         FIELD(hi.inventory_status, 'IN_STOCK', 'PREORDER_IN_TRANSIT', 'IN_TRANSIT_UNRESERVED', 'SOLD_PENDING_DELIVERY', 'COMPLETED'),
+         hi.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    ),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT COUNT(*) AS total ${fromJoin} ${whereSql}`,
+      params,
+    ),
+    pool.query<mysql.RowDataPacket[]>(
       "SELECT inventory_status AS status, COUNT(*) AS cnt FROM harp_inventory GROUP BY inventory_status",
     ),
   ]);
@@ -293,14 +312,62 @@ export async function listHarpInventory(filters?: {
     SOLD_PENDING_DELIVERY: 0,
     COMPLETED: 0,
   };
-  for (const sr of (statusRows[0] as Array<{ status: string; cnt: number }>) ?? []) {
+  for (const sr of statusRows ?? []) {
     const cnt = Number(sr.cnt ?? 0);
-    statusCounts[sr.status] = cnt;
+    statusCounts[String(sr.status)] = cnt;
     statusCounts.ALL = (statusCounts.ALL ?? 0) + cnt;
   }
 
+  const items: HarpInventoryRecord[] = (rows ?? []).map((r) => {
+    const rawName = String(r.customer_name ?? "").trim();
+    const rawTel = String(r.customer_tel ?? "").trim();
+    const fallbackName = formatHarpCustomerName({
+      nameEn: r.cust_name_en as string | null,
+      nameZh: r.cust_name_zh as string | null,
+      legacyId: r.cust_legacy_id as string | null,
+    });
+    const fallbackTel = String(r.cust_phone || r.cust_phone2 || "").trim();
+    return {
+      id: Number(r.id),
+      productId: r.product_id !== null && r.product_id !== undefined ? Number(r.product_id) : null,
+      sku: String(r.sku ?? ""),
+      ubc: String(r.ubc ?? ""),
+      brand: String(r.brand ?? ""),
+      model: String(r.model ?? ""),
+      serialNo: String(r.serial_no ?? ""),
+      color: String(r.color ?? ""),
+      harpCategory: String(r.harp_category ?? ""),
+      isSecondhand: Boolean(r.is_secondhand),
+      inventoryStatus: (String(r.inventory_status ?? "IN_STOCK") as HarpInventoryStatus) || "IN_STOCK",
+      location: String(r.location ?? ""),
+      customerId:
+        r.resolved_customer_id !== null && r.resolved_customer_id !== undefined
+          ? Number(r.resolved_customer_id)
+          : null,
+      customerName: rawName || fallbackName,
+      customerTel: rawTel || fallbackTel,
+      ovNo: String(r.ov_no ?? ""),
+      poNo: String(r.po_no ?? ""),
+      hInvoiceNo: String(r.h_invoice_no ?? ""),
+      dInvoiceNo: String(r.d_invoice_no ?? ""),
+      arrivalTime: String(r.arrival_time ?? ""),
+      teacherName: String(r.teacher_name ?? ""),
+      studioTeacherType: String(r.studio_teacher_type ?? ""),
+      moverName: String(r.mover_name ?? ""),
+      recipientName: String(r.recipient_name ?? ""),
+      deliveryAddress: String(r.delivery_address ?? ""),
+      shippingStatus: String(r.shipping_status ?? ""),
+      paymentRemark: String(r.payment_remark ?? ""),
+      sellingPriceHkd:
+        r.selling_price_hkd !== null && r.selling_price_hkd !== undefined ? Number(r.selling_price_hkd) : null,
+      remarks: String(r.remarks ?? ""),
+      updatedAtIso:
+        r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at ?? ""),
+    };
+  });
+
   return {
-    items: rows.map(mapInventoryRow),
+    items,
     total: Number(countRows[0]?.total ?? 0),
     statusCounts,
   };
@@ -395,6 +462,44 @@ export async function upsertHarpInventoryRecord(input: {
     }
   }
 
+  let resolvedCustomerId: number | null =
+    input.customerId !== undefined ? input.customerId : (existingRow?.customerId ?? null);
+  let resolvedCustomerName = (
+    input.customerName !== undefined ? input.customerName.trim() : (existingRow?.customerName ?? "")
+  ).slice(0, 200);
+  let resolvedCustomerTel = (
+    input.customerTel !== undefined ? input.customerTel.trim() : (existingRow?.customerTel ?? "")
+  ).slice(0, 80);
+  const resolvedHInvoiceNo = (
+    input.hInvoiceNo !== undefined ? input.hInvoiceNo.trim() : (existingRow?.hInvoiceNo ?? "")
+  ).slice(0, 64);
+
+  if (!resolvedCustomerId && resolvedHInvoiceNo) {
+    const [bRow] = await db
+      .select({ customerId: bills.customerId })
+      .from(bills)
+      .where(eq(bills.invoiceNo, resolvedHInvoiceNo))
+      .limit(1);
+    if (bRow?.customerId) resolvedCustomerId = bRow.customerId;
+  }
+  if (resolvedCustomerId && (!resolvedCustomerName || !resolvedCustomerTel)) {
+    const [cRow] = await db
+      .select({
+        nameEn: customers.nameEn,
+        nameZh: customers.nameZh,
+        legacyId: customers.legacyId,
+        phone: customers.phone,
+        phone2: customers.phone2,
+      })
+      .from(customers)
+      .where(eq(customers.id, resolvedCustomerId))
+      .limit(1);
+    if (cRow) {
+      if (!resolvedCustomerName) resolvedCustomerName = formatHarpCustomerName(cRow).slice(0, 200);
+      if (!resolvedCustomerTel) resolvedCustomerTel = (cRow.phone || cRow.phone2 || "").trim().slice(0, 80);
+    }
+  }
+
   const values = {
     productId,
     sku: resolvedSku.slice(0, 40),
@@ -407,12 +512,12 @@ export async function upsertHarpInventoryRecord(input: {
     isSecondhand: input.isSecondhand !== undefined ? Boolean(input.isSecondhand) : Boolean(existingRow?.isSecondhand),
     inventoryStatus: input.inventoryStatus ?? (existingRow?.inventoryStatus as HarpInventoryStatus | undefined) ?? "IN_STOCK",
     location: ((input.location !== undefined ? input.location.trim() : existingRow?.location) || "Centre").slice(0, 80),
-    customerId: input.customerId !== undefined ? input.customerId : (existingRow?.customerId ?? null),
-    customerName: (input.customerName !== undefined ? input.customerName.trim() : (existingRow?.customerName ?? "")).slice(0, 200),
-    customerTel: (input.customerTel !== undefined ? input.customerTel.trim() : (existingRow?.customerTel ?? "")).slice(0, 80),
+    customerId: resolvedCustomerId,
+    customerName: resolvedCustomerName,
+    customerTel: resolvedCustomerTel,
     ovNo: (input.ovNo !== undefined ? input.ovNo.trim() : (existingRow?.ovNo ?? "")).slice(0, 80),
     poNo: (input.poNo !== undefined ? input.poNo.trim() : (existingRow?.poNo ?? "")).slice(0, 80),
-    hInvoiceNo: (input.hInvoiceNo !== undefined ? input.hInvoiceNo.trim() : (existingRow?.hInvoiceNo ?? "")).slice(0, 64),
+    hInvoiceNo: resolvedHInvoiceNo,
     dInvoiceNo: (input.dInvoiceNo !== undefined ? input.dInvoiceNo.trim() : (existingRow?.dInvoiceNo ?? "")).slice(0, 64),
     arrivalTime: (input.arrivalTime !== undefined ? input.arrivalTime.trim() : (existingRow?.arrivalTime ?? "")).slice(0, 80),
     teacherName: (input.teacherName !== undefined ? input.teacherName.trim() : (existingRow?.teacherName ?? "")).slice(0, 160),

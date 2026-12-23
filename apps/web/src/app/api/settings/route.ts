@@ -37,6 +37,7 @@ export async function GET() {
       clientId,
       hasClientSecret: hasDbSecret || Boolean(process.env.GOOGLE_CONTACTS_CLIENT_SECRET?.trim()),
       hasRefreshToken: hasDbRefresh || Boolean(process.env.GOOGLE_CONTACTS_REFRESH_TOKEN?.trim()),
+      connectedAtIso: typeof gcObj.connectedAtIso === "string" ? gcObj.connectedAtIso : null,
       configured: Boolean((clientId && hasDbSecret && hasDbRefresh) || hasEnvCreds),
     },
   };
@@ -84,6 +85,8 @@ export async function POST(request: Request) {
         typeof nextValue.refreshToken === "string" && nextValue.refreshToken.trim()
           ? nextValue.refreshToken.trim()
           : String(existing.refreshToken ?? ""),
+      connectedAtIso:
+        typeof existing.connectedAtIso === "string" ? existing.connectedAtIso : null,
     };
   }
 

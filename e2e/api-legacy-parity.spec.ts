@@ -1604,4 +1604,161 @@ test.describe("Modules 1-12: Full-Stack API, Hardware Bridge & Legacy V47 Parity
     const valDouble = await request.get(`/api/erun-maint?section=validate_coupon&code=${encodeURIComponent(code)}&subtotal=113`);
     expect(valDouble.status()).toBe(422);
   });
+
+  test("Harp Inventory Customer Info: Held harp order promoted on deposit populates customerName & customerTel, and void clears them", async ({
+    request,
+  }) => {
+    await loginApi(request, { pin: "000000" });
+    const sn = `E2E-HARP-${Date.now()}`;
+
+    // 1. Add an IN_STOCK harp inventory item
+    const createHarpRes = await request.post("/api/harps", {
+      data: {
+        kind: "inventory_upsert",
+        sku: "HCSVL141",
+        brand: "Salvi",
+        model: "M2",
+        serialNo: sn,
+        color: "Mahogany",
+        inventoryStatus: "IN_STOCK",
+        location: "Centre / Warehouse",
+      },
+    });
+    expect(createHarpRes.status()).toBe(201);
+
+    // 2. Create a new customer with name & phone
+    const custRes = await request.post("/api/customers", {
+      data: {
+        nameZh: "測試豎琴客戶",
+        nameEn: "E2E Harp Client",
+        phone: "91112222",
+      },
+    });
+    expect(custRes.status()).toBe(201);
+    const cust = (await custRes.json()) as { id: number; legacyId: string };
+
+    // 3. Create a HELD retail sale with that harp S/N and customer
+    const heldRes = await request.post("/api/bills", {
+      data: {
+        clientIdempotencyKey: `e2e-harp-held-${Date.now()}`,
+        docType: "RETAIL_SALE",
+        status: "held",
+        customerId: cust.id,
+        lines: [
+          {
+            sku: "HCSVL141",
+            nameZh: "Salvi M2",
+            categoryC1: 0,
+            quantity: 1,
+            unitPriceHkd: 100000,
+            serialNo: sn,
+          },
+        ],
+        initialPayments: [],
+      },
+    });
+    expect(heldRes.status()).toBe(201);
+    const heldBill = (await heldRes.json()) as { invoiceNo: string };
+
+    // 4. Promote the held bill with a partial deposit via /api/invoices/[invoiceNo]/payments
+    const settleRes = await request.post(`/api/invoices/${encodeURIComponent(heldBill.invoiceNo)}/payments`, {
+      data: {
+        clientIdempotencyKey: `e2e-harp-dep-${Date.now()}`,
+        tenderCode: "BANK_XFER",
+        amountHkd: 10000,
+        remarks: "Deposit",
+      },
+    });
+    expect(settleRes.status()).toBe(200);
+
+    // 5. Harplist inventory screen MUST display customerName (with legacyId) and customerTel
+    const invRes = await request.get(`/api/harps?tab=list&q=${encodeURIComponent(sn)}`);
+    expect(invRes.status()).toBe(200);
+    const invBody = (await invRes.json()) as {
+      items: Array<{
+        serialNo: string;
+        inventoryStatus: string;
+        hInvoiceNo: string;
+        customerId: number | null;
+        customerName: string;
+        customerTel: string;
+      }>;
+    };
+    const row = invBody.items.find((r) => r.serialNo === sn);
+    expect(row).toBeDefined();
+    expect(row?.inventoryStatus).toBe("SOLD_PENDING_DELIVERY");
+    expect(row?.hInvoiceNo).toBe(heldBill.invoiceNo);
+    expect(row?.customerId).toBe(cust.id);
+    expect(row?.customerName).toContain("E2E Harp Client");
+    expect(row?.customerName).toContain(cust.legacyId);
+    expect(row?.customerTel).toBe("91112222");
+
+    // 6. Voiding the bill returns harp to IN_STOCK and clears customer info
+    const voidRes = await request.post(`/api/bills/${encodeURIComponent(heldBill.invoiceNo)}/void`, {
+      data: { reason: "E2E cleanup test" },
+    });
+    expect(voidRes.status()).toBe(200);
+
+    const invAfterVoid = (await (await request.get(`/api/harps?tab=list&q=${encodeURIComponent(sn)}`)).json()) as {
+      items: Array<{
+        serialNo: string;
+        inventoryStatus: string;
+        hInvoiceNo: string;
+        customerId: number | null;
+        customerName: string;
+        customerTel: string;
+      }>;
+    };
+    const cleared = invAfterVoid.items.find((r) => r.serialNo === sn);
+    expect(cleared?.inventoryStatus).toBe("IN_STOCK");
+    expect(cleared?.hInvoiceNo).toBe("");
+    expect(cleared?.customerId).toBeNull();
+    expect(cleared?.customerName).toBe("");
+    expect(cleared?.customerTel).toBe("");
+  });
+
+  test("Google Contacts OAuth 2 routes: start redirect, state validation, & test endpoint", async ({ request }) => {
+    await loginApi(request, { pin: "000000" });
+
+    // Save temporary OAuth Client ID + Secret in app_settings
+    const saveRes = await request.post("/api/settings", {
+      data: {
+        key: "google_contacts",
+        shopId: 0,
+        value: {
+          enabled: true,
+          accountEmail: "hk.harpcentre@gmail.com",
+          clientId: "e2e-test-client.apps.googleusercontent.com",
+          clientSecret: "GOCSPX-e2e-test-secret",
+          refreshToken: "",
+        },
+      },
+    });
+    expect(saveRes.status()).toBe(200);
+
+    // /api/google-contacts/oauth/start returns 307/302 redirect to Google OAuth 2 consent URL with contacts scope
+    const startRes = await request.get("/api/google-contacts/oauth/start", { maxRedirects: 0 });
+    expect([302, 307]).toContain(startRes.status());
+    const loc = startRes.headers()["location"] ?? "";
+    expect(loc).toContain("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(loc).toContain("client_id=e2e-test-client.apps.googleusercontent.com");
+    expect(loc).toContain("access_type=offline");
+    expect(loc).toContain("prompt=consent");
+    expect(loc).toContain("login_hint=hk.harpcentre%40gmail.com");
+    expect(loc).toContain("api%2Fgoogle-contacts%2Foauth%2Fcallback");
+
+    // /api/google-contacts/oauth/callback rejects mismatched state cleanly (redirects back to /backoffice/settings?google_oauth=error)
+    const badCbRes = await request.get("/api/google-contacts/oauth/callback?code=fake&state=wrongstate", {
+      maxRedirects: 0,
+    });
+    expect([302, 307]).toContain(badCbRes.status());
+    expect(badCbRes.headers()["location"] ?? "").toContain("/backoffice/settings?google_oauth=error");
+
+    // /api/google-contacts/test reports unconfigured cleanly (422) when no refresh token is saved yet
+    const testRes = await request.post("/api/google-contacts/test");
+    expect(testRes.status()).toBe(422);
+    const testBody = (await testRes.json()) as { ok: boolean; error?: string };
+    expect(testBody.ok).toBe(false);
+    expect(testBody.error).toContain("Client ID");
+  });
 });
