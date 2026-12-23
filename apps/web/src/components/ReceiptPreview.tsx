@@ -139,6 +139,7 @@ export function ReceiptPreview({
   printAdaptive = false,
   fluid = false,
   printPaperSize = "auto",
+  showCustomerAddress = true,
 }: {
   detail: ReceiptDetail;
   deliveryNoteMode?: boolean;
@@ -148,6 +149,7 @@ export function ReceiptPreview({
   printAdaptive?: boolean;
   fluid?: boolean;
   printPaperSize?: "auto" | "a4" | "a5" | "thermal80";
+  showCustomerAddress?: boolean;
 }) {
   const { bill } = detail;
   const tpl = resolveReceiptTemplate(detail.settings);
@@ -256,7 +258,7 @@ export function ReceiptPreview({
                 {isEn ? "Customer: " : "客戶："}
                 {isEn ? bill.customer.nameEn || bill.customer.nameZh : bill.customer.nameZh || bill.customer.nameEn} ({bill.customer.legacyId})
               </div>
-              {bill.customer.address ? (
+              {showCustomerAddress && bill.customer.address ? (
                 <div className={`text-[#333] ${fluid ? "text-[11px]" : "text-[10px]"}`}>
                   {isEn ? "Address: " : "地址："}
                   {bill.customer.address}

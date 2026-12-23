@@ -14,16 +14,70 @@ body {
 @media print {
   @page {
     margin: 10mm;
+    @top-left {
+      content: "";
+    }
+    @top-center {
+      content: "";
+    }
+    @top-right {
+      content: "";
+    }
+    @bottom-left {
+      content: "";
+    }
+    @bottom-center {
+      content: "";
+    }
+    @bottom-right {
+      content: "";
+    }
   }
 
   @page legacy-report {
     size: A4 landscape;
     margin: 10mm;
+    @top-left {
+      content: "";
+    }
+    @top-center {
+      content: "";
+    }
+    @top-right {
+      content: "";
+    }
+    @bottom-left {
+      content: "";
+    }
+    @bottom-center {
+      content: "";
+    }
+    @bottom-right {
+      content: "";
+    }
   }
 
   @page legacy-dayend-portrait {
     size: A4 portrait;
     margin: 10mm;
+    @top-left {
+      content: "";
+    }
+    @top-center {
+      content: "";
+    }
+    @top-right {
+      content: "";
+    }
+    @bottom-left {
+      content: "";
+    }
+    @bottom-center {
+      content: "";
+    }
+    @bottom-right {
+      content: "";
+    }
   }
 
   body {
@@ -93,9 +147,18 @@ body {
     min-height: 0 !important;
     margin: 0 !important;
     box-sizing: border-box !important;
+  }
+
+  .pos-adaptive-print-doc:not(.pos-print-formal) {
     padding: clamp(2mm, 2.2vw, 8mm) !important;
     font-size: clamp(10px, 1.85vw, 14.5px) !important;
     line-height: 1.45 !important;
+  }
+
+  .pos-adaptive-print-doc.pos-print-formal {
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
   }
 
   /* Full-page expansion for sheet formats (A4 / A5 / Auto); footer stays at bottom */
@@ -107,8 +170,16 @@ body {
     min-height: 272mm !important;
   }
 
+  .pos-adaptive-print-doc.pos-print-formal.pos-print-a4 {
+    min-height: 268mm !important;
+  }
+
   .pos-adaptive-print-doc.pos-print-a5 {
     min-height: 191mm !important;
+  }
+
+  .pos-adaptive-print-doc.pos-print-formal.pos-print-a5 {
+    min-height: 190mm !important;
   }
 
   .pos-adaptive-print-doc.pos-print-thermal {
@@ -125,15 +196,15 @@ body {
     page-break-inside: avoid !important;
   }
 
-  .pos-adaptive-print-doc .pos-print-title {
+  .pos-adaptive-print-doc:not(.pos-print-formal) .pos-print-title {
     font-size: clamp(18px, 3.5vw, 28px) !important;
   }
 
-  .pos-adaptive-print-doc .pos-print-meta {
+  .pos-adaptive-print-doc:not(.pos-print-formal) .pos-print-meta {
     font-size: clamp(9.5px, 1.6vw, 13px) !important;
   }
 
-  .pos-adaptive-print-doc .pos-print-table {
+  .pos-adaptive-print-doc:not(.pos-print-formal) .pos-print-table {
     width: 100% !important;
     font-size: clamp(10px, 1.8vw, 14px) !important;
   }
@@ -143,7 +214,7 @@ body {
     width: 22% !important;
   }
 
-  .pos-adaptive-print-doc .pos-print-total {
+  .pos-adaptive-print-doc:not(.pos-print-formal) .pos-print-total {
     font-size: clamp(12px, 2.15vw, 17px) !important;
   }
 

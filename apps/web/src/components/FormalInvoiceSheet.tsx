@@ -66,13 +66,19 @@ export function FormalInvoiceSheet({
   paperSize = "a4",
   printAdaptive = false,
   showCustomerAddress = false,
+  embeddedPreview = false,
+  compact = false,
+  suppressTestIds = false,
 }: {
   detail: ReceiptDetail;
   docTitle?: string;
   currency?: InvoiceCurrency;
-  paperSize?: "a4" | "a5";
+  paperSize?: "auto" | "a4" | "a5";
   printAdaptive?: boolean;
   showCustomerAddress?: boolean;
+  embeddedPreview?: boolean;
+  compact?: boolean;
+  suppressTestIds?: boolean;
 }) {
   const { bill, lines, payments } = detail;
   const tpl = resolveReceiptTemplate(detail.settings);
@@ -80,6 +86,9 @@ export function FormalInvoiceSheet({
   const fxRate = currency === "RMB" ? tpl.fxRates.RMB : currency === "USD" ? tpl.fxRates.USD : 1;
   const fmtCurAmt = (amountHkd: number) => formatInvoiceAmt(Number((amountHkd * fxRate).toFixed(2)));
   const isA5 = paperSize === "a5";
+  const isCompact = embeddedPreview && compact;
+  const printPaperClass =
+    paperSize === "a5" ? "pos-print-a5" : paperSize === "auto" ? "pos-print-auto" : "pos-print-a4";
 
   const issuedParts = formatHktDateParts(bill.issuedAtIso);
   const issuedDisplay = issuedParts.timeHm
@@ -145,23 +154,34 @@ export function FormalInvoiceSheet({
 
   return (
     <div
-      data-testid="formal-invoice-sheet"
+      data-testid={suppressTestIds ? undefined : "formal-invoice-sheet"}
       className={`mx-auto flex flex-col bg-white text-black ${
-        isA5
-          ? "w-[148mm] min-h-[190mm] border border-slate-300 p-5 text-[8.5pt] leading-[1.32] shadow-sm print:w-full print:min-h-[190mm] print:border-0 print:p-0 print:shadow-none"
-          : "w-full min-h-[268mm] text-[10pt] leading-[1.35] print:w-full print:min-h-[268mm] print:p-0"
+        isCompact
+          ? "w-full min-h-[420px] border border-slate-200 p-2.5 text-[7pt] leading-[1.3] shadow-xs"
+          : embeddedPreview
+            ? isA5
+              ? "w-full max-w-[148mm] min-h-[520px] border border-slate-200 p-5 text-[8.5pt] leading-[1.32] shadow-xs"
+              : "w-full min-h-[560px] border border-slate-200 p-6 text-[10pt] leading-[1.35] shadow-xs"
+            : isA5
+              ? "w-[148mm] min-h-[190mm] border border-slate-300 p-5 text-[8.5pt] leading-[1.32] shadow-sm print:w-full print:min-h-[190mm] print:border-0 print:p-0 print:shadow-none"
+              : "w-full min-h-[268mm] text-[10pt] leading-[1.35] print:w-full print:min-h-[268mm] print:p-0"
       } ${
-        printAdaptive
-          ? `pos-adaptive-print-doc pos-print-sheet ${isA5 ? "pos-print-a5" : "pos-print-a4"}`
-          : ""
+        printAdaptive ? `pos-adaptive-print-doc pos-print-sheet pos-print-formal ${printPaperClass}` : ""
       }`}
       style={{ fontFamily: "'Times New Roman', 'PMingLiU', Georgia, serif" }}
     >
       {/* Header: 5cm x 3cm Logo + Top-Right Address + Centered Title + Customer/Meta Row */}
       <div className="pos-print-header">
-        <div className="flex items-start justify-between gap-4">
-          <HarpCentreLogo variant="invoice" />
-          <div className={`text-right leading-[1.35] text-black ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
+        <div className={`flex items-start justify-between ${isCompact ? "gap-2" : "gap-4"}`}>
+          <HarpCentreLogo
+            variant={isCompact ? "invoice-compact" : "invoice"}
+            testId={suppressTestIds ? "" : undefined}
+          />
+          <div
+            className={`text-right leading-[1.35] text-black ${
+              isCompact ? "text-[6.5pt] leading-[1.28]" : isA5 ? "text-[8pt]" : "text-[9.5pt]"
+            }`}
+          >
             {tpl.addressLines.map((line, i) => (
               <div key={i}>{line}</div>
             ))}
@@ -169,22 +189,26 @@ export function FormalInvoiceSheet({
         </div>
 
         <h1
-          data-testid="invoice-doc-heading"
+          data-testid={suppressTestIds ? undefined : "invoice-doc-heading"}
           className={`pos-print-title mt-1 text-center font-normal leading-tight text-black ${
-            isA5 ? "text-[18pt]" : "text-[22pt]"
+            isCompact ? "text-[14pt]" : isA5 ? "text-[18pt]" : "text-[22pt]"
           }`}
         >
           {docTitle}
         </h1>
 
         <div
-          className={`pos-print-meta mt-5 flex items-start justify-between gap-4 pb-4 ${
-            isA5 ? "text-[8.5pt]" : "text-[9.5pt]"
+          className={`pos-print-meta flex items-start justify-between ${
+            isCompact
+              ? "mt-2 gap-2 pb-2 text-[7pt]"
+              : isA5
+                ? "mt-5 gap-4 pb-4 text-[8.5pt]"
+                : "mt-5 gap-4 pb-4 text-[9.5pt]"
           }`}
         >
-          <div className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-0.5">
+          <div className={`grid min-w-0 grid-cols-[auto_1fr] gap-y-0.5 ${isCompact ? "gap-x-2" : "gap-x-8"}`}>
             <span>Customer:</span>
-            <div>
+            <div className="min-w-0">
               <div>{customerDisplay}</div>
               {showCustomerAddress && bill.customer?.address ? (
                 <div className="mt-0.5 whitespace-pre-wrap text-[#222]">
@@ -193,7 +217,7 @@ export function FormalInvoiceSheet({
               ) : null}
             </div>
           </div>
-          <div className="grid grid-cols-[auto_auto] gap-x-8 gap-y-0.5">
+          <div className={`grid shrink-0 grid-cols-[auto_auto] gap-y-0.5 ${isCompact ? "gap-x-2" : "gap-x-8"}`}>
             <span>Invoice:</span>
             <span>{bill.invoiceNo}</span>
             <span>Date:</span>
@@ -203,25 +227,55 @@ export function FormalInvoiceSheet({
       </div>
 
       {/* Body: 6-Column Items Table + Deposit Paid + Delivery Order */}
-      <div className="pos-print-body flex-1 border-t border-black pt-3">
+      <div className={`pos-print-body flex-1 border-t border-black ${isCompact ? "pt-1.5" : "pt-3"}`}>
         <table
-          data-testid="invoice-items-table"
-          className={`w-full border-collapse text-black ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}
+          data-testid={suppressTestIds ? undefined : "invoice-items-table"}
+          className={`w-full border-collapse text-black ${
+            isCompact ? "text-[6.5pt]" : isA5 ? "text-[8pt]" : "text-[9.5pt]"
+          }`}
         >
           <thead>
             <tr className="text-left font-bold">
-              <th className={`pb-1 pr-2 font-bold ${isA5 ? "w-[18%]" : "w-[17%]"}`}>Prod Code</th>
-              <th className={`pb-1 pr-2 font-bold ${isA5 ? "w-[41%]" : "w-[43%]"}`}>Item Description</th>
-              <th className={`pb-1 pr-2 text-right font-bold whitespace-nowrap ${isA5 ? "w-[12%]" : "w-[12%]"}`}>
+              <th
+                className={`pb-1 font-bold ${
+                  isCompact ? "w-[18%] pr-1" : isA5 ? "w-[18%] pr-2" : "w-[17%] pr-2"
+                }`}
+              >
+                Prod Code
+              </th>
+              <th
+                className={`pb-1 font-bold ${
+                  isCompact ? "w-[36%] pr-1" : isA5 ? "w-[41%] pr-2" : "w-[43%] pr-2"
+                }`}
+              >
+                Item Description
+              </th>
+              <th
+                className={`pb-1 text-right font-bold whitespace-nowrap ${
+                  isCompact ? "w-[13%] pr-1" : "w-[12%] pr-2"
+                }`}
+              >
                 Unit Price
               </th>
-              <th className={`pb-1 pr-2 text-right font-bold whitespace-nowrap ${isA5 ? "w-[10%]" : "w-[10%]"}`}>
+              <th
+                className={`pb-1 text-right font-bold whitespace-nowrap ${
+                  isCompact ? "w-[11%] pr-1" : "w-[10%] pr-2"
+                }`}
+              >
                 Discount
               </th>
-              <th className={`pb-1 pr-2 text-right font-bold whitespace-nowrap ${isA5 ? "w-[7%]" : "w-[7%]"}`}>
+              <th
+                className={`pb-1 text-right font-bold whitespace-nowrap ${
+                  isCompact ? "w-[8%] pr-1" : "w-[7%] pr-2"
+                }`}
+              >
                 Qty
               </th>
-              <th className={`pb-1 text-right font-bold whitespace-nowrap ${isA5 ? "w-[12%]" : "w-[11%]"}`}>
+              <th
+                className={`pb-1 text-right font-bold whitespace-nowrap ${
+                  isCompact ? "w-[14%]" : isA5 ? "w-[12%]" : "w-[11%]"
+                }`}
+              >
                 Amt.
               </th>
             </tr>
@@ -234,13 +288,14 @@ export function FormalInvoiceSheet({
                   : (line.lineDiscountAmountHkd ?? 0) > 0.005
                     ? `-${fmtCurAmt(line.lineDiscountAmountHkd!)}`
                     : "";
+              const cellPad = isCompact ? "py-1 pr-1" : "py-1.5 pr-2";
               return (
                 <tr
                   key={line.lineNo}
                   className={`align-top ${line.cancelled ? "text-[#999] line-through" : ""}`}
                 >
-                  <td className="py-1.5 pr-2 whitespace-nowrap">{line.ubc || line.sku}</td>
-                  <td className="py-1.5 pr-2">
+                  <td className={`${cellPad} whitespace-nowrap`}>{line.ubc || line.sku}</td>
+                  <td className={cellPad}>
                     <div>
                       {line.nameEn || line.nameZh}
                       {line.colorName ? <span className="ml-1">({line.colorName})</span> : null}
@@ -253,16 +308,16 @@ export function FormalInvoiceSheet({
                       <div className="whitespace-pre-wrap">{line.notes}</div>
                     ) : null}
                   </td>
-                  <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                  <td className={`${cellPad} text-right whitespace-nowrap`}>
                     {fmtCurAmt(line.unitPriceHkd)}
                   </td>
-                  <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                  <td className={`${cellPad} text-right whitespace-nowrap`}>
                     {discountDisplay}
                   </td>
-                  <td className="py-1.5 pr-2 text-right whitespace-nowrap">
+                  <td className={`${cellPad} text-right whitespace-nowrap`}>
                     {formatInvoiceQty(line.quantity)}
                   </td>
-                  <td className="py-1.5 text-right whitespace-nowrap">
+                  <td className={`${isCompact ? "py-1" : "py-1.5"} text-right whitespace-nowrap`}>
                     {fmtCurAmt(line.lineTotalHkd)}
                   </td>
                 </tr>
@@ -272,9 +327,13 @@ export function FormalInvoiceSheet({
         </table>
 
         {showDepositSection ? (
-          <div className={`mt-4 ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
+          <div
+            className={
+              isCompact ? "mt-2 text-[6.5pt]" : isA5 ? "mt-4 text-[8pt]" : "mt-4 text-[9.5pt]"
+            }
+          >
             <div className="font-bold">Deposit Paid:</div>
-            <div className="mt-0.5 space-y-0.5 pl-6">
+            <div className={`mt-0.5 space-y-0.5 ${isCompact ? "pl-3" : "pl-6"}`}>
               {payments.map((p, idx) => {
                 const pDate = formatHktDateParts(p.paidAtIso).dateSlash;
                 const methodName =
@@ -287,10 +346,12 @@ export function FormalInvoiceSheet({
                 return (
                   <div
                     key={`${p.id ?? idx}-${p.tenderCode}`}
-                    className="flex items-baseline gap-8"
+                    className={`flex items-baseline ${isCompact ? "gap-2.5" : "gap-8"}`}
                   >
-                    <span className="w-[74px] shrink-0 whitespace-nowrap">{pDate}</span>
-                    <span className="min-w-[130px] shrink-0">
+                    <span className={`shrink-0 whitespace-nowrap ${isCompact ? "w-[48px]" : "w-[74px]"}`}>
+                      {pDate}
+                    </span>
+                    <span className={isCompact ? "min-w-0 flex-1" : "min-w-[130px] shrink-0"}>
                       {methodName}
                       {refSuffix}
                     </span>
@@ -305,9 +366,13 @@ export function FormalInvoiceSheet({
         ) : null}
 
         {bill.delivery ? (
-          <div className={`mt-3 ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
+          <div
+            className={
+              isCompact ? "mt-2 text-[6.5pt]" : isA5 ? "mt-3 text-[8pt]" : "mt-3 text-[9.5pt]"
+            }
+          >
             <div className="font-bold">Delivery Order:</div>
-            <div className="mt-0.5 space-y-0.5 pl-6">
+            <div className={`mt-0.5 space-y-0.5 ${isCompact ? "pl-3" : "pl-6"}`}>
               <div className="whitespace-pre-wrap">
                 {`${deliveryCode}  ${deliveryRefNo}  Qty:${formatInvoiceQty(totalQty)}  ${deliveryDateLabel}  ${deliveryModeLabel}`}
               </div>
@@ -321,7 +386,11 @@ export function FormalInvoiceSheet({
         ) : null}
 
         {bill.notes ? (
-          <div className={`mt-3 whitespace-pre-wrap ${isA5 ? "text-[8pt]" : "text-[9.5pt]"}`}>
+          <div
+            className={`whitespace-pre-wrap ${
+              isCompact ? "mt-2 text-[6.5pt]" : isA5 ? "mt-3 text-[8pt]" : "mt-3 text-[9.5pt]"
+            }`}
+          >
             <span className="font-bold">Remarks: </span>
             {bill.notes}
           </div>
@@ -331,20 +400,24 @@ export function FormalInvoiceSheet({
       {/* Footer: Totals Summary + Bank Details + Terms/Staff + Contact */}
       <div className="pos-print-footer mt-auto break-inside-avoid border-t border-black pt-2">
         <div
-          className={`flex items-start justify-between gap-4 ${
-            isA5 ? "text-[8.5pt]" : "text-[10pt]"
+          className={`flex items-start justify-between ${
+            isCompact
+              ? "gap-2 text-[6.8pt]"
+              : isA5
+                ? "gap-4 text-[8.5pt]"
+                : "gap-4 text-[10pt]"
           }`}
         >
           {/* Left: Tender + status + deposit/payment breakdown */}
           <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-6">
+            <div className={`flex flex-wrap items-baseline ${isCompact ? "gap-x-2" : "gap-6"}`}>
               <span>Tender</span>
               <span>{tenderStatusLabel}</span>
             </div>
-            <div className="mt-0.5 space-y-0.5 pl-3">
+            <div className={`mt-0.5 space-y-0.5 ${isCompact ? "pl-1.5" : "pl-3"}`}>
               {showDepositSection ? (
                 bill.paidAmountHkd > 0.005 ? (
-                  <div className="flex items-baseline gap-6">
+                  <div className={`flex items-baseline ${isCompact ? "gap-2" : "gap-6"}`}>
                     <span>Deposit</span>
                     <span className="tabular-nums">
                       {`${curMeta.subSymbol}${fmtCurAmt(bill.paidAmountHkd)}`}
@@ -363,7 +436,7 @@ export function FormalInvoiceSheet({
                   return (
                     <div
                       key={`tender-${p.id ?? idx}-${p.tenderCode}`}
-                      className="flex items-baseline gap-6"
+                      className={`flex items-baseline ${isCompact ? "gap-2" : "gap-6"}`}
                     >
                       <span>
                         {methodName}
@@ -386,8 +459,10 @@ export function FormalInvoiceSheet({
 
           {/* Right: Subtotal / Discount / Total / Deposit / Balance */}
           <div
-            data-testid="invoice-totals-summary"
-            className="grid shrink-0 grid-cols-[auto_auto] gap-x-6 gap-y-0.5 text-left"
+            data-testid={suppressTestIds ? undefined : "invoice-totals-summary"}
+            className={`grid shrink-0 grid-cols-[auto_auto] gap-y-0.5 text-left ${
+              isCompact ? "gap-x-2" : "gap-x-6"
+            }`}
           >
             <span>Subtotal:</span>
             <span className="text-right tabular-nums">
@@ -400,7 +475,10 @@ export function FormalInvoiceSheet({
                 : `${curMeta.subSymbol}0.0`}
             </span>
             <span className="font-bold">Total:</span>
-            <span data-testid="invoice-total-value" className="text-right font-bold tabular-nums">
+            <span
+              data-testid={suppressTestIds ? undefined : "invoice-total-value"}
+              className="text-right font-bold tabular-nums"
+            >
               {`${curMeta.totalPrefix}${fmtCurAmt(bill.netAmountHkd)}`}
             </span>
             <span>Deposit:</span>
@@ -413,8 +491,14 @@ export function FormalInvoiceSheet({
             </span>
             {currency !== "HK" ? (
               <>
-                <span className="text-[8pt] text-[#555]">FX Rate:</span>
-                <span className="text-right text-[8pt] text-[#555] tabular-nums">
+                <span className={isCompact ? "text-[6pt] text-[#555]" : "text-[8pt] text-[#555]"}>
+                  FX Rate:
+                </span>
+                <span
+                  className={`text-right tabular-nums ${
+                    isCompact ? "text-[6pt] text-[#555]" : "text-[8pt] text-[#555]"
+                  }`}
+                >
                   {`1 HKD = ${fxRate} ${currency}`}
                 </span>
               </>
@@ -424,8 +508,12 @@ export function FormalInvoiceSheet({
 
         {/* Bank Details */}
         <div
-          className={`mt-7 space-y-1 text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.3]" : "text-[8.5pt] leading-[1.35]"
+          className={`text-black ${
+            isCompact
+              ? "mt-3 space-y-0.5 text-[6.5pt] leading-[1.28]"
+              : isA5
+                ? "mt-7 space-y-1 text-[7.5pt] leading-[1.3]"
+                : "mt-7 space-y-1 text-[8.5pt] leading-[1.35]"
           }`}
         >
           <div>Bank Name: {tpl.bankName}</div>
@@ -442,27 +530,41 @@ export function FormalInvoiceSheet({
 
         {/* Terms & Staff */}
         <div
-          className={`mt-3 flex items-start justify-between gap-4 text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+          className={`flex items-start justify-between text-black ${
+            isCompact
+              ? "mt-2 gap-2 text-[6.5pt] leading-[1.3]"
+              : isA5
+                ? "mt-3 gap-4 text-[7.5pt] leading-[1.35]"
+                : "mt-3 gap-4 text-[8.5pt] leading-[1.4]"
           }`}
         >
           <div>
             {tpl.termsLines.map((line, i) => (
-              <div key={i} className={i === 0 ? "" : "pl-11"}>
+              <div key={i} className={i === 0 ? "" : isCompact ? "pl-6" : "pl-11"}>
                 {i === 0 ? `Terms: ${line}` : line}
               </div>
             ))}
           </div>
-          <div className="flex shrink-0 items-baseline gap-8 whitespace-nowrap pt-2">
+          <div
+            className={`flex shrink-0 items-baseline whitespace-nowrap ${
+              isCompact ? "gap-2 pt-1" : "gap-8 pt-2"
+            }`}
+          >
             <span>Staff:</span>
-            <span className="min-w-[60px] text-left">{staffName}</span>
+            <span className={`text-left ${isCompact ? "min-w-[32px]" : "min-w-[60px]"}`}>
+              {staffName}
+            </span>
           </div>
         </div>
 
         {/* Centered Contact Footer */}
         <div
-          className={`mt-3 text-center text-black ${
-            isA5 ? "text-[7.5pt] leading-[1.35]" : "text-[8.5pt] leading-[1.4]"
+          className={`text-center text-black ${
+            isCompact
+              ? "mt-2 text-[6.5pt] leading-[1.3]"
+              : isA5
+                ? "mt-3 text-[7.5pt] leading-[1.35]"
+                : "mt-3 text-[8.5pt] leading-[1.4]"
           }`}
         >
           <div>{tpl.website}</div>

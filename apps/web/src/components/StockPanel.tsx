@@ -803,10 +803,10 @@ export function StockPanel({
         </div>
       </div>
 
-      {error ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">系統訊息 - 052：{error}</div> : null}
-      {statusMsg ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#0a7a2f]">{statusMsg}</div> : null}
+      {error ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000] print:hidden">系統訊息 - 052：{error}</div> : null}
+      {statusMsg ? <div className="bg-[#ffffe1] px-2 py-1 text-[12px] text-[#0a7a2f] print:hidden">{statusMsg}</div> : null}
       {stocktakeMode ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-[#aca899] bg-[#fff8dc] px-3 py-1.5 text-[12px]">
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#aca899] bg-[#fff8dc] px-3 py-1.5 text-[12px] print:hidden">
           <span>輸入點存模式 (XC=93)：請於表格「實盤數」輸入數量或匯入 Excel。</span>
           <input
             ref={importInputRef}

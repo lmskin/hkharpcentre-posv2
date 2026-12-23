@@ -107,9 +107,10 @@ export default function DayEndBackOfficePage() {
       <div className={showDayEndReports ? "print:hidden" : ""}>
       <div className="flex items-center border-b border-[#d4d0c8] px-2 py-1 text-[12px] font-bold">
         <span>日結 - DayendInput</span>
+        <span className="ml-3 hidden font-mono font-normal print:inline">營業日期：{date}</span>
         <span className="ml-auto font-normal">BatchHeader / DayendPad</span>
       </div>
-      <div className="flex items-center gap-2 border-b border-[#aca899] p-2 text-[12px]">
+      <div className="flex items-center gap-2 border-b border-[#aca899] p-2 text-[12px] print:hidden">
         <label>營業日期<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="ml-2 border border-[#7f9db9] bg-white px-2 py-1" /></label>
         <button type="button" className={button} onClick={() => void loadPreview(date)}>重新計算</button>
         <button type="button" className={button} onClick={() => window.print()}>列印預覽</button>
@@ -121,7 +122,7 @@ export default function DayEndBackOfficePage() {
         <button type="button" className={`${button} bg-[#e1dfff]`} onClick={() => router.push("/")}>離開</button>
       </div>
       {message ? (
-        <div className="flex items-center justify-between border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000]">
+        <div className="flex items-center justify-between border-b border-[#aca899] bg-[#ffffe1] px-2 py-1 text-[12px] text-[#c00000] print:hidden">
           <span>系統訊息 - 055：{message}</span>
           <div className="flex items-center gap-2">
             {dePrintItemBill ? (
@@ -160,19 +161,19 @@ export default function DayEndBackOfficePage() {
           </div>
         </>
       ) : null}
-      <div className="grid min-h-[390px] grid-cols-[minmax(0,1fr)_360px]">
-        <div className="overflow-auto bg-white">
+      <div className="grid min-h-[390px] grid-cols-[minmax(0,1fr)_360px] print:min-h-0 print:grid-cols-1">
+        <div className="overflow-auto bg-white print:overflow-visible">
           <div className="border-b border-[#aca899] bg-[#e8eef5] px-2 py-1 text-[12px] font-bold">DayendPad · 付款方式點算</div>
-          <table className="w-full border-collapse text-[12px]"><thead><tr className="bg-[#f4f7fa] text-left"><th className={`${cell} font-normal`}>方法</th><th className={`${cell} text-right font-normal`}>交易數</th><th className={`${cell} text-right font-normal`}>系統應收</th><th className={`${cell} text-right font-normal`}>實點金額</th><th className={`${cell} text-right font-normal`}>差額</th></tr></thead><tbody>{preview?.collectedByTender.map((row) => { const actual = counted[row.tenderCode] === undefined || counted[row.tenderCode] === "" ? row.collectedAmountHkd : Number(counted[row.tenderCode]); return <tr key={row.tenderCode}><td className={`${cell} font-mono font-bold`}>{row.tenderCode}</td><td className={`${cell} text-right`}>{row.txCount}</td><td className={`${cell} text-right font-mono`}>{formatHkd(row.collectedAmountHkd)}</td><td className={`${cell} text-right`}><input type="number" min="0" step="0.01" disabled={Boolean(closedBatch)} value={counted[row.tenderCode] ?? row.collectedAmountHkd} onChange={(event) => setCounted((current) => ({ ...current, [row.tenderCode]: event.target.value }))} className="w-28 border border-[#7f9db9] bg-white px-2 py-0.5 text-right font-mono disabled:bg-[#e8e8e8]" /></td><td className={`${cell} text-right font-mono ${actual - row.collectedAmountHkd === 0 ? "" : "text-[#c00000]"}`}>{formatHkd(actual - row.collectedAmountHkd)}</td></tr>; })}</tbody><tfoot><tr className="bg-[#ffffe1] font-bold"><td className={cell}>總計</td><td className={cell} /><td className={`${cell} text-right`}>{formatHkd(expectedTotal)}</td><td className={`${cell} text-right`}>{formatHkd(countedTotal)}</td><td className={`${cell} text-right`}>{formatHkd(countedTotal - expectedTotal)}</td></tr></tfoot></table>
+          <table className="w-full border-collapse text-[12px]"><thead><tr className="bg-[#f4f7fa] text-left"><th className={`${cell} font-normal`}>方法</th><th className={`${cell} text-right font-normal`}>交易數</th><th className={`${cell} text-right font-normal`}>系統應收</th><th className={`${cell} text-right font-normal`}>實點金額</th><th className={`${cell} text-right font-normal`}>差額</th></tr></thead><tbody>{preview?.collectedByTender.map((row) => { const actual = counted[row.tenderCode] === undefined || counted[row.tenderCode] === "" ? row.collectedAmountHkd : Number(counted[row.tenderCode]); return <tr key={row.tenderCode}><td className={`${cell} font-mono font-bold`}>{row.tenderCode}</td><td className={`${cell} text-right`}>{row.txCount}</td><td className={`${cell} text-right font-mono`}>{formatHkd(row.collectedAmountHkd)}</td><td className={`${cell} text-right`}><input type="number" min="0" step="0.01" disabled={Boolean(closedBatch)} value={counted[row.tenderCode] ?? row.collectedAmountHkd} onChange={(event) => setCounted((current) => ({ ...current, [row.tenderCode]: event.target.value }))} className="w-28 border border-[#7f9db9] bg-white px-2 py-0.5 text-right font-mono disabled:bg-[#e8e8e8] print:border-0 print:bg-transparent print:px-0" /></td><td className={`${cell} text-right font-mono ${actual - row.collectedAmountHkd === 0 ? "" : "text-[#c00000]"}`}>{formatHkd(actual - row.collectedAmountHkd)}</td></tr>; })}</tbody><tfoot><tr className="bg-[#ffffe1] font-bold"><td className={cell}>總計</td><td className={cell} /><td className={`${cell} text-right`}>{formatHkd(expectedTotal)}</td><td className={`${cell} text-right`}>{formatHkd(countedTotal)}</td><td className={`${cell} text-right`}>{formatHkd(countedTotal - expectedTotal)}</td></tr></tfoot></table>
           {preview && preview.collectedByTender.length === 0 ? <div className="p-8 text-center text-[12px] text-[#666]">{date} 暫無收款記錄</div> : null}
         </div>
-        <div className="overflow-auto border-l border-[#aca899] bg-white">
+        <div className="overflow-auto border-l border-[#aca899] bg-white print:overflow-visible print:border-l-0 print:border-t">
           <div className="border-b border-[#aca899] bg-[#e8eef5] px-2 py-1 text-[12px] font-bold">DayEndList · 最近批次</div>
           <table className="w-full border-collapse text-[11px]"><thead><tr className="text-left"><th className={`${cell} font-normal`}>日期</th><th className={`${cell} font-normal`}>批次</th><th className={`${cell} font-normal`}>狀態</th><th className={`${cell} text-right font-normal`}>收款</th></tr></thead><tbody>{preview?.recentBatches.map((batch) => <tr key={batch.id} className={batch.businessDate === date ? "bg-[#ffffe1]" : ""}><td className={`${cell} font-mono`}>{batch.businessDate}</td><td className={cell}>#{batch.batchNo}</td><td className={cell}>{batch.status === "closed" ? "已封存" : batch.status}</td><td className={`${cell} text-right font-mono`}>{formatHkd(batch.collectedPaymentsTotalHkd)}</td></tr>)}</tbody></table>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#aca899] px-2 py-1.5 text-[11px] text-[#333]">
-        <span>完成後，當日已完成單據會變為「已封存」，新交易及取消單會被拒絕（F1 離開）。</span>
+        <span className="print:hidden">完成後，當日已完成單據會變為「已封存」，新交易及取消單會被拒絕（F1 離開）。</span>
         <span className="font-mono">收銀員簽署 : ____________________　　店主管核實 : ____________________</span>
       </div>
       </div>

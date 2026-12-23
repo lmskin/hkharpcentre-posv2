@@ -167,17 +167,17 @@ export function LegacyReceiptReportView({
   })();
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 bg-[#f0f0f0]">
+    <div className="flex min-h-0 min-w-0 flex-1 bg-[#f0f0f0] print:bg-white">
       {/* Receipt canvas */}
       <div
         ref={scrollRef}
-        className="relative min-h-0 flex-1 overflow-auto bg-[#ececec] p-4"
+        className="relative min-h-0 flex-1 overflow-auto bg-[#ececec] p-4 print:overflow-visible print:bg-white print:p-0"
         onKeyDown={(e) => {
           if (e.key === "Escape") e.preventDefault();
         }}
       >
         {showDatePicker ? (
-          <div className="mb-3 flex items-center justify-center gap-2 border border-[#7f9db9] bg-white p-2 text-[12px] text-black shadow-sm">
+          <div className="mb-3 flex items-center justify-center gap-2 border border-[#7f9db9] bg-white p-2 text-[12px] text-black shadow-sm print:hidden">
             {isMonthly ? (
               <label>
                 月份
@@ -219,7 +219,7 @@ export function LegacyReceiptReportView({
           <div className="p-8 text-center text-[12px] text-black">讀取報表中…</div>
         ) : (
           <div
-            className="mx-auto w-[310px] border border-[#bdbdbd] bg-white px-5 py-4 text-[12px] text-black shadow-sm"
+            className="mx-auto w-[310px] border border-[#bdbdbd] bg-white px-5 py-4 text-[12px] text-black shadow-sm print:border-0 print:shadow-none"
             style={{ fontFamily: "'Microsoft JhengHei', Tahoma, sans-serif" }}
           >
             <HarpCentreLogo compact />
@@ -463,7 +463,7 @@ export function LegacyReceiptReportView({
       </div>
 
       {/* Vertical toolbar along right edge of receipt canvas (Screens 028, 029, 035, 036) */}
-      <div className="flex w-9 flex-col items-center border-l border-[#aca899] bg-[#f0f0f0] py-1">
+      <div className="flex w-9 flex-col items-center border-l border-[#aca899] bg-[#f0f0f0] py-1 print:hidden">
         {isNarrow ? (
           <>
             <button

@@ -334,7 +334,7 @@ export function PriceCheckWorkspace({
         </div>
 
         {/* Vertical narrow control strip matching Screen 051 */}
-        <div className="flex w-9 flex-col items-center border-l border-[#aca899] bg-[#f0f0f0] py-1">
+        <div className="flex w-9 flex-col items-center border-l border-[#aca899] bg-[#f0f0f0] py-1 print:hidden">
           <button
             type="button"
             title="貨品資料檢視"

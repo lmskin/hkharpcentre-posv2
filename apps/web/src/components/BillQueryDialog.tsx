@@ -12,6 +12,7 @@ import {
   type InvoiceCurrency,
   type ReceiptDetail,
 } from "@/components/ReceiptPreview";
+import { FormalDeliveryNoteSheet } from "@/components/FormalDeliveryNoteSheet";
 import { FormalInvoiceSheet } from "@/components/FormalInvoiceSheet";
 import { DepositPaymentDialog } from "@/components/DepositPaymentDialog";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
@@ -191,7 +192,49 @@ export function BillQueryDialog({
   >("Invoice");
   const [previewCurrency, setPreviewCurrency] = useState<InvoiceCurrency>("HK");
   const [printPaperSize, setPrintPaperSize] = useState<"auto" | "a4" | "a5" | "thermal80">("auto");
+  const [showCustomerAddress, setShowCustomerAddress] = useState(false);
   const [previewExpanded, setPreviewExpanded] = useState(false);
+
+  const buildFormalPrintHref = useCallback(
+    (invoiceNo: string) => {
+      const qs = new URLSearchParams();
+      if (tab === "unprocessed") {
+        qs.set("format", "delivery");
+      } else {
+        if (printPaperSize === "a5") qs.set("format", "a5_harp");
+        else if (printPaperSize === "thermal80") qs.set("format", "thermal");
+        if (previewDocTitle !== "Invoice") qs.set("title", previewDocTitle);
+        if (previewCurrency !== "HK") qs.set("currency", previewCurrency);
+        if (showCustomerAddress) qs.set("showAddress", "1");
+      }
+      const query = qs.toString();
+      return `/invoices/${encodeURIComponent(invoiceNo)}/print${query ? `?${query}` : ""}`;
+    },
+    [tab, printPaperSize, previewDocTitle, previewCurrency, showCustomerAddress],
+  );
+
+  useEffect(() => {
+    const invNo = detail?.bill.invoiceNo;
+    if (!invNo || typeof window === "undefined") return;
+    let prevTitle: string | null = null;
+    const onBeforePrint = () => {
+      if (prevTitle === null) prevTitle = document.title;
+      document.title = invNo;
+    };
+    const onAfterPrint = () => {
+      if (prevTitle !== null) {
+        document.title = prevTitle;
+        prevTitle = null;
+      }
+    };
+    window.addEventListener("beforeprint", onBeforePrint);
+    window.addEventListener("afterprint", onAfterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
+      onAfterPrint();
+    };
+  }, [detail?.bill.invoiceNo]);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const fetchSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
@@ -954,7 +997,7 @@ export function BillQueryDialog({
                 disabled={!detail}
                 onClick={() => {
                   if (!detail) return;
-                  router.push(`/invoices/${encodeURIComponent(detail.bill.invoiceNo)}/print`);
+                  router.push(buildFormalPrintHref(detail.bill.invoiceNo));
                 }}
                 className="flex w-10 flex-col items-center border border-[#808080] bg-[#ffe6a0] py-1 text-[10px] font-bold leading-tight text-[#0a246a] hover:bg-[#fff1c2] disabled:opacity-40"
               >
@@ -1094,6 +1137,21 @@ export function BillQueryDialog({
                     {cur}
                   </button>
                 ))}
+                {tab !== "unprocessed" ? (
+                  <button
+                    type="button"
+                    aria-pressed={showCustomerAddress}
+                    title="顯示客戶地址"
+                    onClick={() => setShowCustomerAddress((prev) => !prev)}
+                    className={`ml-1 border px-1.5 py-0.5 ${
+                      showCustomerAddress
+                        ? "border-[#312e81] bg-[#4338ca] font-bold text-white"
+                        : "border-[#aca899] bg-[#ece9d8] text-black hover:bg-white"
+                    }`}
+                  >
+                    地址
+                  </button>
+                ) : null}
               </div>
               {detailLoading ? (
                 <div className="py-12 text-center text-[#666]">載入單據明細中...</div>
@@ -1114,14 +1172,34 @@ export function BillQueryDialog({
                     previewExpanded ? "cursor-zoom-out" : "cursor-zoom-in"
                   }`}
                 >
-                  <ReceiptPreview
-                    detail={detail}
-                    deliveryNoteMode={tab === "unprocessed"}
-                    lang={previewLang}
-                    docTitle={previewDocTitle}
-                    currency={previewCurrency}
-                    fluid={previewExpanded}
-                  />
+                  {tab !== "unprocessed" && printPaperSize !== "thermal80" ? (
+                    <FormalInvoiceSheet
+                      detail={detail}
+                      docTitle={previewDocTitle}
+                      currency={previewCurrency}
+                      paperSize={printPaperSize}
+                      showCustomerAddress={showCustomerAddress}
+                      embeddedPreview
+                      compact={!previewExpanded}
+                    />
+                  ) : tab === "unprocessed" && printPaperSize !== "thermal80" ? (
+                    <FormalDeliveryNoteSheet
+                      detail={detail}
+                      paperSize={printPaperSize}
+                      embeddedPreview
+                      compact={!previewExpanded}
+                    />
+                  ) : (
+                    <ReceiptPreview
+                      detail={detail}
+                      deliveryNoteMode={tab === "unprocessed"}
+                      lang={previewLang}
+                      docTitle={previewDocTitle}
+                      currency={previewCurrency}
+                      showCustomerAddress={showCustomerAddress}
+                      fluid={previewExpanded}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="py-12 text-center text-[#666]">請選擇單據以檢視明細</div>
@@ -1744,7 +1822,7 @@ export function BillQueryDialog({
                       type="button"
                       onClick={() => {
                         setShowReorderMenu(false);
-                        router.push(`/invoices/${encodeURIComponent(detail.bill.invoiceNo)}/print`);
+                        router.push(buildFormalPrintHref(detail.bill.invoiceNo));
                       }}
                       className="px-2 py-1.5 text-left font-bold text-[#111] hover:bg-[#316ac5] hover:text-white"
                     >
@@ -1988,15 +2066,30 @@ export function BillQueryDialog({
                           : "auto"
                   };
                   margin: ${printPaperSize === "thermal80" ? "2mm" : printPaperSize === "a4" ? "10mm" : "8mm"};
+                  @top-left { content: ""; }
+                  @top-center { content: ""; }
+                  @top-right { content: ""; }
+                  @bottom-left { content: ""; }
+                  @bottom-center { content: ""; }
+                  @bottom-right { content: ""; }
                 }
               `}</style>
-              {tab !== "unprocessed" && (printPaperSize === "a4" || printPaperSize === "a5") ? (
+              {tab !== "unprocessed" && printPaperSize !== "thermal80" ? (
                 <FormalInvoiceSheet
                   detail={detail}
                   docTitle={previewDocTitle}
                   currency={previewCurrency}
                   paperSize={printPaperSize}
+                  showCustomerAddress={showCustomerAddress}
                   printAdaptive
+                  suppressTestIds
+                />
+              ) : tab === "unprocessed" && printPaperSize !== "thermal80" ? (
+                <FormalDeliveryNoteSheet
+                  detail={detail}
+                  paperSize={printPaperSize}
+                  printAdaptive
+                  suppressTestIds
                 />
               ) : (
                 <ReceiptPreview
@@ -2005,6 +2098,7 @@ export function BillQueryDialog({
                   lang={previewLang}
                   docTitle={previewDocTitle}
                   currency={previewCurrency}
+                  showCustomerAddress={showCustomerAddress}
                   printAdaptive
                   printPaperSize={printPaperSize}
                 />

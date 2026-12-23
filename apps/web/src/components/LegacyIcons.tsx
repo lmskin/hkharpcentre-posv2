@@ -13,7 +13,7 @@ export function HarpCentreLogo({
 }: {
   compact?: boolean;
   showHotline?: boolean;
-  variant?: "default" | "compact" | "invoice";
+  variant?: "default" | "compact" | "invoice" | "invoice-compact";
   testId?: string;
 }) {
   if (variant === "invoice") {
@@ -29,6 +29,24 @@ export function HarpCentreLogo({
           alt="Hong Kong Harp Centre"
           className="shrink-0 object-contain"
           style={{ width: "6cm", height: "6cm", maxWidth: "none" }}
+        />
+      </div>
+    );
+  }
+
+  if (variant === "invoice-compact") {
+    const resolvedTestId = testId === undefined ? undefined : testId || undefined;
+    return (
+      <div
+        data-testid={resolvedTestId}
+        className="relative flex shrink-0 items-center justify-center overflow-hidden select-none bg-white"
+        style={{ width: "105px", height: "63px" }}
+      >
+        <img
+          src={OFFICIAL_LOGO_SRC}
+          alt="Hong Kong Harp Centre"
+          className="shrink-0 object-contain"
+          style={{ width: "126px", height: "126px", maxWidth: "none" }}
         />
       </div>
     );

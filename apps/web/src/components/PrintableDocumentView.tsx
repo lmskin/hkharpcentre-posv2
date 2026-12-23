@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
+import { FormalDeliveryNoteSheet } from "@/components/FormalDeliveryNoteSheet";
 import { FormalInvoiceSheet } from "@/components/FormalInvoiceSheet";
-import { HarpCentreLogo } from "@/components/LegacyIcons";
 import {
   INVOICE_CURRENCIES,
   ReceiptPreview,
@@ -14,7 +14,6 @@ import {
 } from "@/components/ReceiptPreview";
 import { DeliverySetupDialog, getTodayHkt } from "@/components/DeliverySetupDialog";
 import { BillAttachmentsModal } from "@/components/BillAttachmentsModal";
-import { resolveReceiptTemplate } from "@/lib/receipt-template";
 
 const INVOICE_TITLES = [
   "Invoice",
@@ -24,36 +23,73 @@ const INVOICE_TITLES = [
   "OnlineShop Order",
 ] as const;
 
+type PrintFormat = "a4" | "a5_harp" | "thermal" | "delivery";
+
+function resolveInitialFormat(raw: string | null | undefined): PrintFormat {
+  if (raw === "a4" || raw === "a5_harp" || raw === "thermal" || raw === "delivery") {
+    return raw;
+  }
+  if (raw === "a5") return "a5_harp";
+  if (raw === "thermal80") return "thermal";
+  return "a4";
+}
+
+function resolveInitialTitle(raw: string | null | undefined): (typeof INVOICE_TITLES)[number] {
+  if (raw && (INVOICE_TITLES as readonly string[]).includes(raw)) {
+    return raw as (typeof INVOICE_TITLES)[number];
+  }
+  return "Invoice";
+}
+
+function resolveInitialCurrency(raw: string | null | undefined): InvoiceCurrency {
+  if (raw && (INVOICE_CURRENCIES as readonly string[]).includes(raw)) {
+    return raw as InvoiceCurrency;
+  }
+  return "HK";
+}
+
 export function PrintableDocumentView({ detail: initialDetail }: { detail: ReceiptDetail }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [detail, setDetail] = useState<ReceiptDetail>(initialDetail);
-  const [format, setFormat] = useState<"a4" | "a5_harp" | "thermal" | "delivery">(
-    searchParams?.get("format") === "thermal" ? "thermal" : "a4",
+  const [format, setFormat] = useState<PrintFormat>(() =>
+    resolveInitialFormat(searchParams?.get("format")),
   );
-  const [docTitle, setDocTitle] = useState<(typeof INVOICE_TITLES)[number]>("Invoice");
-  const [currency, setCurrency] = useState<InvoiceCurrency>("HK");
-  const [showCustomerAddress, setShowCustomerAddress] = useState(false);
+  const [docTitle, setDocTitle] = useState<(typeof INVOICE_TITLES)[number]>(() =>
+    resolveInitialTitle(searchParams?.get("title")),
+  );
+  const [currency, setCurrency] = useState<InvoiceCurrency>(() =>
+    resolveInitialCurrency(searchParams?.get("currency")),
+  );
+  const [showCustomerAddress, setShowCustomerAddress] = useState(
+    () => searchParams?.get("showAddress") === "1",
+  );
   const [showDeliveryDlg, setShowDeliveryDlg] = useState(false);
   const [showAttachmentsDlg, setShowAttachmentsDlg] = useState(false);
-  const { bill, lines } = detail;
-  const tpl = resolveReceiptTemplate(detail.settings);
-  const dlyDate = bill.delivery?.scheduledDate || bill.businessDate;
+  const { bill } = detail;
   const dlyPhone = bill.delivery?.recipientPhone || bill.customer?.phone || "";
   const dlyAddress = bill.delivery?.deliveryAddress || bill.customer?.address || "";
 
   useEffect(() => {
     if (searchParams?.get("autoprint") === "1" && typeof window !== "undefined") {
       const t = setTimeout(() => {
+        const prevTitle = document.title;
+        document.title = bill.invoiceNo;
+        const restore = () => {
+          document.title = prevTitle;
+          window.removeEventListener("afterprint", restore);
+        };
+        window.addEventListener("afterprint", restore);
         try {
           window.print();
         } catch {
-          // ignore headless print errors
+          restore();
         }
+        setTimeout(restore, 2000);
       }, 250);
       return () => clearTimeout(t);
     }
-  }, [searchParams]);
+  }, [searchParams, bill.invoiceNo]);
 
   async function reloadDetail() {
     const res = await fetch(`/api/bills/${encodeURIComponent(bill.invoiceNo)}`);
@@ -75,6 +111,12 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
                 : "A5 portrait"
           };
           margin: ${format === "thermal" ? "2mm" : format === "a4" ? "10mm" : "8mm"};
+          @top-left { content: ""; }
+          @top-center { content: ""; }
+          @top-right { content: ""; }
+          @bottom-left { content: ""; }
+          @bottom-center { content: ""; }
+          @bottom-right { content: ""; }
         }
       `}</style>
       <div
@@ -196,104 +238,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
       </div>
 
       {format === "delivery" ? (
-        <div
-          className="mx-auto flex w-[148mm] min-h-[210mm] flex-col border border-slate-300 bg-white p-6 text-[10pt] leading-snug text-black shadow-sm print:min-h-[191mm] print:w-full print:max-w-none print:border-0 print:p-0 print:shadow-none"
-          style={{ fontFamily: "'Times New Roman', serif" }}
-        >
-          <div className="flex items-start justify-between gap-4">
-            <HarpCentreLogo variant="invoice" testId="delivery-harp-logo" />
-            <div className="text-right text-[8pt] leading-[1.35] text-black">
-              {tpl.addressLines.map((line, i) => (
-                <div key={i}>{line}</div>
-              ))}
-            </div>
-          </div>
-          <div className="mt-1 text-center text-[22pt] font-normal leading-tight">Delivery Note</div>
-          <div className="mt-3 flex items-start justify-between gap-4 text-[10pt]">
-            <div className="space-y-0.5">
-              {bill.customer ? (
-                <div>
-                  <span className="font-bold">Customer: </span>
-                  {bill.customer.nameEn || bill.customer.nameZh} ({bill.customer.legacyId})
-                </div>
-              ) : null}
-            </div>
-            <div className="space-y-0.5">
-              <div><span className="inline-block w-20 font-bold">Bill No.:</span>{bill.invoiceNo}</div>
-              <div><span className="inline-block w-20 font-bold">Date:</span>{bill.issuedAtIso.slice(0, 10).replaceAll("-", "/")}</div>
-            </div>
-          </div>
-
-          <div className="my-3 border-t border-dashed border-black" />
-
-          <div className="flex-1">
-            {tpl.printerFlags.deliveryPrintItems ? (
-            <table className="w-full border-collapse text-[10pt]">
-              <thead>
-                <tr className="border-b border-black text-left font-bold">
-                  <th className="w-24 py-1">Prod Code</th>
-                  <th className="py-1">Item Description</th>
-                  <th className="py-1 text-right">Unit Price</th>
-                  <th className="py-1 text-right">Qty</th>
-                  <th className="py-1 text-right">Amt.</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines
-                  .filter((l) => !l.cancelled && l.dk > 0)
-                  .map((l) => (
-                    <tr key={l.lineNo} className="align-top border-b border-slate-200">
-                      <td className="py-1.5 font-mono text-[9.5pt]">{l.ubc || l.sku}</td>
-                      <td className="py-1.5">
-                        <div>{l.nameEn || l.nameZh}</div>
-                        {l.colorName ? <div>{l.colorName}</div> : null}
-                        {l.sizeName && l.sizeName !== "-" ? <div>{l.sizeName}</div> : null}
-                        {l.notes ? <div className="whitespace-pre-wrap">{l.notes}</div> : null}
-                        {l.serialNo ? <div>S/N : {l.serialNo}</div> : null}
-                      </td>
-                      <td className="py-1.5 text-right">-</td>
-                      <td className="py-1.5 text-right font-mono">{l.quantity}</td>
-                      <td className="py-1.5 text-right">-</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-            ) : null}
-          </div>
-
-          <div className="mt-auto pt-6 space-y-1 text-[10pt]">
-            <div className="font-bold uppercase tracking-wide">DELIVERY REF:</div>
-            <div className="grid grid-cols-[110px_1fr] gap-y-1">
-              <span className="font-bold">Sales Memo:</span>
-              <span className="font-mono">{bill.invoiceNo}</span>
-              <span className="font-bold">Dly Date:</span>
-              <span className="font-mono">{dlyDate.replaceAll("-", "/")}</span>
-              <span className="font-bold">Tel:</span>
-              <span className="font-mono">{dlyPhone || "-"}</span>
-              <span className="font-bold">Addr:</span>
-              <span className="whitespace-pre-wrap">{dlyAddress || "-"}</span>
-              {bill.delivery?.remarks ? (
-                <>
-                  <span className="font-bold">Remarks:</span>
-                  <span className="whitespace-pre-wrap">{bill.delivery.remarks}</span>
-                </>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="mt-10 border-t border-black pt-3 text-[9.5pt]">
-            {tpl.printerFlags.deliveryPrintSignature ? (
-              <div className="flex justify-between">
-                <span>Customer Signature / 客戶簽收：________________________</span>
-                <span>Date / 日期：____________</span>
-              </div>
-            ) : null}
-            <div className="mt-3 text-center text-[7.5pt] leading-[1.35] text-black">
-              <div>{tpl.website} · {tpl.email}</div>
-              <div>Tel: {tpl.tel}&nbsp;&nbsp;&nbsp;Whatsapp: {tpl.whatsapp}</div>
-            </div>
-          </div>
-        </div>
+        <FormalDeliveryNoteSheet detail={detail} paperSize="a5" />
       ) : format === "thermal" ? (
         <div className="mx-auto w-fit border border-slate-300 bg-white shadow-sm print:mx-0 print:w-full print:border-0 print:bg-transparent print:shadow-none">
           <ReceiptPreview
@@ -302,6 +247,7 @@ export function PrintableDocumentView({ detail: initialDetail }: { detail: Recei
             currency={currency}
             printAdaptive
             printPaperSize="thermal80"
+            showCustomerAddress={showCustomerAddress}
           />
         </div>
       ) : format === "a5_harp" ? (

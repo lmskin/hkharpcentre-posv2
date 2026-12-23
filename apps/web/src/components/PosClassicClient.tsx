@@ -3679,11 +3679,11 @@ export function PosClassicClient({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col select-none"
+      className="fixed inset-0 z-50 flex flex-col select-none print:static print:inset-auto print:h-auto print:bg-white"
       style={{ background: "#f0f0f0", fontFamily: VB_FONT }}
     >
       {/* ── 1. top toolbar ─────────────────────────────────────────────── */}
-      <div className="flex items-stretch border-b border-[#aca899] bg-[#f0f0f0]">
+      <div className="flex items-stretch border-b border-[#aca899] bg-[#f0f0f0] print:hidden">
         <button type="button" className={toolbarBtn} onClick={() => setShowExitConfirm(true)} title="登出">
           <LegacyIcon name="logout" className="h-5 w-5" />
           登出
@@ -3863,7 +3863,7 @@ export function PosClassicClient({
       </div>
 
       {/* ── 2. status strip ────────────────────────────────────────────── */}
-      <div className="flex items-center border-b border-[#d4d0c8] bg-[#f0f0f0] text-[12px] text-black">
+      <div className="flex items-center border-b border-[#d4d0c8] bg-[#f0f0f0] text-[12px] text-black print:hidden">
         <span className="border-r border-[#d4d0c8] px-2 py-0.5">
           {storeContext?.shopNameEn ?? "Central"}({storeContext?.legacySn ?? 1})
         </span>
@@ -3887,11 +3887,11 @@ export function PosClassicClient({
 
       {/* ── 3. main area ───────────────────────────────────────────────── */}
       {workspaceMode === "inventory" ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
           <StockPanel embedded onClose={() => setWorkspaceMode("retail")} />
         </div>
       ) : workspaceMode === "priceCheck" ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
           <PriceCheckWorkspace
             entryBuffer={entryBuffer}
             onEntryBufferChange={setEntryBuffer}
@@ -3914,7 +3914,7 @@ export function PosClassicClient({
           />
         </div>
       ) : workspaceMode === "monthlyBusiness" || workspaceMode === "monthlyItem" ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
           <div className="min-w-0 flex-1">
             <LegacyReceiptReportView
               kind={workspaceMode}
@@ -3932,12 +3932,12 @@ export function PosClassicClient({
               }}
             />
           </div>
-          {renderSideMenu()}
+          <div className="flex print:hidden">{renderSideMenu()}</div>
         </div>
       ) : workspaceMode === "salesStats" ||
         workspaceMode === "memberStats" ||
         workspaceMode === "staffStats" ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
           <div className="min-w-0 flex-1">
             <LegacyStatsWorkspace
               kind={
@@ -3951,7 +3951,7 @@ export function PosClassicClient({
               onOpenFullStatsModal={() => setActiveReport("stats")}
             />
           </div>
-          {renderSideMenu()}
+          <div className="flex print:hidden">{renderSideMenu()}</div>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
@@ -4556,7 +4556,7 @@ export function PosClassicClient({
           </div>
 
           {/* right: panel area + keypad */}
-          <div className="flex w-[42%] min-w-[430px] flex-col border-l border-[#aca899]">
+          <div className="flex w-[42%] min-w-[430px] flex-col border-l border-[#aca899] print:hidden">
             {/* panel area */}
             <div className="min-h-0 flex-1 overflow-auto bg-white">
               {rightPanel === "quickpick" ? (
@@ -5813,13 +5813,13 @@ export function PosClassicClient({
           </div>
 
           {/* far-right side menu rail */}
-          {renderSideMenu()}
+          <div className="flex print:hidden">{renderSideMenu()}</div>
         </div>
       )}
 
       {/* status line */}
       {statusMessage ? (
-        <div className="border-t border-[#d4d0c8] bg-[#ffffe1] px-2 py-0.5 text-[12px] text-black">
+        <div className="border-t border-[#d4d0c8] bg-[#ffffe1] px-2 py-0.5 text-[12px] text-black print:hidden">
           {statusMessage}
         </div>
       ) : null}

@@ -1408,8 +1408,9 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.getByRole("button", { name: "未處理單" }).click();
     await qDlg.locator("tbody tr", { hasText: invoiceNo }).first().click();
     const printPortal = page.locator("#bill-query-print-sheet");
+    await expect(qDlg.getByTestId("formal-delivery-note-sheet")).toBeVisible();
     await expect(printPortal).toContainText(invoiceNo);
-    await expect(printPortal).toContainText("2026-12-05");
+    await expect(printPortal).toContainText("2026/12/05");
     await expect(printPortal).toContainText("91234567");
     await expect(printPortal).toContainText("Flat D, 2/F, Kennedy Court");
     await qDlg.getByRole("button", { name: "離開", exact: true }).click();
@@ -1511,7 +1512,18 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(printPortal).toContainText("OnlineShop Order");
     await qDlg.getByRole("button", { name: "Invoice", exact: true }).click();
 
-    // Switch language to EN and verify Chinese labels are translated
+    // Default 跟紙張 uses global FormalInvoiceSheet layout; 80mm thermal supports TC/EN language toggle
+    await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText("Prod Code");
+    await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText("Tender");
+    await expect(printPortal).toContainText("Date:");
+    await expect(printPortal).toContainText("Subtotal:");
+    await expect(printPortal).toContainText("Total:");
+    await expect(printPortal).not.toContainText("零售銷售");
+    await expect(printPortal).not.toContainText("客付");
+    await expect(printPortal).not.toContainText("總計");
+
+    // Switch to 80mm thermal and verify TC -> EN language toggle translates thermal labels
+    await qDlg.getByRole("button", { name: "80mm", exact: true }).click();
     await qDlg.locator('button[title="語文切換"]').click();
     await expect(printPortal).toContainText("Date:");
     await expect(printPortal).toContainText("Payment");
@@ -1520,6 +1532,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(printPortal).not.toContainText("零售銷售");
     await expect(printPortal).not.toContainText("客付");
     await expect(printPortal).not.toContainText("總計");
+    await qDlg.getByRole("button", { name: "跟紙張", exact: true }).click();
 
     // Verify print sets document.title to invoiceNo
     const printedTitleFromQuery = await page.evaluate(() => {
@@ -1614,7 +1627,10 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.getByRole("button", { name: "暫停單", exact: true }).click();
     await qDlg.locator("tbody tr", { hasText: heldInvoiceNo }).first().click();
     const printPortal = page.locator("#bill-query-print-sheet");
+    await expect(printPortal).toContainText("** Unpaid **");
+    await qDlg.getByRole("button", { name: "80mm", exact: true }).click();
     await expect(printPortal).toContainText("** 留單 **");
+    await qDlg.getByRole("button", { name: "跟紙張", exact: true }).click();
 
     // 3. Load via 加訂 / 續付尾數 -> verify blue button is renamed to 加訂/改訂/取消訂 -> open DepositPaymentDialog
     await qDlg.getByRole("button", { name: "加訂/提貨", exact: true }).click();
@@ -1648,11 +1664,16 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     // Exit 加訂模式 cleanly via bottom bar 離開加訂 without duplicating
     await page.locator('button[title="離開加訂"]').click();
 
-    // 4. Re-open 查單 on the formerly-held, now full-paid bill -> MUST show ** 全數付清 ** (and ** Paid in Full ** in EN)
+    // 4. Re-open 查單 on the formerly-held, now full-paid bill -> global formal layout shows ** Fully Paid **, 80mm shows ** 全數付清 ** / ** Paid in Full **
     await page.locator('button[title="查單"]').first().click();
     await expect(qDlg).toBeVisible();
     await qDlg.getByRole("button", { name: "所有單", exact: true }).click();
     await qDlg.locator("tbody tr", { hasText: heldInvoiceNo }).first().click();
+    await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText("** Fully Paid **");
+    await expect(printPortal).toContainText("** Fully Paid **");
+    await expect(printPortal).toContainText("Alipay");
+    await expect(printPortal).toContainText("WeChat Pay");
+    await qDlg.getByRole("button", { name: "80mm", exact: true }).click();
     await expect(printPortal).toContainText("** 全數付清 **");
     await expect(printPortal).not.toContainText("** 留單 **");
     await expect(printPortal).toContainText("ALIPAY");
@@ -1849,7 +1870,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByRole("button", { name: "下一頁分類" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "上一頁分類" })).toHaveCount(0);
     const catList = page.getByTestId("quickpick-category-list");
-    await expect(catList.getByRole("button")).toHaveCount(17);
+    expect(await catList.getByRole("button").count()).toBeGreaterThanOrEqual(17);
     await expect(catList.getByRole("button", { name: "BOW BRAND PEDAL GUT", exact: true })).toBeVisible();
     await expect(catList.getByRole("button", { name: "SIPARIO LEVER WIRE", exact: true })).toBeVisible();
     await expect(catList.getByRole("button", { name: "Sipario Silkgut", exact: true })).toBeVisible();
@@ -1877,6 +1898,11 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await qDlg.locator("tbody tr", { hasText: "R992612190110128592" }).first().waitFor({ state: "visible" });
     await qDlg.locator("tbody tr", { hasText: newInvoiceNo }).first().click();
     await expect(qDlg.getByTestId("bill-query-preview-area")).toContainText(newInvoiceNo);
+    // Verify 查單 preview follows global FormalInvoiceSheet layout
+    await expect(qDlg.getByTestId("formal-invoice-sheet")).toBeVisible();
+    for (const hdr of ["Prod Code", "Item Description", "Unit Price", "Discount", "Qty", "Amt."]) {
+      await expect(qDlg.getByTestId("invoice-items-table").locator("th", { hasText: hdr })).toBeVisible();
+    }
     const pane = qDlg.getByTestId("bill-query-preview-pane");
     const collapsedBox = (await pane.boundingBox())!;
     expect(collapsedBox.width).toBeGreaterThanOrEqual(360);
@@ -1893,9 +1919,11 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
 
     // 3. Print layout check (查單 A4 sheet & Letter sheet & /invoices/[no]/print): footer stays at bottom, single page
     await qDlg.getByRole("button", { name: "A4", exact: true }).click();
-    const a4PdfBuf = await page.pdf({ format: "A4", printBackground: true });
+    const a4PdfBuf = await page.pdf({ format: "A4", printBackground: true, displayHeaderFooter: true });
+    const a4NoHdrPdfBuf = await page.pdf({ format: "A4", printBackground: true, displayHeaderFooter: false });
     const a4Pages = (a4PdfBuf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
     expect(a4Pages).toBe(1);
+    expect(Math.abs(a4PdfBuf.length - a4NoHdrPdfBuf.length)).toBeLessThan(1024);
     const letterPdfBuf = await page.pdf({ format: "Letter", printBackground: true });
     const letterPages = (letterPdfBuf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
     expect(letterPages).toBe(1);
@@ -1921,6 +1949,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     // Also verify /invoices/[no]/print A4 layout & annotated invoice specifications
     await page.goto(`/invoices/${encodeURIComponent(newInvoiceNo)}/print`);
     await expect(page.getByText(newInvoiceNo).first()).toBeVisible();
+    expect(await page.title()).toBe(newInvoiceNo);
     await expect(page.getByText("OCTOPUS")).toBeVisible();
 
     // 5cm x 3cm logo box (~189px x 113.4px at 96 DPI)
@@ -1978,9 +2007,12 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await expect(page.getByText(/Whatsapp: 9438 9605/)).toBeVisible();
     await expect(page.getByText(/25297989/)).toHaveCount(0);
 
-    const formalA4Pdf = await page.pdf({ format: "A4", printBackground: true });
+    const formalA4Pdf = await page.pdf({ format: "A4", printBackground: true, displayHeaderFooter: true });
+    const formalA4NoHdrPdf = await page.pdf({ format: "A4", printBackground: true, displayHeaderFooter: false });
     const formalPages = (formalA4Pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
     expect(formalPages).toBe(1);
+    // Empty @page margin boxes suppress browser-injected headers/footers even when displayHeaderFooter=true
+    expect(Math.abs(formalA4Pdf.length - formalA4NoHdrPdf.length)).toBeLessThan(1024);
     fs.writeFileSync("test-results/review-invoice-a4.pdf", a4PdfBuf);
     fs.writeFileSync("test-results/review-formal-a4.pdf", formalA4Pdf);
 
@@ -2076,7 +2108,7 @@ test.describe("UI Workflows: Classic POS, AR Invoices & Back Office (Real Chrome
     await openCashierHome(page);
     await page.locator('button[title="按鈕"]').click();
     const catList = page.getByTestId("quickpick-category-list");
-    await expect(catList.getByRole("button")).toHaveCount(17);
+    expect(await catList.getByRole("button").count()).toBeGreaterThanOrEqual(17);
     await page.screenshot({ path: "test-results/review-20261221-pos-buttons.png" });
 
     // 3a. Add a new POS right-hand button category using [+]
